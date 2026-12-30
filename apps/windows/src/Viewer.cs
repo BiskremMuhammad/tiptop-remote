@@ -303,6 +303,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         }
 
         void SessionEvents.Clipboard(string text) => queue.TryEnqueue(() => { if (Session == null) early = text; else Session.Received(text); });
+        void SessionEvents.Displays(Display[] displays) { } // This app offers no choice yet.
+        void SessionEvents.Preview(uint display, SmallPicture? picture) { }
         void SessionEvents.FilesCopied(uint id, uint count, string name) => queue.TryEnqueue(() => { if (Session == null) copied = (id, count, name); else Session.Files.Copied(id, count, name); });
         void SessionEvents.FilesMoved(FileProgress progress) => queue.TryEnqueue(() => Session?.Files.Moved(progress));
         void SessionEvents.RoundTrip(double milliseconds) => queue.TryEnqueue(() => Session?.Measured(milliseconds));

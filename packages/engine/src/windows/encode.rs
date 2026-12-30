@@ -46,6 +46,8 @@ const SLOW: Duration = Duration::from_millis(300);
 
 /// A copy of the screen. Dropping it gives the texture back to the pool.
 pub struct Screenshot {
+    /// The card that it is on.
+    pub gpu: Arc<Gpu>,
     pub texture: ID3D11Texture2D,
     /// Upright, as the person there sees it. The texture lies on its side when the screen is turned.
     pub size: (u32, u32),
@@ -97,7 +99,12 @@ pub fn can_make(codec: &str) -> bool {
 /// `changeover.rs`.
 pub struct ScreenEncoder {
     own: Changeover<Pc>,
+    /// What the viewer wants, and what `own` has to know when another card's takes its place.
+    wanted: &'static str,
+    again: Option<Again>,
+    bits_per_second: u32,
     /// Of the last picture.
+    gpu: Arc<Gpu>,
     codec: String,
 }
 
@@ -107,7 +114,11 @@ static CARD: Mutex<()> = Mutex::new(());
 impl ScreenEncoder {
     pub fn new(gpu: Arc<Gpu>, codec: &'static str) -> Self {
         Self {
-            own: Changeover::new(Pc(gpu), codec, &CARD),
+            own: Changeover::new(Pc(gpu.clone()), codec, &CARD),
+            wanted: codec,
+            again: None,
+            bits_per_second: MOST_BITS,
+            gpu,
             codec: String::new(),
         }
     }
@@ -122,16 +133,19 @@ impl Encoder for ScreenEncoder {
         };
         let can = can_make(codec) && (codec == H264 || self.own.hevc_works());
         if can {
+            self.wanted = codec;
             self.own.use_codec(codec);
         }
         can
     }
 
     fn when_better(&mut self, again: Again) {
+        self.again = Some(again.clone());
         self.own.when_better(again);
     }
 
     fn aim(&mut self, bits_per_second: u32) {
+        self.bits_per_second = bits_per_second;
         self.own.aim(bits_per_second);
     }
 
@@ -140,6 +154,16 @@ impl Encoder for ScreenEncoder {
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
+        if !Arc::ptr_eq(&self.gpu, &picture.gpu) {
+            // A display on another graphics card. An encoder can't take pictures from there, so all of it begins anew.
+            step("pictures come from another graphics card");
+            self.gpu = picture.gpu.clone();
+            self.own = Changeover::new(Pc(self.gpu.clone()), self.wanted, &CARD);
+            self.own.aim(self.bits_per_second);
+            if let Some(again) = &self.again {
+                self.own.when_better(again.clone());
+            }
+        }
         let made = self.own.encode(picture, picture.size, keyframe);
         match &made {
             Some(made) if made.config.codec != self.codec => {

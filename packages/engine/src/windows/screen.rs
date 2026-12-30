@@ -226,6 +226,8 @@ impl Glass {
 pub struct Coming {
     /// Codec, width and height, when the decoder must be set up.
     pub format: Option<(String, u32, u32)>,
+    /// Of the other computer.
+    pub display: Option<u32>,
     /// Parameter sets in front when there is a format, all with start codes.
     pub data: Vec<u8>,
 }
@@ -237,14 +239,19 @@ pub fn play(
     mut next: impl FnMut() -> Option<Coming>,
     restart: impl Fn(),
     only_h264: impl Fn(),
-    first: impl Fn((u32, u32)),
+    first: impl Fn((u32, u32), Option<u32>),
 ) -> Result<()> {
     let mut decoder: Option<Decoder> = None;
-    let (mut size, mut announced, mut failures) = ((0, 0), (0, 0), 0);
+    let (mut size, mut announced, mut failures) = ((0, 0), ((0, 0), None), 0);
     let mut is_hevc = false;
     // Since when, and why, HEVC is not wanted any more.
     let mut gave_up: Option<(Instant, Error)> = None;
-    while let Some(Coming { format, data }) = next() {
+    while let Some(Coming {
+        format,
+        display,
+        data,
+    }) = next()
+    {
         if let Some((codec, width, height)) = format {
             // The old one first: a graphics card has room for few.
             drop(decoder.take());
@@ -275,9 +282,9 @@ pub fn play(
             Ok(Some(picture)) => {
                 failures = 0;
                 glass.show(picture, size)?;
-                if announced != size {
-                    announced = size;
-                    first(size);
+                if announced != (size, display) {
+                    announced = (size, display);
+                    first(size, display);
                 }
             }
             Ok(None) => {}
@@ -286,7 +293,11 @@ pub fn play(
                 decoder = None;
                 // Each one takes a whole picture, which can be long on a slow network. While nothing was ever on the screen, HEVC may just
                 // not work here.
-                let tries = if is_hevc && announced == (0, 0) { 1 } else { 5 };
+                let tries = if is_hevc && announced.0 == (0, 0) {
+                    1
+                } else {
+                    5
+                };
                 if failures <= tries {
                     restart();
                 } else if is_hevc {
@@ -311,6 +322,7 @@ mod tests {
     use crate::windows::{
         capture::{Capture, copy, main_screen},
         decode::can_show,
+        displays::text,
         encode::{ScreenEncoder, Screenshot, can_make},
         gpu::Turn,
         start_media,
@@ -434,7 +446,7 @@ mod tests {
     /// Microsoft's sample "DXGIDesktopDuplication".
     #[test]
     fn a_turned_screen_comes_out_upright() {
-        let gpu = Gpu::new(None).unwrap();
+        let gpu = Arc::new(Gpu::new(None).unwrap());
         let (width, height) = (160, 100);
         for turn in [Turn::None, Turn::Quarter, Turn::Half, Turn::ThreeQuarters] {
             let size = turn.size((width, height));
@@ -510,10 +522,12 @@ mod tests {
 
         let hevc = || Coming {
             format: Some((HEVC.into(), size.0, size.1)),
+            display: None,
             data: vec![0; 64],
         };
         let h264 = Coming {
             format: Some((H264.into(), size.0, size.1)),
+            display: Some(7),
             data: sent(&made),
         };
         let glass = Glass::new(Shape {
@@ -529,10 +543,10 @@ mod tests {
             || coming.next(),
             || panic!("starting again doesn't help"),
             || asked.set(asked.get() + 1),
-            |size| shown.set(Some(size)),
+            |size, display| shown.set(Some((size, display))),
         )
         .unwrap();
-        assert_eq!((asked.get(), shown.get()), (1, Some(size)));
+        assert_eq!((asked.get(), shown.get()), (1, Some((size, Some(7)))));
 
         // A computer that never learns another kind of video.
         let start = Instant::now();
@@ -544,7 +558,7 @@ mod tests {
             },
             || {},
             || {},
-            |_| {},
+            |_, _| {},
         );
         assert!(end.is_err() && start.elapsed() > PATIENCE);
     }
@@ -678,7 +692,8 @@ mod tests {
         };
         let gpu = Arc::new(Gpu::new(Some(&adapter.cast().unwrap())).unwrap());
         let (send, taken) = std::sync::mpsc::channel();
-        let capture = Capture::start(gpu.clone(), output, move |picture| {
+        let name = text(&unsafe { output.GetDesc() }.unwrap().DeviceName);
+        let capture = Capture::start(gpu.clone(), output, &name, move |picture| {
             let _ = send.send(picture);
         })
         .unwrap();

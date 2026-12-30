@@ -325,6 +325,7 @@ struct RustInteropTests {
         try await trip(.scroll, Scroll(dx: 0, dy: 1, precise: false, modifiers: [], display: second))
         try await trip(.displays, Displays(displays: [Display(id: second, x: -5, y: 0, width: 2, height: 3)]))
         try await trip(.showDisplay, ShowDisplay(id: second))
+        try await trip(.previewRequest, PreviewRequest(id: second))
         try await trip(.key, Key(usage: 0xE3, down: false, isRepeat: true, modifiers: [.function, .capsLock]))
         try await trip(.clipboard, Clipboard(text: "héllo \"/\\\n 👋 \u{0}\u{2028}"))
         // Far over the limit for strangers, so both sides must have raised it.

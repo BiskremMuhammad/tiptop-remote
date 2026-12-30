@@ -191,7 +191,8 @@ sealed partial class SessionView : Grid
 #if DEMO
         if (Demo.IsOn && !Demo.Has("--tips")) return;
 #endif
-        if (!session.IsOver && !session.SawTips(kind) && controls == null) ShowTips(kind);
+        // Not in the middle of a drag. The next time is soon enough.
+        if (!session.IsOver && !session.SawTips(kind) && controls == null && pressed.Count == 0 && fingers.Count == 0) ShowTips(kind);
     }
 
     void ShowTips(TipsKind kind)
@@ -364,7 +365,7 @@ sealed partial class SessionView : Grid
             if (IsFinger(point)) { FingerMoved(point); return; }
             MouseAt(point.Position);
             // Pushing against the top edge shows the bar. A zoomed picture comes down first.
-            if (HasAll && point.Position.Y < Edge && (window.IsFull || point.Position.Y >= 0) && session.Zoom <= 1) Push(true);
+            if (HasAll && MayPush && point.Position.Y < Edge && (window.IsFull || point.Position.Y >= 0) && session.Zoom <= 1) Push(true);
             else if (point.Position.Y > Away) Push(false);
             // With one button held, the others are told here.
             if (!Press(point)) PointThere(point.Position);
@@ -392,9 +393,9 @@ sealed partial class SessionView : Grid
             panel.ReleasePointerCapture(e.Pointer);
             e.Handled = true;
         };
-        // After a release this comes too, and then it says nothing new.
-        panel.PointerCaptureLost += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) FingerUp(e.GetCurrentPoint(panel), isCancelled: true); else if (pressed.Count > 0) mouse = null; };
-        panel.PointerCanceled += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) { FingerUp(e.GetCurrentPoint(panel), isCancelled: true); return; } mouse = null; pressed.Clear(); session.ReleaseAll(); };
+        // After a release this comes too, and then it says nothing new. Otherwise Windows took the mouse away, and nobody tells when the button is let go.
+        panel.PointerCaptureLost += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) FingerUp(e.GetCurrentPoint(panel), isCancelled: true); else if (pressed.Count > 0) LoseMouse(); };
+        panel.PointerCanceled += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) { FingerUp(e.GetCurrentPoint(panel), isCancelled: true); return; } LoseMouse(); };
         panel.PointerWheelChanged += (_, e) =>
         {
             var point = e.GetCurrentPoint(panel);
@@ -404,7 +405,8 @@ sealed partial class SessionView : Grid
             if (!wheel.IsHorizontalMouseWheel && Zooming.IsMeant(session.HoldsZoomKeys, e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control), session.HoldsControl))
             {
                 session.ZoomTo(zooming.Turn(delta, session.Zoom, TimeSpan.FromMilliseconds(Environment.TickCount64)), point.Position.X, point.Position.Y);
-                PointThere(point.Position);
+                // The pointer that a finger left goes along with the picture. The mouse hasn't moved.
+                if (arrow.Visibility == Visibility.Visible) ShowPointer(); else PointThere(point.Position);
                 Glide();
                 e.Handled = true;
                 return;
@@ -414,6 +416,8 @@ sealed partial class SessionView : Grid
             e.Handled = true;
         };
     }
+
+    void LoseMouse() { mouse = null; pressed.Clear(); session.ReleaseAll(); }
 
     bool Press(PointerPoint point)
     {
@@ -478,7 +482,7 @@ sealed partial class SessionView : Grid
         // After a pause it goes on where it was, without a jump.
         seconds = Math.Min(seconds, 0.05);
         var moved = session.Move(Zooming.Push(at.X, panel.ActualWidth) * seconds, Zooming.Push(at.Y, panel.ActualHeight) * seconds);
-        if (HasAll && at.Y < Edge && moved.Y == 0) Push(true);
+        if (HasAll && MayPush && at.Y < Edge && moved.Y == 0) Push(true);
         // At its end, or no longer close to an edge. The next movement of the mouse asks again.
         if (moved == (0, 0)) { StopGliding(); return; }
         // Something else is under the mouse now, also while it drags.

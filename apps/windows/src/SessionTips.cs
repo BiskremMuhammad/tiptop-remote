@@ -91,9 +91,10 @@ sealed partial class SessionTips : Grid
         var start = Ui.Primary(isZoom ? "Click anywhere to start" : "Tap anywhere to start", close);
         (start.Padding, start.Margin) = (new Thickness(32, 0, 32, 2), new Thickness(0, gap, 0, 0));
         SetRow(start, 1);
-        var inside = new Grid { Children = { above, start } };
+        var inside = new Grid { Children = { Ui.Fades(above, scrolls => card!.Background = scrolls ? Theme.Panel : Theme.Quiet), start } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // While its lines scroll, they fade into it, and that needs a solid one.
         card = new Border { Background = Theme.Quiet, CornerRadius = new CornerRadius(Theme.Corner.Card), Padding = new Thickness(24), Child = inside };
         Children.Add(lifted = Ui.Lift(card, down: 8, blur: 36).With(new Thickness(Around, 0, Around, 0), HorizontalAlignment.Center, VerticalAlignment.Center));
         SizeChanged += (_, _) => Fit();
