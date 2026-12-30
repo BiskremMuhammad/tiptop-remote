@@ -18,11 +18,16 @@ env:
   UNREAD: '^apps/(android|ios|apple)/|^apps/mac/(Sources|Tests)/|^packages/RemoteKit/|\.md$'
 
 jobs:
-  # Whether a pull request changes anything that Windows reads. Everywhere else, and when in doubt, all of it runs.
+  # Whether a pull request changes anything that Windows reads. On main: whether the very same files were green a short time ago, see once.sh.
+  # Everywhere else, and when in doubt, all of it runs.
   look:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs: { windows: "${{ steps.look.outputs.windows }}" }
+    permissions: { contents: read, actions: read, pull-requests: read }
+    outputs:
+      windows: ${{ steps.once.outputs.windows-was && 'no' || steps.look.outputs.windows }}
+      key: ${{ steps.once.outputs.windows-key }}
+      was: ${{ steps.once.outputs.windows-was }}
     steps:
       # A pull request is checked out as it would be merged. The commit before that is main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,10 +44,13 @@ jobs:
             [ -n "$others" ] || windows=no
           fi
           echo "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+      - id: once
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: .github/once.sh look windows.yml windows | tee -a "$GITHUB_OUTPUT"
 
   engine:
     needs: look
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.look.outputs.windows != 'no') }}
+    if: ${{ !cancelled() && needs.look.outputs.windows != 'no' }}
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -74,7 +82,7 @@ jobs:
 
   demo:
     needs: look
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.look.outputs.windows != 'no') }}
+    if: ${{ !cancelled() && needs.look.outputs.windows != 'no' }}
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -257,7 +265,7 @@ jobs:
           WINDOWS: ${{ needs.look.outputs.windows }}
         run: |
           want=success
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$WINDOWS" = no ]; then want=skipped; fi
+          if [ "$WINDOWS" = no ]; then want=skipped; fi
           echo "want=$want" >> "$GITHUB_OUTPUT"
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           jq -e --arg want "$want" '.look.result == "success" and (del(.look) | length == 4 and all(.[]; .result == $want))' <<<"$NEEDS"
@@ -275,3 +283,14 @@ jobs:
           name: pictures
           path: pictures
           retention-days: 7
+
+  # Says what was green, for main and for a release. It is only a name: no other job can write one.
+  tested:
+    name: "Tested: windows ${{ needs.look.outputs.was || needs.app.result == 'success' && needs.package.result == 'success' && needs.look.outputs.key || 'no' }}"
+    needs: [look, package, app]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: "true"
