@@ -15,8 +15,7 @@ class Typing(view: View, private val send: ((KeySender) -> Unit) -> Unit) : Base
     private fun become(text: String) {
         val old = composing
         composing = text
-        val (erase, add) = difference(old, text)
-        send { keys -> repeat(erase) { keys.tap(Usages.BACKSPACE) }; keys.type(add) }
+        send { it.replace(old, text) }
     }
 
     override fun commitText(text: CharSequence, cursor: Int): Boolean { become(text.toString()); composing = ""; return true }
@@ -25,7 +24,7 @@ class Typing(view: View, private val send: ((KeySender) -> Unit) -> Unit) : Base
 
     override fun deleteSurroundingText(before: Int, after: Int): Boolean {
         composing = ""
-        send { keys -> repeat(before.coerceIn(0, 200)) { keys.tap(Usages.BACKSPACE) }; repeat(after.coerceIn(0, 200)) { keys.tap(0x4C) } }
+        send { keys -> keys.erase(before.coerceIn(0, 200)); repeat(after.coerceIn(0, 200)) { keys.tap(0x4C) } }
         return true
     }
     override fun deleteSurroundingTextInCodePoints(before: Int, after: Int) = deleteSurroundingText(before, after)

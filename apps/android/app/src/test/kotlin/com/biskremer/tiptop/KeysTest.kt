@@ -128,6 +128,46 @@ class KeysTest {
         sent("e1-0")
     }
 
+    @Test fun `an accent is put on its own letter, and nothing before it is touched`() {
+        val erase = arrayOf("2a+0", "2a-0")
+        for ((accent, letter) in listOf("´" to "é", "ˆ" to "ê", "¨" to "ë", "\"" to "ë", "`" to "è", "¨" to "Ë")) {
+            keys.replace("", accent); keys.replace(accent, letter)
+            sent("“$accent”", *erase, "“$letter”")
+        }
+        // Nothing of its own: nothing to take back.
+        keys.replace("", ""); keys.replace("", "é"); keys.erase(0)
+        sent("“é”")
+        // Shift is held for the letter: up around the correction, and then down again.
+        for (shift in listOf(Usages.SHIFT, 0xE5)) {
+            val name = shift.toString(16)
+            keys.press(shift, false, false); keys.replace("", "¨"); keys.replace("¨", "Ë"); keys.release(shift)
+            sent("$name+1", "“¨”", "$name-0", *erase, "$name+1", "“Ë”", "$name-0")
+        }
+        assertEquals(0, keys.modifiers)
+    }
+
+    /** Whatever a keyboard makes of a word: what is on the other computer is the new word, and what stood before it still stands. */
+    @Test fun `a correction never takes back more than its own`() {
+        val random = kotlin.random.Random(1)
+        val letters = "abë´¨اأ🙂 ".codePoints().toArray()
+        fun word() = buildString { repeat(random.nextInt(6)) { appendCodePoint(letters[random.nextInt(letters.size)]) } }
+        repeat(5000) {
+            if (random.nextBoolean()) keys.press(Usages.SHIFT, false, false)
+            val before = "before "
+            val there = mutableListOf(*before.map(Char::toString).toTypedArray())
+            val (old, new) = word() to word()
+            keys.replace("", old); keys.replace(old, new)
+            for (one in sent) when {
+                one.startsWith("“") -> one.drop(1).dropLast(1).codePoints().forEach { there += String(Character.toChars(it)) }
+                one.startsWith("2a+") -> { assertEquals("Without Shift", "2a+0", one); there.removeAt(there.lastIndex); assertTrue("Something before it is gone", there.size >= before.length) }
+                one.startsWith("2c+") -> there += " "
+            }
+            assertEquals(before + new, there.joinToString(""))
+            keys.release(Usages.SHIFT); sent.clear()
+            assertEquals(0, keys.modifiers)
+        }
+    }
+
     @Test fun `caps lock counts`() { keys.press(0x04, false, capsLock = true); sent("4+16") }
 
     @Test fun `keys are known by their place`() {
