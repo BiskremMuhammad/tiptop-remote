@@ -45,8 +45,8 @@ sealed partial class SmallButton : Button
             if (far is { } x) Stand(x);
         }), true);
         // After the button itself has decided whether this was a click.
-        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => Drop()), true);
-        PointerCaptureLost += (_, _) => Drop();
+        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => LetGo()), true);
+        PointerCaptureLost += (_, _) => LetGo();
         // Taken away by Windows: back to where it was.
         PointerCanceled += (_, _) => { press = null; Stand(0); };
         Look(byFinger: false, onTips: false, hasFiles: false);
@@ -62,7 +62,7 @@ sealed partial class SmallButton : Button
     public void Fit(double width) { this.width = width; Stand(0); }
 
     /// Let go, and it stays there.
-    void Drop()
+    void LetGo()
     {
         var isDrag = press is { IsDrag: true };
         press = null;
