@@ -11,6 +11,8 @@ public struct MousePad: Sendable {
     public enum Act: Equatable, Sendable {
         /// Of the pointer, on this screen.
         case move(Double, Double)
+        /// To where it was when the finger came down: what the finger did since was no sliding.
+        case back
         case click(count: Int), rightClick
         /// The first button goes down where the pointer is, and up again.
         case hold, letGo
@@ -40,7 +42,7 @@ public struct MousePad: Sendable {
     private enum State: Equatable {
         case none
         /// One finger, not decided yet. The pointer already goes along, so that small ways are exact.
-        case touching(start: Point, at: Double, count: Int, furthest: Double, pointer: Point)
+        case touching(start: Point, at: Double, count: Int, furthest: Double)
         case moving, dragging
         /// Two fingers, not decided yet.
         case pair(middle: Point, apart: Double, at: Double, isTap: Bool)
@@ -58,8 +60,8 @@ public struct MousePad: Sendable {
 
     /// Whether the first button is down over there.
     public var isDragging: Bool { state == .dragging }
-    /// The pointer goes where one finger goes. Only then it pushes the picture at the edges.
-    public var isPointing: Bool { switch state { case .touching, .moving, .dragging: true; default: false } }
+    /// One finger slides, and is no tap any more. Only then the pointer pushes the picture at the edges, or a tap would click what came under it.
+    public var isPointing: Bool { switch state { case .moving, .dragging: true; default: false } }
     /// `held` is worth asking after `holdTime`.
     public var mayHold: Bool { if case .touching = state { true } else { false } }
 
@@ -72,11 +74,11 @@ public struct MousePad: Sendable {
             let count = lastTap.map { time - $0.at <= Self.twice ? $0.count + 1 : 1 } ?? 1
             lastTap = nil
             (last, lastTime, speed) = (fingers[0], time, 0)
-            state = .touching(start: fingers[0], at: time, count: count, furthest: 0, pointer: Point(0, 0))
-        case (2, .touching(_, let began, _, let furthest, let pointer)):
+            state = .touching(start: fingers[0], at: time, count: count, furthest: 0)
+        case (2, .touching(_, let began, _, let furthest)):
             pair(fingers, at: began, isTap: furthest <= Self.tap)
             // Two fingers never land together. What the first did meanwhile was nothing.
-            if furthest <= Self.tap { return back(pointer) }
+            if furthest <= Self.tap { return back(furthest) }
         case (2, .moving), (2, .finished): pair(fingers, at: time, isTap: false)
         case (3..., .pair): state = .finished
         default: break
@@ -86,15 +88,15 @@ public struct MousePad: Sendable {
     private mutating func pair(_ fingers: [Point], at time: Double, isTap: Bool) {
         state = .pair(middle: Self.middle(fingers[0], fingers[1]), apart: fingers[0].distance(fingers[1]), at: time, isTap: isTap)
     }
-    private func back(_ pointer: Point) -> [Act] { pointer == Point(0, 0) ? [] : [.move(-pointer.x, -pointer.y)] }
+    private func back(_ furthest: Double) -> [Act] { furthest > 0 ? [.back] : [] }
 
     public mutating func moved(_ fingers: [Point], at time: Double) -> [Act] {
         guard let first = fingers.first else { return [] }
         switch state {
-        case .touching(let start, let began, let count, let furthest, let pointer):
+        case .touching(let start, let began, let count, let furthest):
             guard let way = slide(first, time) else { return [] }
             let far = max(furthest, start.distance(first))
-            state = far > Self.tap ? .moving : .touching(start: start, at: began, count: count, furthest: far, pointer: Point(pointer.x + way.x, pointer.y + way.y))
+            state = far > Self.tap ? .moving : .touching(start: start, at: began, count: count, furthest: far)
             return [.move(way.x, way.y)]
         case .moving, .dragging: return slide(first, time).map { [.move($0.x, $0.y)] } ?? []
         case .pair(let start, let apart, _, _) where fingers.count >= 2:
@@ -126,10 +128,10 @@ public struct MousePad: Sendable {
 
     /// `holdTime` after the finger came down.
     public mutating func held() -> [Act] {
-        guard case .touching(_, _, _, let furthest, let pointer) = state, furthest <= Self.still else { return [] }
+        guard case .touching(_, _, _, let furthest) = state, furthest <= Self.still else { return [] }
         state = .dragging
         // It takes hold of what the pointer was on.
-        return back(pointer) + [.hold]
+        return back(furthest) + [.hold]
     }
 
     /// Some fingers went up. `first`: the oldest was among them. `left`: how many are still down.
@@ -137,9 +139,9 @@ public struct MousePad: Sendable {
     public mutating func ended(first: Bool, left: Int, at time: Double, isCancelled: Bool = false) -> [Act] {
         var acts: [Act] = []
         switch state {
-        case .touching(_, let began, let count, _, let pointer):
+        case .touching(_, let began, let count, let furthest):
             if !isCancelled, time - began <= Self.holdTime {
-                acts = back(pointer) + [.click(count: count)]
+                acts = back(furthest) + [.click(count: count)]
                 lastTap = (time, count)
             }
         case .dragging where first: acts = [.letGo]; state = .finished
@@ -169,5 +171,48 @@ public enum PointerReach {
         let start = max(room.start, picture.start), end = min(room.end, picture.end)
         // Sizes are rounded, so less than a point too much is none.
         return (start, max(start, picture.end > room.end + 0.5 ? end - arrow : end))
+    }
+}
+
+/// Where that pointer is, on the other screen and on this one.
+public struct GlassPointer: Sendable {
+    /// On the other screen, from 0 to 1.
+    public private(set) var place = CGPoint(x: 0.5, y: 0.5)
+    /// When the finger came down.
+    private var start = CGPoint(x: 0.5, y: 0.5)
+    public init() {}
+
+    /// On this screen.
+    public func tip(in view: Viewport) -> CGPoint { view.place(place) }
+    public mutating func toMiddle(of view: Viewport) { if !view.seen.isEmpty { place = view.fraction(CGPoint(x: view.seen.midX, y: view.seen.midY)) } }
+    public mutating func put(_ point: CGPoint, in view: Viewport) { place = view.fraction(point); stay(in: view) }
+    public mutating func began() { start = place }
+    public mutating func back(in view: Viewport) { place = start; stay(in: view) }
+    public mutating func move(_ x: Double, _ y: Double, in view: Viewport) {
+        let tip = tip(in: view)
+        put(CGPoint(x: tip.x + x, y: tip.y + y), in: view)
+    }
+    /// The picture was moved or zoomed, or the room changed. Never out of sight, and not a hair away while it is in sight.
+    public mutating func stay(in view: Viewport) {
+        guard !view.seen.isEmpty else { return }
+        let tip = tip(in: view), near = view.nearest(tip)
+        if hypot(near.x - tip.x, near.y - tip.y) > 0.01 { place = view.fraction(near) }
+    }
+
+    /// Points a second, of the picture: near an edge the pointer pushes one that goes on there.
+    /// Not only when it is zoomed: with the keyboard up all of the picture may be higher than its room.
+    private func push(_ view: Viewport) -> CGVector {
+        let tip = tip(in: view), room = view.reach
+        return CGVector(dx: -EdgePush.speed(at: tip.x - room.minX, length: room.width), dy: -EdgePush.speed(at: tip.y - room.minY, length: room.height))
+    }
+    public func isAtEdge(of view: Viewport) -> Bool { push(view) != .zero }
+    /// The next bit of that. The pointer stays where it is here, so something else comes under it. False: it isn't near an edge, or the picture is at its end.
+    public mutating func push(_ view: inout Viewport, for seconds: Double) -> Bool {
+        let speed = push(view), before = view.frame.origin, here = tip(in: view)
+        guard speed != .zero else { return false }
+        view.move(by: CGVector(dx: speed.dx * seconds, dy: speed.dy * seconds))
+        guard view.frame.origin != before else { return false }
+        put(here, in: view)
+        return true
     }
 }
