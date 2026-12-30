@@ -37,7 +37,6 @@ class Settings(context: Context, name: String = "settings") : Updates.Memory {
     var idleMinutes by number("idleMinutes", 0)
 
     override var lookedAt by long("lookedAt", 0)
-    override var isTester by flag("isTester", false)
 
     /** The style the person chose for a computer. */
     fun look(id: String) = DeviceLook.from(saved.getString("look.$id", null))

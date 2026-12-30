@@ -109,7 +109,7 @@ object Demo {
 
     private fun pretendUpdates(what: String, settings: Settings, scope: CoroutineScope, context: Context): Updates {
         // Each start looks again, as the first one of the day does.
-        settings.lookedAt = 0; settings.isTester = false
+        settings.lookedAt = 0
         val version = Updates.Version("1.27.105", BuildConfig.VERSION_CODE + if (what == "none") 0 else 1)
         return Updates(BuildConfig.VERSION_CODE, settings, scope, System::currentTimeMillis, {
             delay(1500)

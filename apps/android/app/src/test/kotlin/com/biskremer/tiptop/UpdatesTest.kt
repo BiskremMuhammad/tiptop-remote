@@ -13,7 +13,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -25,7 +24,7 @@ class UpdatesTest {
     private var opens = true
     private var opened = 0
     private var sessionIsOpen = false
-    private val memory = object : Updates.Memory { override var lookedAt = -DAY; override var isTester = false }
+    private val memory = object : Updates.Memory { override var lookedAt = -DAY }
     private fun made(build: Int) = Updates(build, memory, scope, { scope.currentTime }, { looks++; delay(takes); answer }) { opened++; opens }
     private fun Updates.front() { inUse(true) { !sessionIsOpen }; scope.runCurrent() }
     private fun Updates.away() { inUse(false) { true }; scope.runCurrent() }
@@ -107,20 +106,39 @@ class UpdatesTest {
         assertEquals(Note.None, updates.note); assertEquals("1.27.105", updates.newer)
     }
 
-    @Test fun `the public hears only of the public one`() {
-        answer = read(1303, 1617)
-        val updates = updates(1303); updates.check(); scope.runCurrent()
-        assertNull(updates.newer); assertFalse(memory.isTester)
+    @Test fun `a look that is stopped before it began doesn't block the next one`() {
+        takes = 1000
+        val updates = updates()
+        updates.check(); updates.inUse(false) { true }
+        scope.runCurrent(); assertFalse(updates.isLooking)
+        wait(10); looks = 0; updates.front(); wait(1)
+        assertEquals(1, looks); assertEquals("1.27.105", updates.newer)
     }
 
-    @Test fun `whoever had one before everybody hears of those, also once the public has caught up`() {
-        answer = read(1303, 1617)
-        updates(1617).run { check(); scope.runCurrent(); assertNull(newer) }
-        assertTrue(memory.isTester)
-        answer = read(1617, 1650)
-        updates(1617).run { check(); scope.runCurrent(); assertEquals("1.1.1650", newer) }
-        answer = read(1700)
-        updates(1617).run { check(); scope.runCurrent(); assertNull("Google gives them only what is on the test track", newer) }
+    /** What a copy says after a press. */
+    private fun said(build: Int, file: Answer) = updates(build).run { answer = file; check(); scope.runCurrent(); newer to note }
+
+    @Test fun `the public hears only of the public one`() {
+        assertEquals(null to Note.UpToDate, said(1303, read(1303, 1617)))
+        assertEquals("1.0.1617" to Note.None, said(1303, read(1617, 1650)))
+    }
+
+    @Test fun `a tester hears of the next one for testers`() {
+        assertEquals(null to Note.UpToDate, said(1617, read(1303, 1617)))
+        assertEquals("1.1.1650" to Note.None, said(1617, read(1303, 1650)))
+    }
+
+    @Test fun `whoever had a version before the file named it still hears of the next public one`() {
+        said(1617, read(1303, 1617))
+        assertEquals("1.0.1700" to Note.None, said(1617, read(1700)))
+        said(1700, read(1617, 1800))
+        assertEquals(null to Note.UpToDate, said(1700, read(1700, 1800)))
+        assertEquals("1.0.1900" to Note.None, said(1700, read(1900)))
+    }
+
+    @Test fun `a copy newer than all in the file claims nothing`() {
+        assertEquals(null to Note.None, said(1700, read(1617)))
+        assertEquals(null to Note.None, said(1700, read(1303, 1617)))
     }
 
     private companion object { const val DAY = 86_400_000L }

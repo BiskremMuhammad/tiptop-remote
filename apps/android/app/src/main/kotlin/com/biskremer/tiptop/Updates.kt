@@ -14,6 +14,7 @@ import com.biskremer.tiptop.engine.Newest
 import com.biskremer.tiptop.engine.newestVersion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -32,11 +33,7 @@ class Updates(private val build: Int, private val memory: Memory, private val sc
         data object Useless : Answer
     }
     /** What stays when the app ends. */
-    interface Memory {
-        var lookedAt: Long
-        /** This device had a version once that wasn't public yet. */
-        var isTester: Boolean
-    }
+    interface Memory { var lookedAt: Long }
     enum class Note { None, Checking, UpToDate, NoInternet, Failed }
 
     /** Known until a later look says otherwise. */
@@ -83,13 +80,14 @@ class Updates(private val build: Int, private val memory: Memory, private val sc
         storeFailed = false
         say(Note.None)
         memory.lookedAt = now()
-        look = scope.launch {
+        // At once: a look that is stopped before it began would never reach its end, and block all later ones.
+        look = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val slow = launch { delay(1000); note = Note.Checking }
             var says = Note.None
             try {
                 val answer = try { ask() } catch (stop: CancellationException) { throw stop } catch (_: Exception) { Answer.Useless }
                 says = when (answer) {
-                    is Answer.Read -> { newer = newest(answer)?.name; if (newer == null) Note.UpToDate else Note.None }
+                    is Answer.Read -> { val mine = mine(answer); newer = mine?.takeIf { it.build > build }?.name; if (mine != null && newer == null) Note.UpToDate else Note.None }
                     Answer.NoNetwork -> if (wasPressed) Note.NoInternet else Note.None
                     Answer.Useless -> if (wasPressed) Note.Failed else Note.None
                 }
@@ -101,11 +99,11 @@ class Updates(private val build: Int, private val memory: Memory, private val sc
         }
     }
 
-    /** Whoever once had a version before everybody goes on getting those. Google gives them no others. */
-    private fun newest(answer: Answer.Read): Version? {
-        if (build > answer.public.build) memory.isTester = true
-        return (if (memory.isTester) answer.test else answer.public)?.takeIf { it.build > build }
-    }
+    /**
+     * The one to compare with. Worked out anew from each file and never remembered: Google Play may have the public one before the file does.
+     * Null when this copy is newer than all in the file. Then nothing can be said about it.
+     */
+    private fun mine(answer: Answer.Read) = if (build <= answer.public.build) answer.public else answer.test?.takeIf { build <= it.build }
 
     private fun say(what: Note) {
         notes?.cancel()
