@@ -165,7 +165,7 @@ trial: profile
 # Only from main exactly as it is at GitHub, so that everyone can see what they got. Or from BRANCH=release/…, when it must not take along what is new in main.
 # Its zip has a name of its own, because the one of "make package" isn't scanned.
 RELEASE := $(CACHE)/mac-release
-UPDATES := https://tiptop.biskremer.com/updates/mac.xml
+UPDATES := https://updates.tiptop.biskremer.com/mac.xml
 BRANCH := main
 release: profile
 	@apps/mac/Scripts/release-number.sh source "$(BRANCH)"
@@ -196,7 +196,7 @@ release: profile
 	spctl --assess --type execute -v "$(RELEASE)/ready/Tiptop Remote.app"
 	rm -f dist/Tiptop-mac-release.zip && ditto -c -k --keepParent "$(RELEASE)/ready/Tiptop Remote.app" dist/Tiptop-mac-release.zip
 
-# What brings that release to every Mac that has Tiptop: dist/updates, with the file for GitHub and the list for our website. Uploads nothing.
+# What brings that release to every Mac that has Tiptop: dist/updates, with the file for GitHub and the list. Uploads nothing.
 # Asks for the update key from the password manager. Looks at the file itself first, because an update goes in without Gatekeeper's question.
 FEED := dist/updates
 feed: sparkle

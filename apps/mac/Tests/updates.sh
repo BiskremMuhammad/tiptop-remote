@@ -270,6 +270,45 @@ must='<sparkle:criticalUpdate sparkle:version="5"/>'; feed 6 Try-6.zip ours.key 
 if until_true says "$found dot" && sleep 3 && ! fetched .zip; then say ok "a copy that isn't older than the number may wait"; else say no "a copy that isn't older than the number may wait"; fi
 stop; must=
 
+# A list that isn't there yet.
+rm site/mac.xml; start away often
+if until_true looks 3 && says quiet && ! gone; then say ok "no list there yet: it says nothing and goes on"; else say no "no list there yet: it says nothing and goes on"; fi
+feed 6 Try-6.zip ours.key ours.key
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and what comes then goes in"; else say no "and what comes then goes in"; fi
+stop
+
+# A few Macs first: their settings name the early list, where a version is marked that not everybody gets yet.
+first() { defaults write $id SUFeedURL "$site/early.xml"; }
+asked_only() { ! grep GET server.log | grep '\.xml' | grep -v "GET /$1 " >/dev/null; }
+again() { stop; "$@"; defaults delete $id SULastCheckTime 2>/dev/null || true; : >server.log; rm -f run/state; launch; }
+must='<sparkle:channel>first</sparkle:channel>'; feed 6 Try-6.zip ours.key ours.key; must=; mv site/mac.xml site/early.xml
+feed 5 Try-6.zip ours.key ours.key
+start away often
+if until_true looks 3 && ! fetched .zip && asked_only mac.xml && grep -q '^PACE 2700 3600 600 600$' run/log; then say ok "every other Mac asks the usual list, at the usual pace"; else say no "every other Mac asks the usual list, at the usual pace"; fi
+cp site/early.xml site/mac.xml; : >server.log
+if until_true looks 3 && ! fetched .zip && [ "$(installed)" = 5 ] && ! grep -q 'STATE.*found' run/log; then say ok "and takes no marked version, also when the early list lies there"; else say no "and takes no marked version, also when the early list lies there"; fi
+touch run/press
+if until_true says upToDate; then say ok "nor by hand"; else say no "nor by hand"; fi
+feed 5 Try-6.zip ours.key ours.key; again first
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ] && asked_only early.xml && grep -q '^PACE 270 330 240 120$' run/log; then say ok "a Mac that is first asks the early list, at its own pace, and takes it"; else say no "a Mac that is first asks the early list, at its own pace, and takes it"; fi
+stop
+start; until_true says upToDate || true; again first
+if until_true says 'ready("0.0.6") dot' && touch run/away-600 && sleep 3 && [ "$(installed)" = 5 ] && touch run/away-120 && until_true test -e run/started-6; then say ok "and it goes in after two quiet minutes"; else say no "and it goes in after two quiet minutes"; fi
+stop
+start; until_true says upToDate || true; touch run/away-120; feed 6 Try-6.zip ours.key ours.key; again true
+if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ] && touch run/away-600 && until_true test -e run/started-6; then say ok "everybody else waits for ten"; else say no "everybody else waits for ten"; fi
+stop
+ago() { defaults write $id SULastCheckTime -date "$(date -u -v-5M '+%Y-%m-%d %H:%M:%S +0000')"; }
+feed 5 Try-6.zip ours.key ours.key; cp site/mac.xml site/early.xml
+start manual real; until_true says upToDate || true; stop; ago; : >server.log; launch; sleep 6
+if ! grep -q GET server.log; then say ok "five minutes after the last look nobody else looks at the start"; else say no "five minutes after the last look nobody else looks at the start"; fi
+stop; first; ago; launch
+if until_true fetched early.xml; then say ok "but a Mac that is first does"; else say no "but a Mac that is first does"; fi
+stop
+must='<sparkle:channel>first</sparkle:channel>'; feed 6 Try-6.zip ours.key ours.key; must=; sed -i '' 's/<sparkle:channel>first<.sparkle:channel>//' site/mac.xml
+refuses "a mark that somebody else took off" 'feed is improperly signed'
+rm site/early.xml
+
 cp site/Try-6.zip good.zip
 feed 6 Try-6.zip ours.key ours.key
 python3 - site/Try-6.zip <<'PY'

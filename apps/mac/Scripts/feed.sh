@@ -14,8 +14,8 @@ case "$code" in
         [ -n "$live" ] && [ "$build" -gt "$live" ] || stop "Build $build isn't newer than what people have (${live:-unknown})."
         must=$(sed -nE 's/.*<sparkle:criticalUpdate sparkle:version="([0-9]+)".*/\1/p' "$out/live.xml" | sort -n | tail -1)
         [ -z "$must" ] || [ -n "$critical" ] || stop "The last list says that copies below build $must must not wait. Say so again with CRITICAL=$must, or end it with CRITICAL=0.";;
-    404) echo "There is no list online yet. This is the first.";;
-    *) stop "Our website doesn't say which version people have.";;
+    404) echo "There is no list at $list yet. If an earlier one elsewhere named copies that must not wait, say so again with CRITICAL.";;
+    *) stop "$list doesn't say which version people have.";;
 esac
 rm -f "$out/live.xml"
 # The list may have been taken back, and then only the tags know.
@@ -36,4 +36,4 @@ mark=(); [ "${critical:-0}" -eq 0 ] || mark=(--critical-update-version "$critica
 printf '%s\n' "$key" | "$sparkle/bin/generate_appcast" --ed-key-file - --download-url-prefix "$downloads/" ${mark[@]+"${mark[@]}"} -o "$out/mac.xml" "$out"
 grep -q "<sparkle:version>$build<" "$out/mac.xml"
 printf '%s\n' "$key" | "$sparkle/bin/sign_update" --ed-key-file - --verify "$out/mac.xml"
-echo "Ready in $out, for the tag mac/v$version+$build. First the zip to GitHub, then mac.xml to our website: VERSIONING.md."
+echo "Ready in $out, for the tag mac/v$version+$build. First the zip to GitHub, then the list: VERSIONING.md."
