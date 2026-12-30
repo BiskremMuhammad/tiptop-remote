@@ -119,6 +119,36 @@ class ShortcutTest {
         send(KeyEvent.ACTION_UP, alt)
     }
 
+    /** The tips are there, and our key is asked first. */
+    @Test fun ourOwnKeyWorksWhileTheTipsAreOpen() {
+        val alt = KeyEvent.KEYCODE_ALT_RIGHT
+        val settings = app.model!!.settings
+        test.runOnMainSync { settings.ownKey = "alt"; settings.sawMouseTips = true; settings.fingerIsMouse = false }
+        fun tips() {
+            send(KeyEvent.ACTION_DOWN, alt); press(KeyEvent.KEYCODE_C); send(KeyEvent.ACTION_UP, alt)
+            until("No controls") { "Tips" in names }
+            test.runOnMainSync { settings.sawTouchTips = false }
+            // Closed, so the tips come: this way of using the fingers hasn't been explained.
+            press(KeyEvent.KEYCODE_ESCAPE)
+            until("No tips") { settings.sawTouchTips }
+            SystemClock.sleep(1000)
+        }
+        tips()
+        send(KeyEvent.ACTION_DOWN, alt); press(KeyEvent.KEYCODE_M); send(KeyEvent.ACTION_UP, alt)
+        assertTrue("M did nothing", settings.fingerIsMouse)
+        // They are gone, so a key gets to the computer again.
+        SystemClock.sleep(1000)
+        send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT)
+        until("The tips still take the keys") { viewer.session!!.keys.modifiers != 0 }
+        send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)
+        test.runOnMainSync { settings.fingerIsMouse = false }
+        tips()
+        send(KeyEvent.ACTION_DOWN, alt)
+        until("The list didn't take their place") { "L, Leave" in names }
+        send(KeyEvent.ACTION_UP, alt)
+        until("The list stayed") { "L, Leave" !in names }
+    }
+
     private fun shade(isOpen: Boolean) {
         test.uiAutomation.executeShellCommand("cmd statusbar " + if (isOpen) "expand-notifications" else "collapse").close()
         until("The notifications didn't move") { window.hasWindowFocus() != isOpen }

@@ -103,28 +103,46 @@ class KeysTest {
     @Test fun `only shortcuts and Shift pass the on-screen keyboard, and a key goes up the way it went down`() {
         val (alt, shift, letter) = listOf(KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_E)
         val (withAlt, withShift) = listOf(KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
-        val shortcuts = ShortcutKeys { altIsCommand }
+        val shortcuts = ShortcutKeys({ altIsCommand }) { "off" }
+        fun has(code: Int, isDown: Boolean, state: Int) = shortcuts.has(code, isDown, state) { _, _ -> 0 }
         // Plain typing, large letters and AltGr.
         val altGr = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
         for ((code, state) in listOf(letter to 0, letter to withShift, KeyEvent.KEYCODE_ALT_RIGHT to altGr, letter to altGr, KeyEvent.KEYCODE_BACK to 0)) {
-            assertFalse(shortcuts.has(code, true, state)); assertFalse(shortcuts.has(code, false, state))
+            assertFalse(has(code, true, state)); assertFalse(has(code, false, state))
         }
         // Alt first: all of it. Up in any order.
-        assertTrue(shortcuts.has(alt, true, withAlt)); assertTrue(shortcuts.has(shift, true, withAlt or withShift)); assertTrue(shortcuts.has(letter, true, withAlt or withShift))
-        assertTrue(shortcuts.has(alt, false, withShift)); assertTrue(shortcuts.has(letter, false, withShift)); assertTrue(shortcuts.has(shift, false, 0))
+        assertTrue(has(alt, true, withAlt)); assertTrue(has(shift, true, withAlt or withShift)); assertTrue(has(letter, true, withAlt or withShift))
+        assertTrue(has(alt, false, withShift)); assertTrue(has(letter, false, withShift)); assertTrue(has(shift, false, 0))
         // Shift first, also around a letter that is typed.
-        assertTrue(shortcuts.has(shift, true, withShift)); assertFalse(shortcuts.has(letter, true, withShift)); assertFalse(shortcuts.has(letter, false, withShift))
-        assertTrue(shortcuts.has(alt, true, withAlt or withShift)); assertTrue(shortcuts.has(letter, true, withAlt or withShift))
-        assertTrue(shortcuts.has(letter, false, withAlt or withShift)); assertTrue(shortcuts.has(alt, false, withShift)); assertTrue(shortcuts.has(shift, false, 0))
+        assertTrue(has(shift, true, withShift)); assertFalse(has(letter, true, withShift)); assertFalse(has(letter, false, withShift))
+        assertTrue(has(alt, true, withAlt or withShift)); assertTrue(has(letter, true, withAlt or withShift))
+        assertTrue(has(letter, false, withAlt or withShift)); assertTrue(has(alt, false, withShift)); assertTrue(has(shift, false, 0))
         // Without a word about what else is down.
-        for (code in listOf(alt, shift, letter)) assertTrue(shortcuts.has(code, true, 0))
-        for (code in listOf(alt, shift, letter)) assertTrue(shortcuts.has(code, false, 0))
-        assertFalse(shortcuts.has(letter, true, 0))
+        for (code in listOf(alt, shift, letter)) assertTrue(has(code, true, 0))
+        for (code in listOf(alt, shift, letter)) assertTrue(has(code, false, 0))
+        assertFalse(has(letter, true, 0))
         // The window lost the keyboard while Alt was down.
-        shortcuts.has(alt, true, withAlt); shortcuts.forget()
-        assertFalse(shortcuts.has(letter, true, 0))
+        has(alt, true, withAlt); shortcuts.forget()
+        assertFalse(has(letter, true, 0))
         altIsCommand = true
-        assertTrue(shortcuts.has(KeyEvent.KEYCODE_ALT_RIGHT, true, altGr)); assertTrue(shortcuts.has(letter, true, altGr))
+        assertTrue(has(KeyEvent.KEYCODE_ALT_RIGHT, true, altGr)); assertTrue(has(letter, true, altGr))
+    }
+
+    @Test fun `the very first AltGr of a German keyboard goes to the on-screen keyboard, and types`() {
+        val (altGr, q) = KeyEvent.KEYCODE_ALT_RIGHT to KeyEvent.KEYCODE_Q
+        val state = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        fun english(code: Int, with: Int) = if (with == 0 && code in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) 'a'.code + code - KeyEvent.KEYCODE_A else 0
+        fun german(code: Int, with: Int) = if (with == state && code == q) '@'.code else english(code, with)
+        for (before in listOf(emptyList(), listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_N))) {
+            val shortcuts = ShortcutKeys({ altIsCommand }) { "" }
+            for (code in before) { assertFalse(shortcuts.has(code, true, 0, ::german)); assertFalse(shortcuts.has(code, false, 0, ::german)) }
+            assertFalse(shortcuts.has(altGr, true, state, ::german)); assertFalse(shortcuts.has(q, true, state, ::german))
+            assertFalse(shortcuts.has(q, false, state, ::german)); assertFalse(shortcuts.has(altGr, false, 0, ::german))
+        }
+        // Where it writes nothing it is Tiptop's own, or a shortcut.
+        assertTrue(ShortcutKeys({ altIsCommand }) { "" }.has(altGr, true, state, ::english))
+        // As chosen in the settings.
+        assertTrue(ShortcutKeys({ altIsCommand }) { "alt" }.has(altGr, true, state, ::german))
     }
 
     @Test fun `Shift stays down while the on-screen keyboard types with it`() {

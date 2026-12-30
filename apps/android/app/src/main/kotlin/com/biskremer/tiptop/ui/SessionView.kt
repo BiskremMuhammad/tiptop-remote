@@ -109,7 +109,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         when (letter) {
             'S' -> { uncover(); send() }
             'G' -> { uncover(); session.files.copied?.let(save) ?: session.files.ask() }
-            'M' -> settings.fingerIsMouse = !settings.fingerIsMouse
+            'M' -> { tips = false; settings.fingerIsMouse = !settings.fingerIsMouse }
             'C' -> control()
             'L' -> session.leave()
         }
@@ -143,9 +143,9 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         }
         AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)) { settings.ownKey }.also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) {
             it.isInFront = isReachable && !covered; it.isMouse = isMouse; it.isUnderTips = tips
-            it.takesOwnKey = isReachable && !tips; it.canDo = ::can; it.does = ::act
-            // It takes the place of the controls.
-            it.lists = { shows -> if (shows) controls = false; shortcuts = shows }
+            it.takesOwnKey = isReachable; it.canDo = ::can; it.does = ::act
+            // It takes the place of the controls and the tips.
+            it.lists = { shows -> if (shows) { controls = false; tips = false }; shortcuts = shows }
         }
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))

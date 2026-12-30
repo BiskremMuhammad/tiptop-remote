@@ -7,9 +7,10 @@ import android.view.KeyEvent
  * The one key of a connected keyboard that is Tiptop's own. Held with a letter it does something here. Held alone for half a second it shows
  * the list of those letters. With every other key it goes to the computer, as if it was never ours, and before that key.
  *
+ * `readsAloud`: a screen reader runs. Its own keys come first.
  * Without any screen or clock, so that tests can walk through all of it. Keys are named by their place, as in [Usages].
  */
-class OwnKey(private val key: () -> Int?, private val hands: Hands) {
+class OwnKey(private val key: () -> Int?, private val hands: Hands, private val readsAloud: () -> Boolean = { false }) {
     interface Hands {
         /** To the computer, because it wasn't for us. */
         fun send(key: Int, down: Boolean)
@@ -47,7 +48,12 @@ class OwnKey(private val key: () -> Int?, private val hands: Hands) {
         kept -= key
         if (key == this.key()) {
             // Its end never came, or it is another one now and the first is still down.
-            if (phase != Phase.Up) { if (held != key && phase != Phase.Through) kept += held; close() }
+            if (phase != Phase.Up) {
+                // The computer still has it, and nobody else would let it go there.
+                if (held == key && phase == Phase.Through) hands.send(key, false)
+                if (held != key && phase != Phase.Through) kept += held
+                close()
+            }
             held = key
             if (modifiers.isNotEmpty()) { phase = Phase.Through; return false }
             phase = Phase.Waiting
@@ -55,7 +61,7 @@ class OwnKey(private val key: () -> Int?, private val hands: Hands) {
             return true
         }
         val isOurs = letter in LETTERS && modifiers.isEmpty()
-        if (Usages.modifier(key) != 0) modifiers += key
+        if (Usages.modifier(key) != 0 || (key in READER && readsAloud())) modifiers += key
         if (phase == Phase.Up && !(isOurs && isHeld)) return false
         if (isOurs) {
             kept += key
@@ -117,6 +123,9 @@ class OwnKey(private val key: () -> Int?, private val hands: Hands) {
         fun now(chosen: String) = which(chosen) {
             InputDevice.getDeviceIds().any { id -> InputDevice.getDevice(id)?.takeIf { !it.isVirtual && it.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC }?.let { rightAltWrites(it.keyCharacterMap::get) } == true }
         }
+        /** What TalkBack takes for its own shortcuts, besides Alt and Command. */
+        private val READER = setOf(Usages.CAPS_LOCK, Usages.INSERT)
+
         /** Also ours when there is nothing to do, so that nothing surprising happens on the computer. */
         val LETTERS = ('1'..'9').toSet() + setOf('D', 'S', 'G', 'M', 'C', 'L')
 

@@ -17,13 +17,14 @@ class OwnKeyTest {
     private var listShows = false
     private var clockRuns = false
     private var cannot = setOf<Char>()
+    private var readsAloud = false
     private val own = OwnKey({ key }, object : OwnKey.Hands {
         override fun send(key: Int, down: Boolean) = there(key, down)
         override fun can(letter: Char) = letter !in cannot
         override fun act(letter: Char) { did += "$letter" }
         override fun list(shows: Boolean) { assertTrue("Twice", listShows != shows); listShows = shows; did += if (shows) "list" else "gone" }
         override fun clock(runs: Boolean) { clockRuns = runs }
-    })
+    }) { readsAloud }
     private fun there(key: Int, down: Boolean) {
         if (down) { assertFalse("Down twice", key in there); there += key } else assertTrue("Up without down", there.remove(key))
         did += key.toString(16) + if (down) "+" else "-"
@@ -97,6 +98,30 @@ class OwnKeyTest {
         }
     }
 
+    @Test fun `when Android loses its end, the computer still gets one`() {
+        down(ALT); down(X); up(X); did("e6+", "1b+", "1b-")
+        // Pressed again, with no end in between.
+        down(ALT); did("e6-")
+        down(D); up(D); up(ALT); did("D")
+        assertTrue(there.isEmpty())
+        // Also with another key again, and with Shift.
+        down(ALT); down(X); down(ALT); down(X.also { there -= it }); up(X); up(ALT); assertTrue("$there", there.isEmpty())
+        down(SHIFT); down(ALT); down(ALT); up(ALT); up(SHIFT); assertTrue("$there", there.isEmpty())
+    }
+
+    @Test fun `the screen reader's own keys come first, and only while it runs`() {
+        for (reader in listOf(Usages.CAPS_LOCK, Usages.INSERT)) {
+            readsAloud = true
+            down(reader); down(ALT); halfASecond(); down(S); up(S); up(ALT)
+            assertFalse("S" in did || "list" in did); did.clear()
+            up(reader); assertTrue(there.isEmpty()); did.clear()
+            down(ALT); down(S); up(S); up(ALT); did("S")
+            readsAloud = false
+            down(reader); did.clear(); down(ALT); down(S); up(S); up(ALT); did("S")
+            up(reader); did.clear()
+        }
+    }
+
     @Test fun `after leaving nothing is waited for`() {
         down(ALT); halfASecond(); own.forget(); did("list", "gone")
         down(ALT); own.forget(); assertFalse(clockRuns); up(ALT.also { there += it })
@@ -123,13 +148,17 @@ class OwnKeyTest {
         for (seed in 0..3000) {
             val random = Random(seed)
             val held = mutableListOf<Int>()
+            // In half of them Android loses the end of our key now and then.
+            val loses = seed % 2 == 1
+            if (loses) key = ALT
             repeat(30) {
-                when (random.nextInt(8)) {
+                when (random.nextInt(if (loses) 9 else 8)) {
+                    8 -> if (ALT in held) down(ALT)
                     0, 1, 2 -> keys.random(random).let { if (it !in held) { held += it; down(it) } }
                     3, 4 -> held.randomOrNull(random)?.let { held -= it; up(it) }
                     5 -> halfASecond()
                     6 -> held.randomOrNull(random)?.let(::again)
-                    else -> when (random.nextInt(4)) { 0 -> own.clicked(); 1 -> own.picked(); 2 -> key = listOf(ALT, OwnKey.RIGHT_CONTROL, null).random(random); else -> cannot = if (cannot.isEmpty()) setOf('D') else emptySet() }
+                    else -> when (random.nextInt(4)) { 0 -> own.clicked(); 1 -> own.picked(); 2 -> if (!loses) key = listOf(ALT, OwnKey.RIGHT_CONTROL, null).random(random); else -> cannot = if (cannot.isEmpty()) setOf('D') else emptySet() }
                 }
                 assertTrue("$seed: something is held that isn't", held.containsAll(there))
             }
