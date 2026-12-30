@@ -13,7 +13,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 GITHUB = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-REPO, OWNER, OWNER_NUMBER = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REPOSITORY_OWNER"], int(os.environ["GITHUB_REPOSITORY_OWNER_ID"])
+REPO, OWNER = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REPOSITORY_OWNER"]
 BOT = "github-actions[bot]"
 watch = json.loads(Path(os.environ.get("WATCH", Path(__file__).parent / "watch.json")).read_text())
 now = time.time()
@@ -121,23 +121,19 @@ def is_stop(issue):
     return "pull_request" not in issue and re.match(r"\s*stop\b", issue["title"], re.I) is not None
 
 
-def is_lifted(stop, repo):
-    return any(one["user"]["id"] == OWNER_NUMBER and one["body"].strip().lower() == "go on" and one["created_at"] == one["updated_at"] and not one.get("performed_via_github_app")
-               for one in pages(f"repos/{repo}/issues/{stop['number']}/comments"))
-
-
 def the_signer(head):
     signer = watch["signer"]
     # Only what its own app wrote counts. The older one of GitHub's time and its own: a comment by anybody renews GitHub's.
     lives = [one for one in pages(f"repos/{signer['repo']}/issues?creator={name(signer['login'])}&state=all") if one["user"]["login"] == signer["login"] and one["title"] == "The signer is awake"]
-    life = json.loads(lives[0]["body"]) if lives else {"stops": []}
+    life = {"stops": [], "lifted": [], **(json.loads(lives[0]["body"]) if lives else {})}
     last = min(at(lives[0]["updated_at"]), at(life["time"])) if lives else 0
     since = time.strftime("%d %B, %H:%M UTC", time.gmtime(last)) if last else "ever"
 
     stops = []
     for one in signer["stoppers"]:
         stops += [(one["repo"], stop) for stop in pages(f"repos/{one['repo']}/issues?creator={name(one['login'])}&state=all") if stop["user"]["login"] == one["login"] and is_stop(stop)]
-    stops = [(repo, stop) for repo, stop in stops if not is_lifted(stop, repo)]
+    # The owner lifts one on the signer's Mac, and it says so. What is written under a stop counts for nothing.
+    stops = [(repo, stop) for repo, stop in stops if f"{repo}#{stop['number']}" not in life["lifted"]]
     for repo, stop in stops:
         which, why = f"{repo}#{stop['number']}", None
         if which not in life["stops"] and now - at(stop["created_at"]) > 30 * MINUTE: why = "The signer hasn't carried it out yet. Its Mac may be off."
