@@ -322,6 +322,7 @@ mod tests {
     use crate::windows::{
         capture::{Capture, copy, main_screen},
         decode::can_show,
+        displays::text,
         encode::{ScreenEncoder, Screenshot, can_make},
         gpu::Turn,
         start_media,
@@ -445,7 +446,7 @@ mod tests {
     /// Microsoft's sample "DXGIDesktopDuplication".
     #[test]
     fn a_turned_screen_comes_out_upright() {
-        let gpu = Gpu::new(None).unwrap();
+        let gpu = Arc::new(Gpu::new(None).unwrap());
         let (width, height) = (160, 100);
         for turn in [Turn::None, Turn::Quarter, Turn::Half, Turn::ThreeQuarters] {
             let size = turn.size((width, height));
@@ -691,7 +692,8 @@ mod tests {
         };
         let gpu = Arc::new(Gpu::new(Some(&adapter.cast().unwrap())).unwrap());
         let (send, taken) = std::sync::mpsc::channel();
-        let capture = Capture::start(gpu.clone(), output, move |picture| {
+        let name = text(&unsafe { output.GetDesc() }.unwrap().DeviceName);
+        let capture = Capture::start(gpu.clone(), output, &name, move |picture| {
             let _ = send.send(picture);
         })
         .unwrap();

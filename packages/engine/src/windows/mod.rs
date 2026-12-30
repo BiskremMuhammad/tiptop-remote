@@ -16,6 +16,7 @@ mod decode;
 #[cfg(feature = "demo")]
 mod demo;
 mod discovery;
+mod displays;
 mod encode;
 pub(crate) mod files;
 mod gpu;
