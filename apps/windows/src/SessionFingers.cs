@@ -19,6 +19,9 @@ sealed partial class SessionView
     readonly Canvas arrow = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, FlowDirection = FlowDirection.LeftToRight };
     readonly TranslateTransform tip = new();
     readonly DispatcherQueueTimer holding = DispatcherQueue.GetForCurrentThread().CreateTimer();
+    /// When `holding` is due, and whether it was put off already.
+    double due;
+    bool isPutOff;
     /// How these fingers are read. It stays the same until all are up.
     Fingers reads = new TouchPad();
     /// The pointer began in the middle once it was chosen.
@@ -45,7 +48,7 @@ sealed partial class SessionView
         arrow.Children.Add(TipSigns.Arrow(3));
         Children.Add(arrow);
         holding.IsRepeating = false;
-        holding.Tick += (_, _) => Do(reads.Held());
+        holding.Tick += (_, _) => Held();
         // Windows would show its own signs for holding, and wait for more.
         (panel.IsHoldingEnabled, panel.IsRightTapEnabled, panel.IsDoubleTapEnabled, panel.IsTapEnabled) = (false, false, false, false);
         panel.ManipulationMode = Microsoft.UI.Xaml.Input.ManipulationModes.None;
@@ -84,8 +87,23 @@ sealed partial class SessionView
         Do(reads.Began(Places, Seconds(point), at.X > glass.Left - 20 && at.X < glass.Right + 20 && at.Y > glass.Top - 20 && at.Y < glass.Bottom + 20));
         holding.Stop();
         if (!reads.MayHold) return;
-        holding.Interval = TimeSpan.FromSeconds(reads.HoldTime);
+        isPutOff = false;
+        HoldFor(reads.HoldTime);
+    }
+
+    void HoldFor(double seconds)
+    {
+        due = Now + seconds;
+        holding.Interval = TimeSpan.FromSeconds(seconds);
         holding.Start();
+    }
+
+    void Held()
+    {
+        // Late means that Tiptop was busy. The finger may be up long ago, with that still waiting behind this, and a tap must not become a right
+        // click. So once, what waits comes first.
+        if (!isPutOff && Now - due > Late) { isPutOff = true; HoldFor(Late); return; }
+        Do(reads.Held());
     }
 
     void FingerMoved(PointerPoint point)
@@ -169,6 +187,8 @@ sealed partial class SessionView
         if (fingers.Count < 2 && session.Zoom is > 1 and < 1.05) { ZoomTo(1); PlaceArrow(); }
     }
 
+    /// Seconds. A timer on a PC with nothing else to do is less late than this.
+    const double Late = 0.05;
     static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
 
     void Click((double X, double Y) at, byte button, int count)
