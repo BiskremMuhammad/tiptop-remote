@@ -18,7 +18,7 @@ sealed partial class SmallButton : Grid
     /// A finger needs more room than one sees.
     const double ForFinger = 44;
     readonly Action<double> keep;
-    readonly Border circle = new() { BorderThickness = new Thickness(1), Margin = new Thickness(-1) };
+    readonly Border circle = new() { BorderThickness = new Thickness(1), Margin = new Thickness(-1), IsHitTestVisible = false };
     readonly Grid under;
     readonly FontIcon sign = Ui.Glyph("\uE9E9", 14, Theme.Text), nextSign = Ui.Glyph(NextSign, 14, Theme.Text);
     readonly Button controls, next;
@@ -140,9 +140,9 @@ sealed partial class SmallButton : Grid
     void LetGo()
     {
         var isDrag = press is { IsDrag: true };
-        (press, dragged, isBeside) = (null, 0, false);
+        (press, dragged) = (null, 0);
         // The button may hear of it only after this.
-        if (wasDrag) DispatcherQueue.TryEnqueue(() => wasDrag = false);
+        if (wasDrag || isBeside) DispatcherQueue.TryEnqueue(() => (wasDrag, isBeside) = (false, false));
         if (!isDrag) return;
         place = TopEdge.Place(Middle, Wide, width);
         keep(place);

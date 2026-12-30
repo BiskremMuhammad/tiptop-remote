@@ -1011,6 +1011,9 @@ static partial class Demo
         await Touch(window, [(0, At(), y), (0.1, At(), y), (0.5, At() - 150, y + 10), (0.6, At() - 150, y + 10)]);
         await Task.Delay(400);
         Must(Math.Abs(At() - wide / 2 + 150) < 12 && !IsOpen() && Heard() == "", $"a finger drags it too ({At():0})");
+        // Its line is 1 outside of the buttons, and belongs to the picture.
+        var under = view.TransformToVisual(null).TransformPoint(new(At(), SmallButton.Top + Button()!.Size + 0.5));
+        Must(!VisualTreeHelper.FindElementsInHostCoordinates(under, view).Any(part => part is SmallButton), "the line around it takes no press");
         // 44 for a finger, 32 for the mouse.
         await Click(window, At() + 20, y);
         Must(!IsOpen() && Heard().EndsWith(click), "the mouse beside it is in the picture");
