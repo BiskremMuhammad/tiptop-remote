@@ -143,10 +143,11 @@ sealed partial class MainWindow : Window
     public bool UsesKeyboard;
     /// The last press in this window was a finger's, not that of a mouse or a pen.
 #if DEMO
-    public bool UsesFingers { get => field || Demo.IsOn && Demo.Has("--fingers"); private set; }
+    public bool UsesFingers { get => field || Demo.IsOn && Demo.Has("--fingers"); private set { if (field == value) return; field = value; FingersChanged?.Invoke(); } }
 #else
-    public bool UsesFingers { get; private set; }
+    public bool UsesFingers { get; private set { if (field == value) return; field = value; FingersChanged?.Invoke(); } }
 #endif
+    public event Action? FingersChanged;
     public bool IsSigningIn => isSigningIn;
     public void SignIn() { isSigningIn = true; Layout(); }
 

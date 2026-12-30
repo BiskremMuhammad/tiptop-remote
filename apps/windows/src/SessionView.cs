@@ -92,6 +92,7 @@ sealed partial class SessionView : Grid
             window.AppWindow.Changed += WindowChanged;
             window.Activated += Activated;
             window.Front.Changed += ShowPictures;
+            window.FingersChanged += ShowRound;
             session.Changed += ShowStatus;
             session.Files.Changed += ShowFiles;
             session.ControlsAsked += ByShortcut;
@@ -109,6 +110,7 @@ sealed partial class SessionView : Grid
             window.AppWindow.Changed -= WindowChanged;
             window.Activated -= Activated;
             window.Front.Changed -= ShowPictures;
+            window.FingersChanged -= ShowRound;
             // What is said about files goes away by itself, also after they left.
             session.Changed -= ShowStatus;
             session.Files.Changed -= ShowFiles;
