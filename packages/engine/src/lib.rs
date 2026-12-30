@@ -41,6 +41,7 @@ mod pin;
 #[cfg(any(test, all(windows, feature = "uniffi")))]
 mod quality;
 mod reach;
+mod screens;
 mod session;
 pub mod tcp;
 mod video;
@@ -69,6 +70,7 @@ pub use message::Display;
 pub use peers::{HostSystem, Peer, PeerStore, Storage};
 pub use pin::{PinChange, PinGoAhead, PinRecord, PinStore, Verdict, pin_is_allowed};
 pub use reach::{Met, Stream, reach};
+pub use screens::{Screens, Seen, Wanted};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
 pub use video::{
     Again, EncodedPicture, Encoder, H264, HEVC, MOST_BITS, Picture, RELAY_BITS, Stage, VideoSender,

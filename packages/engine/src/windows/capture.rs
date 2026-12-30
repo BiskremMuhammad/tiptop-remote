@@ -1,4 +1,4 @@
-//! Pictures of this PC's main screen, through Desktop Duplication: no border around the screen, no pointer in the picture (the
+//! Pictures of one of this PC's screens, through Desktop Duplication: no border around the screen, no pointer in the picture (the
 //! viewer's own moves without delay), and only when something changed.
 
 use std::{
@@ -16,30 +16,41 @@ use windows::{
 };
 
 use super::{
+    displays::text,
     encode::{Screenshot, next_number},
     gpu::{Gpu, Turn},
     steps::{answer, step},
 };
 
-/// The main screen: the one whose top left corner is at 0, 0.
+/// The main screen: the one whose top left corner is at 0, 0. Without one like that, the first.
 pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
+    let is_main = |place: &DXGI_OUTPUT_DESC| {
+        (place.DesktopCoordinates.left, place.DesktopCoordinates.top) == (0, 0)
+    };
+    find(is_main)?
+        .or(find(|_| true)?)
+        .ok_or(DXGI_ERROR_NOT_FOUND.into())
+}
+
+/// Such as `\\.\DISPLAY1`.
+pub fn screen_named(name: &str) -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
+    find(|place| text(&place.DeviceName) == name)?.ok_or(DXGI_ERROR_NOT_FOUND.into())
+}
+
+fn find(
+    is_it: impl Fn(&DXGI_OUTPUT_DESC) -> bool,
+) -> Result<Option<(IDXGIAdapter1, IDXGIOutput1)>> {
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
-        let mut first = None;
         for adapter in (0..).map_while(|i| factory.EnumAdapters1(i).ok()) {
             for output in (0..).map_while(|i| adapter.EnumOutputs(i).ok()) {
                 let place = output.GetDesc()?;
-                if !place.AttachedToDesktop.as_bool() {
-                    continue;
+                if place.AttachedToDesktop.as_bool() && is_it(&place) {
+                    return Ok(Some((adapter, output.cast()?)));
                 }
-                let found = (adapter.clone(), output.cast()?);
-                if (place.DesktopCoordinates.left, place.DesktopCoordinates.top) == (0, 0) {
-                    return Ok(found);
-                }
-                first.get_or_insert(found);
             }
         }
-        first.ok_or(DXGI_ERROR_NOT_FOUND.into())
+        Ok(None)
     }
 }
 
@@ -63,10 +74,11 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// `gpu` must be made for the adapter of `main_screen`.
+    /// `gpu` must be made for the adapter of `output`, and `name` is its name.
     pub fn start(
         gpu: Arc<Gpu>,
         output: IDXGIOutput1,
+        name: &str,
         submit: impl Fn(Screenshot) + Send + 'static,
     ) -> std::io::Result<Self> {
         struct Screen(IDXGIOutput1);
@@ -77,7 +89,7 @@ impl Capture {
             }
         }
         let (over, mut screen) = (Arc::new(AtomicBool::new(false)), Screen(output));
-        let ended = over.clone();
+        let (ended, name) = (over.clone(), name.to_owned());
         let thread = thread::Builder::new()
             .name("tiptop-capture".into())
             .spawn(move || {
@@ -101,7 +113,7 @@ impl Capture {
                         silent = (silent * 2).min(LONGEST_SILENT);
                     }
                     // One that was off may come back as another one. On another graphics card `gpu` can't copy it.
-                    if let Ok((adapter, output)) = main_screen()
+                    if let Ok((adapter, output)) = screen_named(&name)
                         && is_same_card(&gpu, &adapter).unwrap_or(false)
                     {
                         screen = Screen(output);
@@ -133,7 +145,7 @@ fn is_same_card(gpu: &Gpu, adapter: &IDXGIAdapter1) -> Result<bool> {
 }
 
 fn watch(
-    gpu: &Gpu,
+    gpu: &Arc<Gpu>,
     copies: &IDXGIOutputDuplication,
     pool: &Arc<Mutex<Vec<ID3D11Texture2D>>>,
     ended: &AtomicBool,
@@ -182,7 +194,7 @@ fn watch(
 }
 
 pub fn copy(
-    gpu: &Gpu,
+    gpu: &Arc<Gpu>,
     screen: &ID3D11Texture2D,
     pool: &Arc<Mutex<Vec<ID3D11Texture2D>>>,
 ) -> Result<Screenshot> {
@@ -201,6 +213,7 @@ pub fn copy(
     };
     unsafe { gpu.context.CopyResource(&texture, screen) };
     Ok(Screenshot {
+        gpu: gpu.clone(),
         texture,
         size,
         turn: Turn::None,
