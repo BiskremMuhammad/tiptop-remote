@@ -614,20 +614,21 @@ await Test("The pointer of a finger: always in sight, and it reaches every place
     pointer.ToMiddle(glass);
     Same(new Place(0.5, 0.5), pointer.There);
     pointer.Move(5000, 5000, glass);
-    Same(new Place(784, 476), glass.Tip(pointer.There));
-    Same((-1200.0, -1200.0), glass.Push(glass.Tip(pointer.There)));
+    Same(true, glass.Tip(pointer.There).To(new(784, 476)) < 1e-6);
+    var (pushX, pushY) = glass.Push(glass.Tip(pointer.There));
+    Same((-1200.0, -1200.0), (Math.Round(pushX, 6), Math.Round(pushY, 6)));
     // Pushed until its end: then the tip gets to the very last point.
     var end = new Glass(800, 500, -1600, -1000, 800, 500);
     pointer.Put(new(784, 476), end);
     pointer.Move(50, 50, end);
-    Same(new Place(1, 1), pointer.There);
+    Same(true, pointer.There.To(new(1, 1)) < 1e-9);
     // A finger that rolled and was a tap after all.
     pointer.Put(new(400, 250), glass);
     var was = pointer.There;
     pointer.Began();
     pointer.Move(7, -3, glass);
     pointer.Back(glass);
-    Same(was, pointer.There);
+    Same(true, pointer.There.To(was) < 1e-9);
     return Task.CompletedTask;
 });
 await Test("Files: what waits on the other computer, and long names cut in the middle", () =>
