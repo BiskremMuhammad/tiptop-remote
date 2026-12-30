@@ -187,6 +187,26 @@ class BehindTest {
         assertFalse("The tips lie beside a request", "Tap anywhere to start" in read())
     }
 
+    @Test fun choosingTheMouseExplainsItOnce() {
+        test.runOnMainSync { model.settings.fingerIsMouse = false; model.settings.sawMouseTips = false }
+        try {
+            val view = computer()
+            choose("Controls")
+            until("No choice") { read().keys.containsAll(setOf("Touch", "Mouse", "Tap where you want to click")) }
+            choose("Mouse")
+            until("Nothing says what it does") { "Your finger moves the pointer" in read() }
+            assertTrue(view.isMouse)
+            press(KeyEvent.KEYCODE_ESCAPE)
+            until("The tips aren't there") { "Move the pointer" in read() }
+            press(KeyEvent.KEYCODE_A)
+            until("The key didn't close them") { "Move the pointer" !in read() }
+            choose("Controls"); press(KeyEvent.KEYCODE_ESCAPE)
+            SystemClock.sleep(1500)
+            assertFalse("They came twice", "Move the pointer" in read())
+            assertTrue(view.isInFront)
+        } finally { test.runOnMainSync { model.settings.fingerIsMouse = false } }
+    }
+
     @Test fun filesToGetAreOfferedOnceAndStayInTheControls() {
         computer()
         val files = model.viewer.session!!.files

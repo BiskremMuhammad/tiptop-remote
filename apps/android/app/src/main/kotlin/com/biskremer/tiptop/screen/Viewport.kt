@@ -63,6 +63,22 @@ class Viewport {
         return frame.let { Point(part(point.x, it.left, it.width), part(point.y, it.top, it.height)) }
     }
 
+    /** A place on the other screen, from 0 to 1, on this one. */
+    fun place(fraction: Point) = frame.let { Point(it.left + fraction.x * it.width, it.top + fraction.y * it.height) }
+
+    /** What of the picture one can see. */
+    val seen: Box get() {
+        val all = frame
+        val (left, top) = max(all.left, free.left) to max(all.top, free.top)
+        return Box(left, top, min(all.right, free.right) - left, min(all.bottom, free.bottom) - top)
+    }
+    /** Where something may be that is drawn this far to the right and down, and shall be seen as a whole. Only at the picture's own end it may go to the very edge. */
+    fun reach(right: Float, bottom: Float) = seen.let {
+        val across = if (frame.right > it.right + 0.5f) it.width - right else it.width
+        val down = if (frame.bottom > it.bottom + 0.5f) it.height - bottom else it.height
+        Box(it.left, it.top, max(0f, across), max(0f, down))
+    }
+
     private fun moveTo(x: Float, y: Float) {
         left = x; top = y
         frame.let { left = it.left; top = it.top }
