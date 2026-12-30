@@ -930,9 +930,13 @@ struct AccountServerTests {
         try await looksAgain("after 4 seconds")
         time += .milliseconds(7900)
         try await staysQuiet("8 seconds after the second")
-        // The clock stands still, so this one doesn't wait.
-        mac.account.lookAgain()
-        try await looksAgain("a hint in the middle of waiting")
+        // The clock stands still, so these don't wait. They don't push the next one away either.
+        for _ in 0..<4 {
+            mac.account.lookAgain()
+            try await looksAgain("a hint in the middle of waiting")
+        }
+        time += .milliseconds(100)
+        try await looksAgain("8 seconds after the second, whatever came in between")
         #expect(try mac.account.phase == .active && mac.account.problem == nil && mac.account.isConnected && mac.list == list)
         // One that works sets it back.
         let looked = mac.account.lastLooked
