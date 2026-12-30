@@ -90,7 +90,7 @@ final class RemoteScreenView: UIView {
     private func letGoOfAll() {
         stopGliding()
         stopPushing()
-        holding?.invalidate()
+        holding.stop()
         typing.forget()
         buttons.forget()
         keys.releaseAll()
@@ -144,7 +144,7 @@ final class RemoteScreenView: UIView {
     private func letGo() {
         stopGliding()
         stopPushing()
-        holding?.invalidate()
+        holding.stop()
         typing.forget()
         buttons.forget()
         keys.releaseAll()
@@ -195,7 +195,7 @@ final class RemoteScreenView: UIView {
     }
     private var gesture = Gesture.none
     private var fingers: [UITouch] = []
-    private var holding: Timer?
+    private let holding = HoldTimer()
     private var last = CGPoint.zero, lastApart: CGFloat = 0
     private var speed = CGVector.zero, lastTime: TimeInterval = 0
     private var gliding: CADisplayLink?
@@ -228,8 +228,8 @@ final class RemoteScreenView: UIView {
                 hasOwnPointer = false
                 if fingers.count == 1 { pointer.began() }
                 act(pad.began(places, at: touch.timestamp))
-                holding?.invalidate()
-                if pad.mayHold { holding = Timer.scheduledTimer(withTimeInterval: MousePad.holdTime, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.heldOnPad() } } }
+                holding.stop()
+                if pad.mayHold { holding.start(MousePad.holdTime) { [weak self] in self?.heldOnPad() } }
                 continue
             }
             let point = touch.location(in: self)
@@ -238,9 +238,9 @@ final class RemoteScreenView: UIView {
                 // The black around the picture isn't part of the other screen. A little beyond the edge still counts as the edge.
                 guard viewport.frame.insetBy(dx: -20, dy: -20).contains(point) else { gesture = .finished; break }
                 gesture = .touching(point, clicks: touch.tapCount)
-                holding = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.held() } }
+                holding.start(0.5) { [weak self] in self?.held() }
             case (2, .touching), (2, .finished):
-                holding?.invalidate()
+                holding.stop()
                 gesture = .pair(middle(), apart: apart())
             default: break
             }
@@ -256,7 +256,7 @@ final class RemoteScreenView: UIView {
         case .touching(let start, let clicks):
             let now = first.location(in: self)
             guard distance(start, now) > 10 else { return }
-            holding?.invalidate()
+            holding.stop()
             press(0, down: true, at: start, clicks: clicks)
             point(at: now)
             gesture = .dragging
@@ -289,7 +289,7 @@ final class RemoteScreenView: UIView {
         for touch in touches where touch.type == .indirectPointer { mouseUp(touch) }
         guard let first = fingers.first, touches.contains(where: fingers.contains) else { return }
         if isOnPad {
-            holding?.invalidate()
+            holding.stop()
             fingers.removeAll { touches.contains($0) }
             act(pad.ended(first: touches.contains(first), left: fingers.count, at: touches.map(\.timestamp).max() ?? first.timestamp, isCancelled: cancelled))
             if !pad.isPointing { stopPushing() }
@@ -298,7 +298,7 @@ final class RemoteScreenView: UIView {
         }
         switch gesture {
         case .touching(let point, let clicks):
-            holding?.invalidate()
+            holding.stop()
             if !cancelled { click(0, at: point, clicks: clicks) }
         case .dragging:
             guard touches.contains(first) else { break }
