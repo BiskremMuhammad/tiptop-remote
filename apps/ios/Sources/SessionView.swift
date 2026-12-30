@@ -31,6 +31,7 @@ struct SessionView: View {
                 VStack(spacing: 0) {
                     if !onSide, !isSmall { bar(wide: isWide) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
+                        .overlay { ShortcutLayer(controls: controls, isLow: onSide) }
                         .overlay { if let tips { Tips(kind: tips, columns: onSide ? 3 : isWide ? 2 : 1, top: isSmall ? max(below, icon.maxY) - full.minY : 0) { controls.closeTips() }.transition(.opacity) } }
                 }
                 .ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: edges)
@@ -71,12 +72,22 @@ struct SessionView: View {
         // The app switcher closes the keyboard.
         .onChange(of: TypingPause.now.isOn) { _, isOn in if isOn, isTyping { setTyping(false) } }
         // What lies over the picture takes the room, and the keys.
-        .onChange(of: controls.cover) { if controls.cover != .none, isTyping { setTyping(false) } }
-        .onChange(of: isCovered) { if isCovered { controls.close() } }
+        // Not the list of shortcuts: it goes with its key, and nothing may take the keys away from the screen meanwhile.
+        .onChange(of: controls.cover != .none && !controls.isListing) { if $1, isTyping { setTyping(false) } }
+        .onChange(of: isCovered) { if isCovered { controls.close(); controls.closeList() } }
         // Of the mouse as soon as it was chosen and the controls are closed. Closing also belongs to leaving, and then nothing comes any more.
         // Not over the keyboard or the question what to send, which may be what closed the controls.
         .task(id: [isThere && !isCovered, isMouse, controls.isOpen, isTyping, sends]) { if isThere, !isCovered, !isTyping, !sends, !session.isOver { controls.showOnce(isMouse ? .mouse : .touch) } }
-        .onAppear { hasKeyboard = GCKeyboard.coalesced != nil }
+        .onAppear {
+            hasKeyboard = GCKeyboard.coalesced != nil
+            session.screen.keyboardWent = { setTyping(false) }
+            controls.shortcuts = { [session, controls, sends = $sends, isMouse = $isMouse] in
+                Tile.shortcuts(session) { sends.wrappedValue = true } + [
+                    Shortcut(letter: "M", words: "Touch or mouse") { isMouse.wrappedValue.toggle() },
+                    Shortcut(letter: "C", words: "Controls") { controls.toggle() },
+                    Shortcut(letter: "L", words: "Leave") { session.leave() }]
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in hasKeyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in hasKeyboard = GCKeyboard.coalesced != nil }
         .statusBarHidden().persistentSystemOverlays(.hidden)

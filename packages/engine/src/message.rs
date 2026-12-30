@@ -34,7 +34,7 @@ message_types! {
     HostAuth = 1, PairRequest = 2, PairConfirm = 3, Unlock = 4, Accepted = 5, Denied = 6,
     PinRequest = 7, PinChallenge = 8, PinProof = 9, PinWrong = 10,
     VideoConfig = 16, VideoFrame = 17, VideoAck = 18, KeyframeRequest = 19, VideoRequest = 20,
-    NoPicture = 21, Displays = 22, ShowDisplay = 23,
+    NoPicture = 21, Displays = 22, ShowDisplay = 23, PreviewRequest = 24, Preview = 25,
     Pointer = 32, Button = 33, Scroll = 34, Key = 35, ReleaseAll = 36, Clipboard = 37,
     Text = 38,
     Ping = 48, Pong = 49,
@@ -274,6 +274,22 @@ pub struct ShowDisplay {
 }
 
 impl ShowDisplay {
+    pub const LIMIT: usize = 4096;
+
+    /// `None`: ignore it.
+    pub fn read(payload: &[u8]) -> Option<Self> {
+        small(payload, Self::LIMIT)
+    }
+}
+
+/// The viewer wants a small picture of this one of [`Displays`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewRequest {
+    #[serde(deserialize_with = "display_id::read")]
+    pub id: u32,
+}
+
+impl PreviewRequest {
     pub const LIMIT: usize = 4096;
 
     /// `None`: ignore it.

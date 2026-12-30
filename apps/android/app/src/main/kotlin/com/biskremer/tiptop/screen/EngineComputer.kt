@@ -9,6 +9,7 @@ import com.biskremer.tiptop.engine.PickedFile
 import com.biskremer.tiptop.engine.PictureFormat
 import com.biskremer.tiptop.engine.SessionEvents
 import com.biskremer.tiptop.engine.SessionInterface
+import com.biskremer.tiptop.engine.SmallPicture
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
@@ -22,6 +23,7 @@ class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
         @Synchronized set(value) { field = value; copied?.let { value?.filesCopied(it) }; list?.let { value?.displays(it) } }
     @Synchronized override fun displays(displays: List<Display>) { list = displays; listener?.displays(displays) }
     @Synchronized override fun filesCopied(id: UInt, count: UInt, name: String) { SharedFiles.Copied(id, count.toInt(), name).let { copied = it; listener?.filesCopied(it) } }
+    override fun preview(display: UInt, picture: SmallPicture?) = Unit // The choice shows numbers for now.
     override fun filesMoved(progress: FileProgress) {
         val state = progress.state
         if (state is FileState.Done && state.places.isNotEmpty()) saved(state.places)

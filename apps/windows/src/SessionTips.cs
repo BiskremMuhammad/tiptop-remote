@@ -20,9 +20,24 @@ sealed partial class SessionTips : Grid
     const double Around = 32;
 
     public TipsKind Kind { get; }
+    readonly Border card;
+    readonly Grid lifted;
+    double top;
+
+    /// The card stays below this, where the one round button stands. In the middle as long as there is room.
+    public void Below(double top) { if (this.top == top) return; this.top = top; Fit(); }
+
+    void Fit()
+    {
+        card.MaxHeight = Math.Max(ActualHeight - Math.Max(top, Around) - Around, 160);
+        if (top == 0) return;
+        lifted.VerticalAlignment = VerticalAlignment.Top;
+        lifted.Margin = new Thickness(Around, Math.Max(top, (ActualHeight - card.ActualHeight) / 2), Around, 0);
+    }
 
     /// `isWide`: there is room for two beside each other.
-    public SessionTips(TipsKind kind, bool isWide, Action close)
+    /// `own`: the key for shortcuts, if there is one.
+    public SessionTips(TipsKind kind, bool isWide, string? own, Action close)
     {
         Kind = kind;
         var isZoom = kind == TipsKind.Zoom;
@@ -30,7 +45,8 @@ sealed partial class SessionTips : Grid
         var (columns, gap) = (isWide && !isZoom ? 2 : 1, isZoom ? Around : 28);
         Theme.SeeThrough();
         Background = Theme.Cover;
-        var title = Ui.Text(kind.ToString(), Theme.Title, null, FontWeights.SemiBold);
+        var name = isZoom && own != null ? "Tips" : kind.ToString();
+        var title = Ui.Text(name, Theme.Title, null, FontWeights.SemiBold);
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         List<(FrameworkElement Sign, string Does, string What)> tips = kind switch
         {
@@ -53,6 +69,7 @@ sealed partial class SessionTips : Grid
         };
         // Unless Windows is sure, it stays.
         if (isZoom && HasTouchpad == false) tips.RemoveAt(0);
+        if (isZoom && own != null) tips.Add((TipSigns.Key(own), "Hold", "Shortcuts"));
 
         var rows = new Grid { RowSpacing = isZoom ? 20 : 14, ColumnSpacing = 16, HorizontalAlignment = HorizontalAlignment.Center };
         for (var i = 0; i < columns; i++)
@@ -73,16 +90,36 @@ sealed partial class SessionTips : Grid
             SetColumn(words, column + 1);
         }
 
-        var above = new ScrollViewer { Content = Ui.Column(gap, title, rows), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
+        var all = Ui.Column(gap, title, rows);
+        var above = new ScrollViewer { Content = all, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
         var start = Ui.Primary(isZoom ? "Click anywhere to start" : "Tap anywhere to start", close);
         (start.Padding, start.Margin) = (new Thickness(32, 0, 32, 2), new Thickness(0, gap, 0, 0));
         SetRow(start, 1);
-        var inside = new Grid { Children = { above, start } };
+        var fades = Ui.Fades(above, scrolls => card!.Background = scrolls ? Theme.Panel : Theme.Quiet);
+        // Cut off between two lines, nothing would show that there is more. Then the list ends a little higher, where a line does, and that line fades.
+        void Cut()
+        {
+            var room = fades.ActualHeight + fades.Margin.Bottom;
+            var left = 0.0;
+            if (all.ActualHeight > room + 1)
+            {
+                var ends = rows.Children.OfType<StackPanel>().SelectMany(words => words.Children.OfType<TextBlock>())
+                    .Select(line => (At: line.TransformToVisual(all).TransformPoint(new(0, line.ActualHeight)).Y, Near: line.ActualHeight / 4)).ToArray();
+                if (!ends.Any(line => Math.Abs(line.At - room) <= line.Near)) left = room - ends.Select(line => line.At).Where(at => at < room).DefaultIfEmpty(room).Max();
+            }
+            if (Math.Abs(fades.Margin.Bottom - left) > 1) fades.Margin = new Thickness(0, 0, 0, left);
+        }
+        fades.SizeChanged += (_, _) => Cut();
+        all.SizeChanged += (_, _) => Cut();
+        var inside = new Grid { Children = { fades, start } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var card = new Border { Background = Theme.Quiet, CornerRadius = new CornerRadius(Theme.Corner.Card), Padding = new Thickness(24), Child = inside };
-        Children.Add(Ui.Lift(card, down: 8, blur: 36).With(new Thickness(Around, 0, Around, 0), HorizontalAlignment.Center, VerticalAlignment.Center));
-        SizeChanged += (_, _) => card.MaxHeight = Math.Max(ActualHeight - 2 * Around, 160);
+        // While its lines scroll, they fade into it, and that needs a solid one.
+        card = new Border { Background = Theme.Quiet, CornerRadius = new CornerRadius(Theme.Corner.Card), Padding = new Thickness(24), Child = inside };
+        Children.Add(lifted = Ui.Lift(card, down: 8, blur: 36).With(new Thickness(Around, 0, Around, 0), HorizontalAlignment.Center, VerticalAlignment.Center));
+        SizeChanged += (_, _) => Fit();
+
+        card.SizeChanged += (_, _) => Fit();
 
         // Not before the button is up again, or its release would be the other computer's.
         var isDown = false;
@@ -96,7 +133,7 @@ sealed partial class SessionTips : Grid
         Loaded += (_, _) =>
         {
             Focus(FocusState.Programmatic);
-            Ui.Say(title, $"{kind}. {string.Join(" ", tips.Select(tip => $"{(tip.Does == "Hold and scroll" ? "Hold Ctrl and Alt and scroll" : tip.Does)}: {tip.What}."))} {start.Content}");
+            Ui.Say(title, $"{name}. {string.Join(" ", tips.Select(tip => $"{(!isZoom ? tip.Does : tip.Does switch { "Hold and scroll" => "Hold Ctrl and Alt and scroll", "Hold" => $"Hold {own}", _ => tip.Does })}: {tip.What}."))} {start.Content}");
         };
     }
 

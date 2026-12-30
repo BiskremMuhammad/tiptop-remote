@@ -74,6 +74,8 @@ private extension SettingsView {
             Line()
             Row("Alt works as Command", "For a Windows keyboard on this Mac") { Switch("Alt works as Command", $altIsCommand) }
             Line()
+            Row("Shortcuts", "Hold this key to see them") { WithShortcutKey { Choice(ShortcutKey.choices, $0) } }
+            Line()
             Row("Small controls", "One icon instead of the bar") { Switch("Small controls", $hasSmallControls) }
         }
     }

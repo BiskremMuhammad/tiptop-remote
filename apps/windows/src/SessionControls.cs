@@ -26,8 +26,8 @@ sealed partial class SessionControls : Grid
 
     /// `chooses`: they want to pick files. Both that and getting files close the panel first. `byKeyboard`: "Leave" has the keyboard and its ring
     /// from the start, so Enter leaves. `zoom` brings the picture that close. `shows`: they want the tips, and those close the panel.
-    /// `byFinger`: a finger opened it, and needs more room.
-    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, bool byFinger, Action close, Action chooses, Action<double> zoom, Action shows)
+    /// `byFinger`: a finger opened it, and needs more room. `own`: the key for shortcuts, if there is one.
+    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, bool byFinger, string? own, Action close, Action chooses, Action<double> zoom, Action shows)
     {
         (this.session, this.window) = (session, window);
         // Side by side, two long words would be cut in large text.
@@ -37,6 +37,11 @@ sealed partial class SessionControls : Grid
         get = new(isLarge, wide, () => { close(); session.Files.Get(); });
         full = new(isLarge, wide, window.ToggleFullScreen);
         tips = new(isLarge, wide, shows);
+
+        // The mouse resting on a button says its shortcut too.
+        if (own != null)
+            foreach (var (tile, key) in ((Tile, char)[])[(send, 'S'), (get, 'G'), (full, 'F')])
+                tile.Button.PointerEntered += (_, _) => ToolTipService.SetToolTip(tile.Button, $"{tile.Words}, {own} + {key}");
 
         void To(double? to)
         {
@@ -89,7 +94,7 @@ sealed partial class SessionControls : Grid
         };
         var leave = Ui.Primary("Leave", session.Leave).With(across: HorizontalAlignment.Stretch);
         SetRow(leave, 1);
-        var inside = new Grid { Children = { above, leave } };
+        var inside = new Grid { Children = { Ui.Fades(above), leave } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
@@ -134,6 +139,8 @@ sealed partial class SessionControls : Grid
     /// False once it is on its way out, and the keyboard may leave.
     public bool IsOpen = true;
     double right;
+    /// It hangs below the round button, whose middle is here. Nothing: below its icon in the bar.
+    public double? Below;
 
     /// `captions`: how much of the bar is Windows' own.
     public void Place(double captions)
@@ -145,7 +152,8 @@ sealed partial class SessionControls : Grid
 
     void Fit()
     {
-        place.Margin = new Thickness(0, Top, right, 0);
+        if (Below is { } middle) (place.HorizontalAlignment, place.Margin) = (HorizontalAlignment.Left, new Thickness(TopEdge.Below(middle, place.Width, ActualWidth), Top, 0, 0));
+        else place.Margin = new Thickness(0, Top, right, 0);
         panel.MaxHeight = Math.Max(ActualHeight - Top - Around, 160);
     }
 
@@ -187,6 +195,7 @@ sealed partial class SessionControls : Grid
             Button.Loaded += (_, _) => Dim();
         }
 
+        public string Words => title.Text;
         public bool Fits(string words) => Ui.Width(words, Theme.Small) <= room;
 
         public void Show(string glyph, string words, string? more, string spoken, bool isOn = true, bool isReady = false)

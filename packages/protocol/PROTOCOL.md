@@ -134,12 +134,14 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | 21 noPicture | host | `reason`: `notAllowed` (the system there doesn't let Tiptop see the screen) or `failed`. An unknown one counts as `failed`. The host then closes the connection, and the viewer says why |
 | 22 displays | host | `displays`: 1 to 16, each `id`, `x`, `y`, `width`, `height`. The first is the main one. See "Several displays" |
 | 23 showDisplay | viewer | `id` from the last `displays` |
+| 24 previewRequest | viewer | `id` from the last `displays`. See "Small pictures of the displays" |
+| 25 preview | host | binary: `id u32`, then the picture. Nothing after the `id`: there is none |
 | 32 pointer | viewer | `x`, `y` from 0 to 1, top left origin, and optional `display`: the `id` of the display in the picture that the person sees |
 | 33 button | viewer | `x`, `y`, `button` (0 left, 1 right, 2 middle), `down`, `clicks`, `modifiers`, and optional `display` as in pointer |
 | 34 scroll | viewer | `dx`, `dy`, `precise` (pixels, else lines), `modifiers`, and optional `display` as in pointer |
 | 35 key | viewer | `usage` (USB HID page 7), `down`, `isRepeat`, `modifiers` |
 | 36 releaseAll | viewer | empty. Release every held key and button |
-| 37 clipboard | both | `text`, at most 1,000,000 bytes. Never sent for items marked concealed by password managers |
+| 37 clipboard | both | `text`, at most 1,000,000 bytes. Never sent for items marked concealed by password managers. While its screen is locked, the host sends nothing that is newly copied, also not later. That holds for copied files too |
 | 38 text | viewer | `text`, at most 4,096 bytes. The host types exactly these characters, whatever its own keyboard language is. See below |
 | 48 ping, 49 pong | viewer, host | any bytes, echoed |
 | 64 filesCopied | host | `id`, `count`, `name` (of the first). Files were copied on the host. `count` 0: no longer |
@@ -175,6 +177,21 @@ The host shows one display at a time, at first its main one.
 - **Older versions.** A host that doesn't know this sends no `displays`. The viewer then offers no choice, and sends neither `showDisplay` nor `display`. A viewer that doesn't know this always gets the main display. If that one goes away, it gets the next main one, with a new videoConfig.
 
 `vectors/displays-v1.json` has lists and choices that count and that are ignored, and the four messages with and without `display`.
+
+### Small pictures of the displays
+
+For the choice only, so that people recognise a display. A host that sent `displays` may know this or not.
+
+- **Asking.** The viewer asks only while the person has the choice open (in Controls or in the list of shortcuts), for one display at a time, and for the next one only after the answer. It asks once for each display when the choice is opened, except for the one it shows, whose live picture it has, and once more when a new list comes meanwhile, but for the same display at most every 2 seconds, and never more than four in a second in all. If nothing comes for 5 seconds, it asks no more until the choice is opened again. An answer it didn't ask for, or that comes after the choice was closed, it throws away.
+- **Answering.** An `id` that isn't on the last list, and a request that can't be read, do nothing and get no answer. The host makes one picture at a time, at most four in a second, and one of the same display at most every 2 seconds. A request that comes sooner waits. These limits count for all sessions together. One request may wait for each session; another one takes its place. A change of the display and the live picture come first. The picture is made when it is asked for, never beforehand.
+- **The picture** is a JPEG as under "Wallpaper", with the same segments and the same rules, but at most 480 pixels on the longer side and at most 32,768 bytes. It shows the display upright and as it is now, without the pointer. The viewer checks its size before reading it, then takes steps 2, 4 and 5 of "The viewer trusts nothing in the picture", away from the thread that reads the network. In step 2 both sides are 1 to 480, and in step 4 the decoder may use only as much memory as a picture of 480 by 480 needs. The whole message is at most 32,772 bytes. A picture that fails counts as none.
+- **On a slow line.** 32,768 bytes are for the direct way. Through the relay the host sends at most 16,384, and at most 8,192 and one picture a second while the live picture is at its smaller step for narrow lines. It makes the picture smaller and plainer until it fits, or answers with none. Live pictures that are on the way meanwhile don't count when the host judges the line, or the live picture would get worse for a while because of it.
+- **None** is the answer when the display is asleep or gone, when the system doesn't give a picture, or when it isn't there after 1 second. A Windows PC that is locked, or shows a question of Windows that Tiptop can't show live, answers with none. It looks at that itself, before and after making the picture, and doesn't rely on the copy failing. The viewer then shows the number alone. That says nothing about whether the display can be chosen.
+- **Not kept.** The host keeps nothing of it once it is sent. The viewer keeps it in memory only while the choice is open. The viewer also drops them, and asks for no more, when its app is no longer in front or its lock closes. Neither writes it to the disk or into a log.
+- `previewRequest` is at most 4 KiB. Neither message exists on a wallpaper visit.
+- **Older versions.** A host that doesn't know this doesn't answer. The viewer then shows numbers. A viewer that doesn't know this never asks.
+
+`vectors/previews-v1.json` has requests that count and that are ignored, and answers with a picture, with none, with one that fails, and that are ignored.
 
 ### Files
 

@@ -73,6 +73,8 @@ async fn opened_over(
 #[derive(Debug, PartialEq)]
 enum Event {
     Displays(Vec<Display>),
+    /// And how wide the picture is.
+    Preview(u32, Option<u32>),
     Clipboard(String),
     /// In milliseconds. Checked by the test itself: a panic in here would only end the session's task, unseen.
     RoundTrip(f64),
@@ -99,6 +101,11 @@ impl SessionEvents for Events {
     }
     fn displays(&self, displays: Vec<Display>) -> Result<(), PlatformError> {
         let _ = self.0.send(Event::Displays(displays));
+        Ok(())
+    }
+    fn preview(&self, display: u32, picture: Option<SmallPicture>) -> Result<(), PlatformError> {
+        let width = picture.map(|picture| picture.width);
+        let _ = self.0.send(Event::Preview(display, width));
         Ok(())
     }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
@@ -215,6 +222,13 @@ impl HostInput for Inputs {
     fn clipboard(&mut self, text: String) {
         self.0.lock().unwrap().push(text);
     }
+    fn shows(&mut self, display: &Display) {
+        let Display { id, x, .. } = display;
+        self.0.lock().unwrap().push(format!("shows {id} at {x}"));
+    }
+    fn let_go(&mut self, button: u8) {
+        self.0.lock().unwrap().push(format!("let go {button}"));
+    }
 }
 
 async fn soon<T>(work: impl Future<Output = T>) -> T {
@@ -322,7 +336,9 @@ async fn a_whole_session() {
         match soon(heard.recv()).await.unwrap() {
             Event::RoundTrip(milliseconds) => round_trip = Some(milliseconds),
             Event::Clipboard(text) => copied = Some(text),
-            Event::Ended | Event::Displays(_) => panic!("the session ended, or a list came"),
+            Event::Ended | Event::Displays(_) | Event::Preview(..) => {
+                panic!("the session ended, or a list or a small picture came")
+            }
         }
     }
     assert!(round_trip.is_some_and(is_quick), "{round_trip:?}");
@@ -1414,6 +1430,519 @@ async fn a_viewer_changes_the_display() {
         }
     }
     assert_eq!(lists, [two.displays, one.displays]);
+}
+
+/// A computer with several displays, seen from the wire. What it does with input is in `typed`.
+struct Desk {
+    viewer: Channel,
+    screens: Arc<Screens>,
+    video: Arc<VideoSender<u32>>,
+    typed: Arc<Mutex<Vec<String>>>,
+}
+
+/// One with this key, or without. They are beside each other.
+fn seen(key: &str, x: i32) -> Seen {
+    Seen {
+        key: (!key.starts_with('?')).then(|| key.into()),
+        handle: format!("handle {key}"),
+        x,
+        y: 0,
+        width: 640,
+        height: 360,
+    }
+}
+
+impl Desk {
+    async fn start(displays: Vec<Seen>) -> Self {
+        Self::painted(displays, None).await
+    }
+
+    async fn painted(displays: Vec<Seen>, previews: Option<Arc<Previews>>) -> Self {
+        let (viewer, host) = opened(1 << 20).await;
+        let mut host = HostSession::new(host);
+        let shown = displays[0].handle.clone();
+        let screens = Screens::begin(&host.sender(), displays, &shown);
+        (host.screens, host.previews) = (Some(screens.clone()), previews);
+        let video = Studio::new(host.sender(), 0).video;
+        let (inputs, own) = (Inputs::default(), video.clone());
+        let typed = inputs.0.clone();
+        tokio::spawn(async move { host.run(&own, &mut { inputs }).await });
+        let viewer = viewer.into_channel();
+        let desk = Self {
+            viewer,
+            screens,
+            video,
+            typed,
+        };
+        until(|| !desk.typed().is_empty()).await;
+        desk
+    }
+
+    fn typed(&self) -> Vec<String> {
+        self.typed.lock().unwrap().clone()
+    }
+
+    fn say(&self, kind: MessageType, json: &str) {
+        (self.viewer.sender.send(kind, json.as_bytes())).unwrap();
+    }
+
+    /// Everything sent before has been looked at.
+    async fn settle(&mut self) {
+        self.say(MessageType::Ping, "settled");
+        loop {
+            let (kind, _) = soon(self.viewer.receiver.receive()).await.unwrap();
+            if kind == MessageType::Pong {
+                return;
+            }
+        }
+    }
+
+    /// The next list, as ids, or the display of the next videoConfig with the number of its picture.
+    async fn next(&mut self) -> Result<Vec<u32>, (Option<u32>, u32)> {
+        let mut display = None;
+        loop {
+            let (kind, payload) = soon(self.viewer.receiver.receive()).await.unwrap();
+            match kind {
+                MessageType::Displays => {
+                    let list = Displays::read(&payload).expect("a good list");
+                    return Ok(list.displays.iter().map(|one| one.id).collect());
+                }
+                MessageType::VideoConfig => {
+                    let config: VideoConfig = serde_json::from_slice(&payload).unwrap();
+                    display = Some(config.display);
+                }
+                MessageType::VideoFrame if let Some(display) = display => {
+                    let number = u32::from_be_bytes(payload[..4].try_into().unwrap());
+                    return Err((display, number));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The platform's part: a picture of this display.
+    fn picture(&self, id: u32) {
+        let wanted = self.screens.wanted(Duration::ZERO).unwrap();
+        let one = wanted.iter().find(|one| one.id == id).expect("wanted");
+        self.screens.submit(&self.video, one, id);
+    }
+
+    fn confirm(&self, sequence: u32) {
+        self.say(
+            MessageType::VideoAck,
+            &format!(r#"{{"sequence":{sequence}}}"#),
+        );
+    }
+}
+
+const LEFT: &str = r#"{"x":0.5,"y":0.5,"button":0,"down":true,"clicks":1,"modifiers":0"#;
+const LET_GO: &str = r#"{"x":0.5,"y":0.5,"button":0,"down":false,"clicks":1,"modifiers":0"#;
+
+#[tokio::test]
+async fn the_opened_side_changes_the_display() {
+    let mut desk = Desk::start(vec![seen("a", 0), seen("c", 640), seen("b", -640)]).await;
+    // The main one first, then from left to right.
+    assert_eq!(desk.next().await, Ok(vec![1, 3, 2]));
+    desk.picture(1);
+    assert_eq!(desk.next().await, Err((Some(1), 1)));
+    desk.confirm(1);
+    desk.say(MessageType::Text, r#"{"text":"at once"}"#);
+    desk.say(MessageType::Button, &format!(r#"{LEFT},"display":1}}"#));
+    // None of these is on the list, or can be read.
+    for wish in [r#"{"id":9}"#, r#"{"id":0}"#, "{}", ""] {
+        desk.say(MessageType::ShowDisplay, wish);
+    }
+    desk.settle().await;
+    assert_eq!(desk.screens.wanted(Duration::ZERO).unwrap().len(), 1);
+
+    // However often somebody asks, there is one more to take pictures of, and the last wish counts.
+    for id in [2, 3, 2, 3, 2, 3, 2, 3, 2, 3] {
+        desk.say(MessageType::ShowDisplay, &format!(r#"{{"id":{id}}}"#));
+    }
+    desk.settle().await;
+    let wanted = desk.screens.wanted(Duration::ZERO).unwrap();
+    assert_eq!(wanted.iter().map(|one| one.id).collect::<Vec<_>>(), [1, 3]);
+    let old = wanted[0].clone();
+    // Until its picture is there, the old one counts.
+    desk.say(MessageType::Pointer, r#"{"x":0,"y":0,"display":1}"#);
+    desk.settle().await;
+    desk.picture(3);
+    assert_eq!(desk.next().await, Err((Some(3), 2)));
+    desk.screens.submit(&desk.video, &old, 1);
+    let begun = desk.typed().len();
+    let last = &desk.typed()[begun - 3..];
+    assert!(last[0].starts_with("Pointer"), "{last:?}");
+    assert_eq!(last[1..], ["release all", "shows 3 at -640"]);
+
+    // Clicks on the old picture, and typing before the first click here.
+    for json in [
+        format!(r#"{LEFT},"display":1}}"#),
+        format!(r#"{LET_GO},"display":1}}"#),
+    ] {
+        desk.say(MessageType::Button, &json);
+    }
+    desk.say(
+        MessageType::Scroll,
+        r#"{"dx":0,"dy":1,"precise":true,"modifiers":0,"display":1}"#,
+    );
+    desk.say(MessageType::Text, r#"{"text":"lost"}"#);
+    desk.say(
+        MessageType::Key,
+        r#"{"usage":4,"down":true,"isRepeat":false,"modifiers":0}"#,
+    );
+    desk.settle().await;
+    assert_eq!(desk.typed().len(), begun);
+    desk.say(MessageType::Button, &format!(r#"{LEFT},"display":3}}"#));
+    desk.say(MessageType::Text, r#"{"text":"kept"}"#);
+    // It was pressed here, so it is let go in any case.
+    desk.say(MessageType::Button, &format!(r#"{LET_GO},"display":1}}"#));
+    desk.settle().await;
+    let typed = desk.typed()[begun..].to_vec();
+    assert!(
+        typed[0].starts_with("Button") && typed.len() == 3,
+        "{typed:?}"
+    );
+    assert_eq!(typed[1..], ["typed kept", "let go 0"]);
+    assert_eq!(desk.video.stage(), Stage::Sent);
+}
+
+#[tokio::test]
+async fn a_display_without_a_picture_is_given_up() {
+    let mut desk = Desk::start(vec![seen("a", 0), seen("b", 640)]).await;
+    assert_eq!(desk.next().await, Ok(vec![1, 2]));
+    desk.picture(1);
+    assert_eq!(desk.next().await, Err((Some(1), 1)));
+    desk.say(MessageType::ShowDisplay, r#"{"id":2}"#);
+    assert_eq!(
+        desk.next().await,
+        Ok(vec![1, 2]),
+        "the list ends the waiting"
+    );
+    assert_eq!(desk.screens.wanted(Duration::ZERO).unwrap().len(), 1);
+    // Whoever takes the wish back hears nothing.
+    desk.say(MessageType::ShowDisplay, r#"{"id":2}"#);
+    desk.say(MessageType::ShowDisplay, r#"{"id":1}"#);
+    desk.settle().await;
+    assert_eq!(desk.screens.wanted(Duration::ZERO).unwrap().len(), 1);
+    desk.say(MessageType::Text, r#"{"text":"still here"}"#);
+    desk.settle().await;
+    assert_eq!(desk.typed().last().unwrap(), "typed still here");
+}
+
+/// Also for an old viewer, which never says a display.
+#[tokio::test]
+async fn when_its_display_goes_away_the_session_goes_on_with_the_main_one() {
+    let mut desk = Desk::start(vec![seen("a", 0), seen("b", 640)]).await;
+    assert_eq!(desk.next().await, Ok(vec![1, 2]));
+    desk.picture(1);
+    assert_eq!(desk.next().await, Err((Some(1), 1)));
+    // No display at all: nobody hears of it, and pictures are still taken.
+    desk.screens.see(vec![]);
+    assert_eq!(desk.screens.wanted(Duration::ZERO).unwrap().len(), 1);
+    desk.say(MessageType::Text, r#"{"text":"as before"}"#);
+    desk.settle().await;
+    assert_eq!(desk.typed().last().unwrap(), "typed as before");
+
+    let gone = std::time::Instant::now();
+    desk.screens.see(vec![seen("b", 0)]);
+    assert_eq!(desk.next().await, Ok(vec![2]));
+    let before = desk.typed().len();
+    let press = |desk: &Desk| {
+        desk.say(MessageType::Button, &format!("{LEFT}}}"));
+        desk.say(MessageType::Text, r#"{"text":"word"}"#);
+    };
+    press(&desk);
+    desk.settle().await;
+    assert_eq!(desk.typed().len(), before);
+    let wants = |desk: &Desk| {
+        let wanted = desk.screens.wanted(Duration::ZERO).unwrap();
+        wanted.iter().any(|one| one.id == 2)
+    };
+    until(|| wants(&desk)).await;
+    assert!(gone.elapsed() >= Duration::from_secs(2));
+    desk.picture(2);
+    let Err((Some(2), number)) = desk.next().await else {
+        panic!("another picture");
+    };
+    // It hasn't confirmed the new picture, so it may not have seen it.
+    let before = desk.typed().len();
+    press(&desk);
+    desk.settle().await;
+    assert_eq!(desk.typed().len(), before);
+    // All windows are here now, so typing needs no click.
+    desk.confirm(1);
+    desk.confirm(number);
+    desk.say(MessageType::Text, r#"{"text":"word"}"#);
+    press(&desk);
+    desk.settle().await;
+    let typed = desk.typed()[before..].to_vec();
+    assert!(typed.len() == 3 && typed[0] == "typed word", "{typed:?}");
+
+    // The first one comes back under its old number, and nothing changes.
+    desk.screens.see(vec![seen("a", 0), seen("b", 640)]);
+    assert_eq!(desk.next().await, Ok(vec![1, 2]));
+    desk.settle().await;
+    let place = desk.typed().last().unwrap().clone();
+    assert_eq!(place, "shows 2 at 640");
+}
+
+#[tokio::test]
+async fn with_one_display_left_typing_goes_on_after_a_whole_picture() {
+    let mut desk = Desk::start(vec![seen("a", 0), seen("b", 640)]).await;
+    assert_eq!(desk.next().await, Ok(vec![1, 2]));
+    desk.picture(1);
+    assert_eq!(desk.next().await, Err((Some(1), 1)));
+    desk.confirm(1);
+    desk.say(MessageType::ShowDisplay, r#"{"id":2}"#);
+    desk.settle().await;
+    desk.picture(2);
+    assert_eq!(desk.next().await, Err((Some(2), 2)));
+    desk.confirm(2);
+    desk.screens.see(vec![seen("b", 0)]);
+    assert_eq!(desk.next().await, Ok(vec![2]));
+    // The same display, and whole all the same.
+    let Err((Some(2), number)) = desk.next().await else {
+        panic!("another picture");
+    };
+    let before = desk.typed().len();
+    desk.say(MessageType::Text, r#"{"text":"too early"}"#);
+    desk.confirm(number);
+    desk.say(MessageType::Text, r#"{"text":"now"}"#);
+    desk.settle().await;
+    assert_eq!(desk.typed()[before..], ["typed now"]);
+}
+
+/// Paints 480 pixels wide, except for the display `c`, which sleeps. Writes down which one it painted and when.
+type Painted = Arc<Mutex<Vec<(String, std::time::Instant)>>>;
+
+fn painter(takes: Duration) -> (Arc<Previews>, Painted) {
+    let painted = Painted::default();
+    let own = painted.clone();
+    let previews = Previews::new(move |handle| {
+        (own.lock().unwrap()).push((handle.into(), std::time::Instant::now()));
+        std::thread::sleep(takes);
+        (handle != "handle c").then(|| Pixels::new(480, 2, vec![90; 480 * 2 * 3]).unwrap())
+    });
+    (previews, painted)
+}
+
+/// The next small picture: of which display, and how many bytes.
+async fn small(desk: &mut Desk) -> (u32, usize) {
+    loop {
+        let (kind, payload) = soon(desk.viewer.receiver.receive()).await.unwrap();
+        if kind == MessageType::Preview {
+            let id = u32::from_be_bytes(payload[..4].try_into().unwrap());
+            return (id, payload.len() - 4);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_opened_side_paints_one_small_picture_after_the_other() {
+    let (previews, painted) = painter(Duration::from_millis(100));
+    let three = || vec![seen("a", 0), seen("b", 640), seen("c", 1280)];
+    let mut desk = Desk::painted(three(), Some(previews.clone())).await;
+    let mut other = Desk::painted(three(), Some(previews)).await;
+    let names = || -> Vec<String> {
+        let painted = painted.lock().unwrap();
+        painted.iter().map(|(name, _)| name.clone()).collect()
+    };
+    for wish in [r#"{"id":9}"#, r#"{"id":0}"#, "{}", "", "1"] {
+        desk.say(MessageType::PreviewRequest, wish);
+    }
+    desk.settle().await;
+    assert!(names().is_empty(), "nobody may ask for these");
+
+    desk.say(MessageType::PreviewRequest, r#"{"id":2}"#);
+    until(|| names().len() == 1).await;
+    // While it is being made, one more waits: the last.
+    for id in [1, 2, 3, 1, 2, 3, 1, 2, 3, 3] {
+        desk.say(MessageType::PreviewRequest, &format!(r#"{{"id":{id}}}"#));
+    }
+    let (id, bytes) = small(&mut desk).await;
+    assert!(id == 2 && (100..=32_768).contains(&bytes), "{id} {bytes}");
+    assert_eq!(small(&mut desk).await, (3, 0), "it sleeps");
+    assert_eq!(names(), ["handle b", "handle c"]);
+
+    // Both sessions together stay below the limits, also for the same display.
+    desk.say(MessageType::PreviewRequest, r#"{"id":2}"#);
+    other.say(MessageType::PreviewRequest, r#"{"id":2}"#);
+    assert_eq!(
+        (small(&mut desk).await.0, small(&mut other).await.0),
+        (2, 2)
+    );
+    let painted = painted.lock().unwrap().clone();
+    let times: Vec<_> = (painted.iter().filter(|(name, _)| name == "handle b"))
+        .map(|(_, at)| *at)
+        .collect();
+    assert_eq!(times.len(), 3);
+    let nearly = |least: u64| Duration::from_millis(least - 10);
+    assert!(times.windows(2).all(|two| two[1] - two[0] >= nearly(2000)));
+    assert!((painted.windows(2)).all(|two| two[1].1 - two[0].1 >= nearly(250)));
+}
+
+#[tokio::test]
+async fn a_change_of_the_display_comes_before_a_small_picture() {
+    let (previews, painted) = painter(Duration::ZERO);
+    let mut desk = Desk::painted(vec![seen("a", 0), seen("b", 640)], Some(previews)).await;
+    desk.picture(1);
+    desk.say(MessageType::ShowDisplay, r#"{"id":2}"#);
+    desk.say(MessageType::PreviewRequest, r#"{"id":1}"#);
+    desk.settle().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(painted.lock().unwrap().is_empty());
+    desk.picture(2);
+    assert_eq!(small(&mut desk).await.0, 1);
+}
+
+/// It hangs, or breaks. The session goes on, and the answer is that there is none.
+#[tokio::test]
+async fn a_small_picture_that_fails_is_none() {
+    for hangs in [true, false] {
+        let previews = Previews::new(move |_| {
+            assert!(hangs, "it breaks");
+            std::thread::sleep(Duration::from_millis(1500));
+            Some(Pixels::plain([1, 2, 3]))
+        });
+        let mut desk = Desk::painted(vec![seen("a", 0)], Some(previews)).await;
+        desk.say(MessageType::PreviewRequest, r#"{"id":1}"#);
+        assert_eq!(small(&mut desk).await, (1, 0));
+        desk.settle().await;
+    }
+}
+
+/// Both real sides.
+#[tokio::test]
+async fn a_viewer_gets_small_pictures_while_the_choice_is_open() {
+    let (viewer, host) = opened(1 << 20).await;
+    let (events, mut heard) = Events::new();
+    let viewer = ViewerSession::start(viewer, events);
+    let mut host = HostSession::new(host);
+    let (previews, painted) = painter(Duration::ZERO);
+    let list = vec![seen("a", 0), seen("b", 640), seen("c", 1280)];
+    let screens = Screens::begin(&host.sender(), list, "handle a");
+    (host.screens, host.previews) = (Some(screens.clone()), Some(previews));
+    let video = Studio::new(host.sender(), 0).video;
+    let own = video.clone();
+    tokio::spawn(async move { host.run(&own, &mut Inputs::default()).await });
+    let wanted = screens.wanted(Duration::ZERO).unwrap();
+    screens.submit(&video, &wanted[0], 1);
+    soon(viewer.next_picture()).await.unwrap();
+    let mut next = async || loop {
+        match soon(heard.recv()).await.unwrap() {
+            Event::Preview(display, width) => return (display, width),
+            Event::Ended => panic!("it ended"),
+            _ => {}
+        }
+    };
+    assert!(painted.lock().unwrap().is_empty(), "nobody has opened it");
+    viewer.show_previews(true);
+    viewer.show_previews(true);
+    // Not the one that is shown.
+    assert_eq!(next().await, (2, Some(480)));
+    assert_eq!(next().await, (3, None));
+    // Another display comes.
+    let (mut list, new) = (vec![seen("a", 0), seen("b", 640)], seen("d", 1920));
+    list.push(new);
+    screens.see(list);
+    let mut both = [next().await, next().await];
+    both.sort();
+    assert_eq!(both, [(2, Some(480)), (4, Some(480))]);
+    viewer.show_previews(false);
+    let count = painted.lock().unwrap().len();
+    screens.see(vec![seen("a", 0), seen("b", 640)]);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(painted.lock().unwrap().len(), count, "it is closed");
+}
+
+/// Its monitor says its name only when it is awake, so it gets another id before there is a picture.
+#[tokio::test]
+async fn a_display_that_changes_its_id_before_the_first_picture_can_be_used() {
+    let mut desk = Desk::start(vec![seen("?", 0)]).await;
+    assert_eq!(desk.next().await, Ok(vec![1]));
+    desk.screens.see(vec![seen("a", 0)]);
+    assert_eq!(desk.next().await, Ok(vec![2]));
+    until(|| !desk.screens.wanted(Duration::ZERO).unwrap().is_empty()).await;
+    desk.picture(2);
+    let Err((Some(2), number)) = desk.next().await else {
+        panic!("another picture");
+    };
+    desk.confirm(number);
+    let before = desk.typed().len();
+    desk.say(MessageType::Button, &format!(r#"{LEFT},"display":2}}"#));
+    desk.say(MessageType::Text, r#"{"text":"word"}"#);
+    desk.settle().await;
+    let typed = desk.typed()[before..].to_vec();
+    assert!(typed.len() == 2 && typed[1] == "typed word", "{typed:?}");
+}
+
+/// A loose cable, or a new resolution. The window that gets the keys may be on the one that is back.
+#[tokio::test]
+async fn a_display_that_is_away_for_a_moment_does_not_let_typing_go_on() {
+    let both = || vec![seen("a", 0), seen("b", 640)];
+    // Either the display that is shown goes away, or the one with that window.
+    for (left, id) in [(seen("a", 0), 1), (seen("b", 0), 2)] {
+        let mut desk = Desk::start(both()).await;
+        assert_eq!(desk.next().await, Ok(vec![1, 2]));
+        desk.picture(1);
+        assert_eq!(desk.next().await, Err((Some(1), 1)));
+        desk.confirm(1);
+        desk.say(MessageType::ShowDisplay, r#"{"id":2}"#);
+        desk.settle().await;
+        desk.picture(2);
+        assert_eq!(desk.next().await, Err((Some(2), 2)));
+        desk.confirm(2);
+
+        desk.screens.see(vec![left]);
+        assert_eq!(desk.next().await, Ok(vec![id]));
+        if id == 2 {
+            assert_eq!(desk.next().await, Err((Some(2), 3)), "a whole picture");
+        }
+        desk.screens.see(both());
+        assert_eq!(desk.next().await, Ok(vec![1, 2]));
+        desk.settle().await;
+        desk.confirm(3);
+        desk.say(MessageType::Text, r#"{"text":"secret"}"#);
+        desk.settle().await;
+        let typed = desk.typed();
+        assert!(
+            !typed.iter().any(|line| line == "typed secret"),
+            "{typed:?}"
+        );
+    }
+}
+
+/// Two that say the same about themselves can't be told apart once one is gone.
+#[tokio::test]
+async fn an_id_never_goes_to_another_display() {
+    let mut desk = Desk::start(vec![seen("a", 0), seen("?", 640)]).await;
+    assert_eq!(desk.next().await, Ok(vec![1, 2]));
+    let mut twin = seen("b", 1280);
+    twin.handle = "another".into();
+    desk.screens.see(vec![seen("a", 0)]);
+    assert_eq!(desk.next().await, Ok(vec![1]));
+    desk.screens.see(vec![seen("a", 0), seen("?", 640)]);
+    assert_eq!(
+        desk.next().await,
+        Ok(vec![1, 3]),
+        "nobody knows whether it is the same"
+    );
+    desk.screens.see(vec![seen("a", 0), seen("b", 640)]);
+    assert_eq!(desk.next().await, Ok(vec![1, 4]));
+    desk.screens
+        .see(vec![seen("a", 0), seen("b", 640), twin.clone()]);
+    assert_eq!(desk.next().await, Ok(vec![1, 5, 6]));
+    desk.screens.see(vec![seen("a", 0), twin]);
+    assert_eq!(desk.next().await, Ok(vec![1, 7]));
+    let many = (0..20).map(|number| seen(&format!("m{number}"), number * 640));
+    let mut many: Vec<Seen> = many.collect();
+    many.push(seen("a", 99_000));
+    desk.screens.see(many);
+    let list = desk.next().await.unwrap();
+    assert!(
+        list.len() == 16 && list[0] != 1 && list.contains(&1),
+        "{list:?}"
+    );
 }
 
 /// A newer viewer may ask for a display, or a message may be damaged. Neither ends a session.
