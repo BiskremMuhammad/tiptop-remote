@@ -12,6 +12,8 @@ namespace Tiptop;
 sealed partial class SmallButton : Button
 {
     public const double Top = 8;
+    /// A finger needs more room than one sees.
+    const double ForFinger = 44;
     readonly Action<double> keep;
     readonly Border circle = new() { BorderThickness = new Thickness(1), Margin = new Thickness(-1) };
     readonly Grid under;
@@ -20,6 +22,8 @@ sealed partial class SmallButton : Button
     readonly Ellipse dot = new() { Width = 14, Height = 14, Fill = Theme.Accent, Stroke = Theme.Raised, StrokeThickness = 2, Margin = new Thickness(0, -3, -3, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Opacity = 0, IsHitTestVisible = false };
     double place, width, dragged;
     PressOrDrag? press;
+    /// A finger that came down beside it. The button itself hears of no click then.
+    bool isBeside;
     Windows.Foundation.Point start;
 
     /// `place`: where it was last. `keep`: it was let go somewhere else. `menu`: its menu opens or closes.
@@ -47,6 +51,7 @@ sealed partial class SmallButton : Button
         // The button keeps these for itself.
         AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
+            isBeside = false;
             press = new(e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch ? TopEdge.StillToTouch : TopEdge.StillWithMouse);
             start = e.GetCurrentPoint(null).Position;
         }), true);
@@ -61,7 +66,12 @@ sealed partial class SmallButton : Button
             Stand();
         }), true);
         // After the button itself has decided whether this was a click.
-        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => LetGo()), true);
+        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) =>
+        {
+            var isPress = isBeside && press is { IsDrag: false };
+            LetGo();
+            if (isPress) pressed();
+        }), true);
         PointerCaptureLost += (_, _) => LetGo();
         // Taken away by Windows: back to where it was.
         PointerCanceled += (_, _) => { (press, dragged) = (null, 0); Stand(); };
@@ -76,6 +86,15 @@ sealed partial class SmallButton : Button
     public event Action? Stands;
 
     public void Fit(double width) { this.width = width; Stand(); }
+
+    /// A finger came down on the picture. If it meant the button, that has it from here on, and the picture never hears of it.
+    public bool Takes(PointerRoutedEventArgs e)
+    {
+        var at = e.GetCurrentPoint(this).Position;
+        if (Visibility != Visibility.Visible || press != null || Math.Abs(at.X - Size / 2) > ForFinger / 2 || Math.Abs(at.Y - Size / 2) > ForFinger / 2 || !CapturePointer(e.Pointer)) return false;
+        (isBeside, press, start) = (true, new(TopEdge.StillToTouch), e.GetCurrentPoint(null).Position);
+        return true;
+    }
 
     void Go(double to) { place = to; keep(to); Stand(); }
 
