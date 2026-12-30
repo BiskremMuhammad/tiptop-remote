@@ -63,14 +63,14 @@ import VideoToolbox
     }
 
     /// A sender whose way carries `limit`, and a viewer that confirms and decodes every picture.
-    func watched(limit: Int, bits: Double = 1e9, delay: Double = 0, width: Int, height: Int) async throws -> (sender: VideoSender, viewer: SecureChannel, seen: Watched) {
+    func watched(limit: Int, bits: Double = 1e9, delay: Double = 0, width: Int, height: Int, encoder: VideoEncoder? = nil) async throws -> (sender: VideoSender, viewer: SecureChannel, seen: Watched) {
         let (near, far) = try await connectedPair()
         async let v = SecureChannel.connect(over: near)
         async let h = SecureChannel.accept(over: NarrowStream(far, limit: limit, bits: bits, delay: delay))
         let (viewer, host) = try await (v, h)
         viewer.allowLargeFrames(); host.allowLargeFrames()
         // As the app makes it: what the stream may carry has to reach the encoder by itself.
-        let sender = VideoSender(encoder: try VideoEncoder(width: width, height: height), channel: host), seen = Watched()
+        let sender = VideoSender(encoder: try encoder ?? VideoEncoder(width: width, height: height), channel: host), seen = Watched()
         Task {
             while let message = try? await viewer.receive() {
                 if message.type == .videoConfig { try seen.configure(message.payload.decoded()) }
@@ -98,13 +98,21 @@ import VideoToolbox
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1")) func aStillPageIsAsSharpThroughTheRelayAsAtHome() async throws {
         var sharp: [Double] = [], moving: [Int] = []
         for limit in [Int.max, 16_000_000] {
-            let (sender, viewer, seen) = try await watched(limit: limit, width: Self.width, height: Self.height)
+            let encoder = try LossCounter(width: Self.width, height: Self.height)
+            let (sender, viewer, seen) = try await watched(limit: limit, width: Self.width, height: Self.height, encoder: encoder)
             let pages = (0..<40).map { page($0 * 23) }
             for one in pages { sender.submit(one); try await Task.sleep(for: .milliseconds(17)) }
             moving.append(seen.usual)
-            // All that come again, however long this computer needs for them. How long it may take is for the test below.
-            _ = try await seen.rest()
-            sharp.append(Self.closeness(try #require(seen.last), pages[39]))
+            // All that come again. This computer may stand still for a second in the middle, so nothing new isn't the end while the page isn't good yet.
+            // An old page is about 7 dB. How long it may take is for the test below.
+            let since = ContinuousClock.now, goal = max(45, (sharp.first ?? 0) - 2)
+            var close = 0.0
+            repeat {
+                _ = try await seen.rest()
+                close = seen.last.map { Self.closeness($0, pages[39]) } ?? 0
+            } while close <= goal && .now - since < .seconds(30)
+            sharp.append(close)
+            print("SHARP \(limit == .max ? "direct" : "relay"): \(String(format: "%.1f dB", close)) after \(ContinuousClock.now - since), the encoder lost \(encoder.lost.value), longest between two pictures \(seen.longestGap)")
             viewer.close()
         }
         print("SHARP a page that moved: \(moving) bytes each, then still: \(sharp.map { String(format: "%.1f dB", $0) })")
@@ -199,12 +207,26 @@ import VideoToolbox
     }
 }
 
+/// The real one. It counts the pictures that never came out.
+final class LossCounter: VideoEncoder, @unchecked Sendable {
+    let lost = Counter()
+    override func encode(_ image: CVImageBuffer, keyframe: Bool, evenly: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+        try super.encode(image, keyframe: keyframe, evenly: evenly) { [lost] output in
+            if output == nil { lost.increment() }
+            completion(output)
+        }
+    }
+}
+
 /// What a viewer got.
 final class Watched: @unchecked Sendable {
     private let lock = NSLock()
     private var assembler = VideoAssembler(), decoder: VTDecompressionSession?, sizes: [Int] = [], image: CVPixelBuffer?
+    private var newest: ContinuousClock.Instant?, gap = Duration.zero
     var count: Int { lock.withLock { sizes.count } }
     var last: CVPixelBuffer? { lock.withLock { image } }
+    /// Between two pictures.
+    var longestGap: Duration { lock.withLock { gap } }
     /// Until that many have come, or for ten seconds.
     func wait(for wanted: Int) async throws {
         let end = ContinuousClock.now + .seconds(10)
@@ -225,6 +247,9 @@ final class Watched: @unchecked Sendable {
     func add(_ frame: VideoFrame) throws {
         try lock.withLock {
             sizes.append(frame.data.count)
+            let now = ContinuousClock.now
+            if let newest { gap = max(gap, now - newest) }
+            newest = now
             guard let sample = try assembler.sample(frame) else { return }
             if decoder == nil {
                 let kind = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange] as CFDictionary
