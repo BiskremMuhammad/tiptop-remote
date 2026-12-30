@@ -1,5 +1,5 @@
 #!/bin/bash
-# What the finished apps know, and everybody can read in them: the server, Google's client ids, and where the Mac looks for updates.
+# What the finished apps know, and everybody can read in them: the server and Google's client ids.
 # They are variables of the repository and come in the environment. A variable changes without a pull request, so values.sha256 holds one SHA-256 over all of them.
 #   values.sh check                          right before a build uses them: each has its shape, and together they are the ones that were approved
 #   values.sh sum                            that SHA-256, for values.sha256
@@ -16,7 +16,6 @@ lines() {
         printf '%s=%s\n' "$name" "${!name}"
     done <<END
 SERVER https://$host
-UPDATES https://$host(/[A-Za-z0-9_-]+)*/[a-z]+\.xml
 GOOGLE_APPLE $id
 GOOGLE_WEB $id
 GOOGLE_DESKTOP $id

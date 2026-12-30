@@ -222,12 +222,11 @@ STORE = $(CACHE)/testflight/$(shell git rev-parse --short=12 HEAD)
 # Puts what the finished apps know at GitHub as variables, for release.yml, and one SHA-256 over all of them into .github/release/values.sha256, which goes to main in a pull request.
 # Checks them first, and shows none.
 release-values: export SERVER := $(SERVER)
-release-values: export UPDATES := $(UPDATES)
 release-values: export GOOGLE_APPLE := $(GOOGLE_APPLE)
 release-values: export GOOGLE_WEB := $(GOOGLE_WEB)
 release-values: export GOOGLE_DESKTOP := $(GOOGLE_DESKTOP)
 release-values:
-	@sum=$$(.github/release/values.sh sum) && for name in SERVER UPDATES GOOGLE_APPLE GOOGLE_WEB GOOGLE_DESKTOP; do printf %s "$$(printenv $$name)" | gh variable set $$name || exit 1; done && echo "$$sum" > .github/release/values.sha256
+	@sum=$$(.github/release/values.sh sum) && for name in SERVER GOOGLE_APPLE GOOGLE_WEB GOOGLE_DESKTOP; do printf %s "$$(printenv $$name)" | gh variable set $$name || exit 1; done && echo "$$sum" > .github/release/values.sha256
 
 IOS_VERSION = $(shell sed -nE 's/.*MARKETING_VERSION: "(.*)"/\1/p' apps/ios/project.yml)
 testflight: test-store-check

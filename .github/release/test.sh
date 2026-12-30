@@ -49,7 +49,7 @@ cd "$try/shallow" && no 'not all commits are there' "$run" number
 
 # values.sh, with made-up values and a sum of its own.
 mkdir "$try/values" && cp "$(dirname "$run")/values.sh" "$try/values/" && cd "$try/values"
-export SERVER=https://api.example.com UPDATES=https://updates.example.com/mac.xml GOOGLE_APPLE=1-a.apps.googleusercontent.com GOOGLE_WEB=1-b.apps.googleusercontent.com GOOGLE_DESKTOP=1-c.apps.googleusercontent.com
+export SERVER=https://api.example.com GOOGLE_APPLE=1-a.apps.googleusercontent.com GOOGLE_WEB=1-b.apps.googleusercontent.com GOOGLE_DESKTOP=1-c.apps.googleusercontent.com
 no 'no approved sum' ./values.sh check
 ./values.sh sum >values.sha256 && ./values.sh check >/dev/null && echo 'ok: the approved values'
 no 'another server' env SERVER=https://api.example.org ./values.sh check

@@ -10,7 +10,6 @@ concurrency: { group: release, cancel-in-progress: false }
 # Stand in every finished app, and are no secret. Each build checks them itself: see values.sh.
 env:
   SERVER: ${{ vars.SERVER }}
-  UPDATES: ${{ vars.UPDATES }}
   GOOGLE_APPLE: ${{ vars.GOOGLE_APPLE }}
   GOOGLE_WEB: ${{ vars.GOOGLE_WEB }}
   GOOGLE_DESKTOP: ${{ vars.GOOGLE_DESKTOP }}
@@ -94,6 +93,7 @@ jobs:
       - name: Build both, unsigned
         run: |
           .github/release/values.sh check
+          UPDATES=$(sed -n "s/^UPDATES := //p" Makefile) && [ -n "$UPDATES" ]
           for app in mac ios; do
             [ $app = mac ] && platform=macOS || platform=iOS
             (cd apps/$app && xcodegen generate && xcodebuild -project Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=$platform" \
@@ -111,7 +111,7 @@ jobs:
             esac
             says() { [ "$(plutil -extract "$1" raw "$info")" = "$2" ] || { echo "The finished app for $app has another $1."; exit 1; }; }
             says TiptopServer "$SERVER"; says TiptopGoogleClient "$GOOGLE_APPLE"; says TiptopAppleSignIn YES; says TiptopPush YES; says TiptopTestSignIn NO
-            [ $app = ios ] || says SUFeedURL "$UPDATES"
+            [ $app = ios ] || says SUFeedURL "$(sed -n "s/^UPDATES := //p" Makefile)"
             # Without what macOS hides beside files: whoever takes it refuses a zip with more in it than the app.
             ditto -c -k --norsrc --noextattr --noacl --keepParent "$made" "out/$app.zip"
             echo "$app-sum=$(shasum -a 256 "out/$app.zip" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
