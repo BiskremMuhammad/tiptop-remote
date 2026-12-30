@@ -1,4 +1,5 @@
 import AVFoundation
+import RemoteKit
 
 /// Where the other computer's picture is on this screen: fitted to the room there is, then zoomed and moved by the person.
 struct Viewport {
@@ -46,8 +47,15 @@ struct Viewport {
 
     /// What of the picture one can see.
     var seen: CGRect { free.isEmpty ? .zero : frame.intersection(free) }
-    /// The place in sight that is closest to this one.
-    func nearest(_ point: CGPoint) -> CGPoint { CGPoint(x: max(seen.minX, min(seen.maxX, point.x)), y: max(seen.minY, min(seen.maxY, point.y))) }
+    /// Where a pointer that a finger moves can be, with all of its arrow in sight.
+    var reach: CGRect {
+        let frame = frame
+        let x = PointerReach.along(room: (free.minX, free.maxX), picture: (frame.minX, frame.maxX), arrow: PointerReach.right)
+        let y = PointerReach.along(room: (free.minY, free.maxY), picture: (frame.minY, frame.maxY), arrow: PointerReach.bottom)
+        return CGRect(x: x.start, y: y.start, width: x.end - x.start, height: y.end - y.start)
+    }
+    /// The place there that is closest to this one.
+    func nearest(_ point: CGPoint) -> CGPoint { CGPoint(x: max(reach.minX, min(reach.maxX, point.x)), y: max(reach.minY, min(reach.maxY, point.y))) }
     /// A place on the other screen, from 0 to 1, on this one.
     func place(_ fraction: CGPoint) -> CGPoint { CGPoint(x: frame.minX + fraction.x * frame.width, y: frame.minY + fraction.y * frame.height) }
 

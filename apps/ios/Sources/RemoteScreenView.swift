@@ -22,6 +22,7 @@ final class RemoteScreenView: UIView {
         let was = cover
         cover = isAsked ? .asks : controls.cover
         keys.isCovered = cover != .none
+        showArrow()
         if was == .none, cover != .none {
             letGoOfAll()
             gesture = .closed
@@ -157,7 +158,7 @@ final class RemoteScreenView: UIView {
             if touch.type == .indirectPointer { mouseDown(touch, event); continue }
             fingers.append(touch)
             if isOnPad {
-                arrow.isHidden = false
+                hasOwnPointer = false
                 act(pad.began(places, at: touch.timestamp))
                 holding?.invalidate()
                 if pad.mayHold { holding = Timer.scheduledTimer(withTimeInterval: MousePad.holdTime, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.heldOnPad() } } }
@@ -273,7 +274,7 @@ final class RemoteScreenView: UIView {
     var isMouse = false {
         didSet {
             guard isMouse != oldValue else { return }
-            arrow.isHidden = !isMouse
+            showArrow()
             if isMouse, !viewport.seen.isEmpty { pointer = viewport.fraction(CGPoint(x: viewport.seen.midX, y: viewport.seen.midY)); placeArrow() }
         }
     }
@@ -283,6 +284,10 @@ final class RemoteScreenView: UIView {
     /// On the other screen, from 0 to 1.
     private var pointer = CGPoint(x: 0.5, y: 0.5)
     private let arrow = Arrow()
+    /// A connected mouse or trackpad was used last, and the system draws its pointer.
+    private var hasOwnPointer = false { didSet { showArrow() } }
+    /// The tips are see-through, and it would look like a stain on them.
+    private func showArrow() { arrow.isHidden = !isMouse || hasOwnPointer || cover == .tips }
     private var pushing: CADisplayLink?
     private var places: [MousePad.Point] { fingers.map { let at = $0.location(in: self); return .init(at.x, at.y) } }
     private var tip: CGPoint { viewport.place(pointer) }
@@ -322,10 +327,11 @@ final class RemoteScreenView: UIView {
     }
     private func heldOnPad() { act(pad.held()) }
 
-    /// Near an edge the pointer pushes a closer picture that way, for as long as the finger is down.
+    /// Near an edge the pointer pushes a picture that goes on there, for as long as the finger is down.
     private func push() -> CGVector {
-        guard isMouse, pad.isPointing, cover == .none, !ZoomSteps.isFit(viewport.zoom) else { return .zero }
-        let room = viewport.free
+        guard isMouse, pad.isPointing, cover == .none else { return .zero }
+        // Not only when it is zoomed: with the keyboard up all of the picture may be higher than its room.
+        let room = viewport.reach
         return CGVector(dx: -EdgePush.speed(at: tip.x - room.minX, length: room.width), dy: -EdgePush.speed(at: tip.y - room.minY, length: room.height))
     }
     private func startPushing() {
@@ -366,7 +372,7 @@ final class RemoteScreenView: UIView {
 
     /// It has a pointer of its own. Ours goes along unseen until a finger comes back.
     private func mouseMoved(to place: CGPoint) {
-        if isMouse { arrow.isHidden = true; pointer = viewport.fraction(place); placeArrow() }
+        if isMouse { hasOwnPointer = true; pointer = viewport.fraction(place); placeArrow() }
         point(at: place)
     }
 
