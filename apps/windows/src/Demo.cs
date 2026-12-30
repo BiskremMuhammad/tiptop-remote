@@ -777,6 +777,8 @@ static partial class Demo
         var (x, y) = (view.ActualWidth / 2, bar + (view.ActualHeight - bar) / 2);
         bool Shows(TipsKind kind) => Find<SessionTips>(window).Any(tips => tips.Kind == kind);
         bool Has() => Find<SessionTips>(window).Any();
+        // Whatever comes over the picture lets go of everything there first.
+        bool Nothing() => Heard().Replace("release all", "").Trim(',', ' ') == "";
         bool IsOpen() => Find<SessionControls>(window).Any();
         async Task Tap(double x, double y) { await Touch(window, [(0, x, y), (0.06, x, y)]); await Task.Delay(700); }
         async Task On(string name)
@@ -795,7 +797,7 @@ static partial class Demo
         await Tap(60, 200);
         Must(!Has() && Heard() == "", "a tap closes them and doesn't go there");
         await Tap(x, y);
-        Must(Shows(TipsKind.Touch) && Heard() == "", "the first finger shows its own, and does nothing there");
+        Must(Shows(TipsKind.Touch) && Nothing(), "the first finger shows its own, and does nothing there");
         await Picture(window, "tips-touch-" + look);
         await Tap(60, 200);
         Must(!Has() && Heard() == "", "the next tap closes them");
@@ -825,7 +827,7 @@ static partial class Demo
         Must(session.Zoom == 1 && Heard() == "", "and back to all of it");
 
         await On("Controls");
-        Must(IsOpen() && Heard() == "" && Says(window, "Tap where you want to click"), "a finger opens Controls");
+        Must(IsOpen() && Nothing() && Says(window, "Tap where you want to click"), "a finger opens Controls");
         await Picture(window, "controls-touch-" + look);
         await On("Mouse");
         Must(session.TouchIsMouse && Says(window, "Your finger moves the pointer") && !view.Arrow.IsShown, "Mouse is chosen");
@@ -833,7 +835,7 @@ static partial class Demo
         await Tap(60, 200);
         Must(!IsOpen() && Heard() == "", "a tap beside it closes it and doesn't go there");
         await Tap(x, y);
-        Must(Shows(TipsKind.Mouse) && !view.Arrow.IsShown && Heard() == "", "the first finger shows the tips for this way, without the pointer");
+        Must(Shows(TipsKind.Mouse) && !view.Arrow.IsShown && Nothing(), "the first finger shows the tips for this way, without the pointer");
         await Picture(window, "tips-mouse-" + look);
         await Tap(60, 200);
         Must(!Has() && view.Arrow.IsShown && view.Arrow.There == new Place(0.5, 0.5) && Heard() == "", "then the pointer is in the middle");
@@ -875,7 +877,7 @@ static partial class Demo
         await drag;
         Press(window, "Cancel");
         await Task.Delay(700);
-        Must(Heard() == click && !Has(), "a question lets go of what a finger held, once");
+        Must(Heard() is var let && let.StartsWith("button 0 down x1 held 0, release all") && !let.Contains("up") && !Has(), "a question lets go of what a finger held, once");
         await Tap(100, y);
         Must(Heard() == click, "and after it a tap clicks again");
     }
