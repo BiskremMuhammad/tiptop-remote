@@ -115,18 +115,18 @@ class GesturesTest {
         touch(MotionEvent.ACTION_DOWN, 0, 700 to 60); touch(MotionEvent.ACTION_UP, 40, 700 to 60)
         assertEquals(listOf("point 0.50 0.50", "0 down 0.50 0.50 x1", "0 up 0.50 0.50 x1"), heard)
         heard.clear()
-        touch(MotionEvent.ACTION_DOWN, 1000, 100 to 400); slide(100, 140, 400, 1020); touch(MotionEvent.ACTION_UP, 2000, 140 to 400)
-        assertEquals("60 of 800 further, and no click", "point 0.58 0.50", heard.last())
+        touch(MotionEvent.ACTION_DOWN, 1000, 100 to 400); slide(100, 180, 400, 1020); touch(MotionEvent.ACTION_UP, 2000, 180 to 400)
+        assertEquals("120 of 800 further, and no click", "point 0.65 0.50", heard.last())
         assertFalse(heard.any { "down" in it })
         heard.clear()
         touch(MotionEvent.ACTION_DOWN, 3000, 300 to 200); touch(secondDown, 3030, 300 to 200, 400 to 200); touch(secondUp, 3100, 300 to 200, 400 to 200); touch(MotionEvent.ACTION_UP, 3110, 300 to 200)
-        assertEquals(listOf("point 0.58 0.50", "1 down 0.58 0.50 x1", "1 up 0.58 0.50 x1"), heard)
+        assertEquals(listOf("point 0.65 0.50", "1 down 0.65 0.50 x1", "1 up 0.65 0.50 x1"), heard)
         heard.clear()
         // Two fingers scroll where the pointer is, not where they are.
         touch(MotionEvent.ACTION_DOWN, 5000, 300 to 200); touch(secondDown, 5010, 300 to 200, 400 to 200)
         touch(MotionEvent.ACTION_MOVE, 5020, 300 to 180, 400 to 180); touch(MotionEvent.ACTION_MOVE, 5040, 300 to 150, 400 to 150)
         touch(secondUp, 5400, 300 to 150, 400 to 150); touch(MotionEvent.ACTION_UP, 5410, 300 to 150)
-        assertEquals(listOf("point 0.58 0.50", "scroll 0 -30 pixels"), heard)
+        assertEquals(listOf("point 0.65 0.50", "scroll 0 -30 pixels"), heard)
     }
 
     /** Zoomed in it is more exact: the same way of the finger is less of the picture. */
