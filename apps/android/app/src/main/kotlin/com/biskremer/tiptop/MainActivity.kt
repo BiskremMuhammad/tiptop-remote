@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
                     TiptopApp.Start.NoFingerprint -> CannotStart("Add a fingerprint first", "Tiptop opens your computers with it. Add one in the device’s settings.", "Open settings") { startActivity(Intent(ACTION_SECURITY_SETTINGS)) }
                     TiptopApp.Start.Failed -> CannotStart("Tiptop can’t start", OpeningProblem.Failed.words, "Try again") { app.begin(intent) }
                     is TiptopApp.Start.Ready -> {
-                        MainView(start.model, ::allowNetwork, ::sendLink, ::sendFiles, ::saveFiles, secret = ::keepOutOfPictures, full = ::fillScreen) { screen = it }
+                        MainView(start.model, ::allowNetwork, ::sendLink, ::sendFiles, ::saveFiles, secret = ::keepOutOfPictures, full = ::fillScreen) { screen = it; it?.beforeKeyboard = ::toComputer }
                         LaunchedEffect(start) { app.lock.untilUnlocked(); if (start.model.isBlocked) Finder.PERMISSION?.let { ask(askForNetwork, it) } }
                     }
                 }
@@ -244,7 +244,8 @@ class MainActivity : ComponentActivity() {
         if (on) hide(WindowInsetsCompat.Type.statusBars()) else show(WindowInsetsCompat.Type.statusBars())
     }
 
-    /** Inside a computer, keys belong to that computer. */
+    /** Inside a computer, keys belong to that computer. Behind the lock, to nobody. */
+    private fun toComputer(event: KeyEvent) = lock.isCovering || screen?.key(event) == true
     @SuppressLint("RestrictedApi")   // lint mistakes the activity's own method for androidx.core's
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = lock.isCovering || screen?.key(event) == true || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = toComputer(event) || super.dispatchKeyEvent(event)
 }

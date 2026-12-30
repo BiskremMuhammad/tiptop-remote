@@ -12,7 +12,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
 
     private let ended = OSAllocatedUnfairLock(initialState: false)
 
-    /// True once the screen is being sent, and false before that ends.
+    /// True once the screen is being sent. False once at the end, always, when nothing can be typed any more.
     private let isSending: @MainActor (Bool) -> Void
 
     init(channel: SecureChannel, isSending: @escaping @MainActor (Bool) -> Void) { self.channel = channel; self.isSending = isSending }
