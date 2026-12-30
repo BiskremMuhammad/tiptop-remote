@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import Observation
 import RemoteKit
 import SwiftUI
@@ -14,6 +14,7 @@ final class RemoteSession {
     let clipboard: ClipboardSync
     let files: SharedFiles
     let controls = SessionControls()
+    let displays: SessionDisplays
 
     @ObservationIgnored var onEnd: ((OpeningProblem?) -> Void)?
     @ObservationIgnored private let channel: SecureChannel
@@ -30,7 +31,8 @@ final class RemoteSession {
 
     init(channel: SecureChannel, name: String) {
         self.channel = channel; self.name = name
-        screen = RemoteScreenView(channel: channel, controls: controls)
+        displays = SessionDisplays(channel: channel)
+        screen = RemoteScreenView(channel: channel, controls: controls, displays: displays)
         clipboard = ClipboardSync(channel: channel, sendsCurrent: true)
         files = SharedFiles(channel: channel, computer: name)
         screen.start(clipboard)
@@ -62,6 +64,7 @@ final class RemoteSession {
         // Open ones hold this session.
         controls.closeAll()
         controls.shortcuts = nil
+        displays.stop()
         screen.stop()
         channel.close()
         reader?.cancel()
@@ -69,10 +72,12 @@ final class RemoteSession {
     }
 
     private func read() {
-        let renderer = screen.renderer, transfers = files.transfers
+        let first = screen.renderer, transfers = files.transfers
         reader = Task.detached(priority: .userInitiated) { [channel, meter, whole, weak self] in
             var assembler = VideoAssembler()
-            var shown = false
+            var shown = false, renderer = first
+            /// Everything changes with its first picture, not before.
+            var next: VideoConfig?
             do {
                 while true {
                     let (type, payload) = try await channel.receive()
@@ -80,7 +85,8 @@ final class RemoteSession {
                     case .videoConfig:
                         let config = try JSONDecoder().decode(VideoConfig.self, from: payload)
                         try assembler.configure(config)
-                        await self?.screen.setPictureSize(CGSize(width: config.width, height: config.height))
+                        next = config
+                        await self?.displays.begun(config.display)
                     case .videoFrame:
                         guard let frame = VideoFrame(payload: payload) else { throw ChannelError.malformed }
                         if renderer.status == .failed { meter.countFailure() }
@@ -91,7 +97,8 @@ final class RemoteSession {
                             if isNeeded, !frame.isKeyframe { try channel.send(.keyframeRequest) }
                         }
                         if frame.isKeyframe { whole.came() }
-                        if !whole.isMissing, let sample = try assembler.sample(frame) {
+                        if !whole.isMissing, next == nil || frame.isKeyframe, let sample = try assembler.sample(frame) {
+                            if let config = next { next = nil; renderer = await self?.turn(to: config) ?? renderer }
                             renderer.enqueue(sample)
                             if !shown { shown = true; await self?.pictureArrived() }
                         }
@@ -101,7 +108,8 @@ final class RemoteSession {
                         await self?.end(why.isAllowed ? .noPicture : .pictureNotAllowed)
                         return
                     case .pong: meter.countPong(payload)
-                    case .displays, .preview: break // This app offers no choice yet.
+                    case .displays: await self?.displays.receive(payload)
+                    case .preview: break // Nobody asked for one yet.
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
                     default: guard try transfers.receive(type, payload) else { throw ChannelError.unexpected(type) }
                     }
@@ -113,6 +121,16 @@ final class RemoteSession {
     }
 
     private func pictureArrived() { hasPicture = true }
+    /// Before the first picture goes there. Another display has a renderer of its own, so that the old picture stays until the new one can be seen.
+    private func turn(to config: VideoConfig) -> AVSampleBufferVideoRenderer {
+        let size = CGSize(width: config.width, height: config.height), display = config.display
+        guard displays.isOther(display) else {
+            screen.setPictureSize(size)
+            displays.sees(display)
+            return screen.renderer
+        }
+        return screen.change(to: size) { [displays] in displays.sees(display) }
+    }
 
     private func tick() {
         let isStuck = screen.renderer.status == .failed
