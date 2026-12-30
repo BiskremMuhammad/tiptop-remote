@@ -46,3 +46,16 @@ no 'one says nothing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6
 no 'one is missing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=1.27.106 6'
 git clone -q --depth 1 "file://$try" "$try/shallow"
 cd "$try/shallow" && no 'not all commits are there' "$run" number
+
+# values.sh, with made-up values and a sum of its own.
+mkdir "$try/values" && cp "$(dirname "$run")/values.sh" "$try/values/" && cd "$try/values"
+export SERVER=https://api.example.com GOOGLE_APPLE=1-a.apps.googleusercontent.com GOOGLE_WEB=1-b.apps.googleusercontent.com GOOGLE_DESKTOP=1-c.apps.googleusercontent.com
+no 'no approved sum' ./values.sh check
+./values.sh sum >values.sha256 && ./values.sh check >/dev/null && echo 'ok: the approved values'
+no 'another server' env SERVER=https://api.example.org ./values.sh check
+no 'two ids that changed places' env GOOGLE_WEB="$GOOGLE_DESKTOP" GOOGLE_DESKTOP="$GOOGLE_WEB" ./values.sh check
+no 'one is empty' env GOOGLE_WEB= ./values.sh sum
+for bad in http://api.example.com https://api.example.com:8080 https://me@api.example.com 'https://api.example.com?x' https://api.example.com/ $'https://api.example.com\nGOOGLE_APPLE=x' "https://$(printf 'a%.0s' $(seq 130)).com"; do no "no server address: ${bad:0:40}" env SERVER="$bad" ./values.sh sum; done
+printf '\x17%s\0' "$SERVER" >app; ./values.sh inside SERVER app >/dev/null && echo 'ok: it is in the app'
+no 'another one is missing in the app' ./values.sh inside 'SERVER GOOGLE_WEB' app
+printf '\x1b%s.org' "$SERVER" >app; no 'the app has a longer address' ./values.sh inside SERVER app

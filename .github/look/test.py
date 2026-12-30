@@ -72,9 +72,9 @@ def fresh(**more):
     world.update(more)
 
 
-def alive(hours=0, by="signer[bot]", renewed=None, stops=()):
+def alive(hours=0, by="signer[bot]", renewed=None, stops=(), lifted=()):
     world["issues"] = [one for one in world["issues"] if one["title"] != "The signer is awake"]
-    issue(1, "The signer is awake", by, updated_at=stamp(hours if renewed is None else renewed), body=json.dumps({"time": stamp(hours), "stops": list(stops)}))
+    issue(1, "The signer is awake", by, updated_at=stamp(hours if renewed is None else renewed), body=json.dumps({"time": stamp(hours), "stops": list(stops), "lifted": list(lifted)}))
 
 
 def issue(number, title, by, hours=0, repo="we/updates", **more):
@@ -83,7 +83,7 @@ def issue(number, title, by, hours=0, repo="we/updates", **more):
 
 def look():
     return subprocess.run([sys.executable, here / "look.py"], capture_output=True, text=True, env={"PATH": os.environ["PATH"], "GH_TOKEN": "throwaway", "GITHUB_API_URL": home, "SITE": home, "WATCH": str(work / "watch.json"),
-        "GITHUB_REPOSITORY": "we/app", "GITHUB_REPOSITORY_OWNER": "owner", "GITHUB_REPOSITORY_OWNER_ID": "7"})
+        "GITHUB_REPOSITORY": "we/app", "GITHUB_REPOSITORY_OWNER": "owner"})
 
 
 def told(state="open"): return [one["title"] for one in world["issues"] if one["user"]["login"] == "github-actions[bot]" and one["state"] == state]
@@ -98,7 +98,6 @@ def tries(what, *titles, red=False):
 
 
 def stop(repo="we/updates", by="owner", hours=1.0, title="Stop"): issue(50, title, by, hours, repo)
-def says(body, by=7, edited=False, **more): world["comments"][50] = [{"user": {"id": by}, "body": body, "created_at": stamp(1), "updated_at": stamp(0 if edited else 1), **more}]
 STOP, AGENTS = "The stop we/updates#50 isn't carried out", "The stop we/app#50 isn't carried out"
 
 fresh(); tries("all is well")
@@ -120,6 +119,8 @@ fresh(page=PAGE + '<A HREF="//example.com/x">x</A>'); tries("a link without http
 fresh(page=PAGE + '<a href="/win">x</a>'); tries("a page of ours that leads elsewhere", LINK)
 fresh(page=PAGE + '<a href="https://github.com/we/app.evil/x">x</a>'); tries("somebody else's source", LINK)
 fresh(page=PAGE + '<base href="https://example.com/">'); tries("all links moved elsewhere", LINK)
+fresh(page=PAGE + '<form action="/privacy"><button formaction="https://example.com/x">x</button></form>'); tries("a button that leads elsewhere", LINK)
+fresh(page=PAGE + '<META HTTP-EQUIV="Refresh" CONTENT="0; url=https://example.com/x">'); tries("the page goes on by itself", LINK)
 fresh(down=["/"]); tries("no front page: red, and no issue", red=True)
 fresh(down=["/mac"]); tries("the website doesn't answer: red, and no issue", red=True)
 fresh(mac="https://example.com/x"); look(); world.update(mac=FILE + "mac%2Fv2/New.dmg", down=["/repos/we/app/commits/main"]); tries("while it can't look at all, it closes nothing", MAC, red=True)
@@ -144,9 +145,9 @@ fresh(); stop(by="somebody"); tries("somebody else's stop is none")
 fresh(); stop(title="Stopped working"); tries("words that only begin like it are none")
 fresh(); stop(title="Stop asking twice"); world["issues"][-1]["pull_request"] = {"url": "x"}; tries("nor is a pull request")
 fresh(); stop(title="stop: bad version"); tries("but this is one", STOP)
-fresh(); stop(); says("go on"); tries("the owner lifted it")
-says("go on", by=8); tries("another can't", STOP)
-fresh(); stop(); says("go on", edited=True); tries("nor an edited word", STOP)
-fresh(); stop(); says("go on", performed_via_github_app={"id": 1}); tries("nor one through an app", STOP)
+fresh(); stop(); alive(stops=["we/updates#50"], lifted=["we/updates#50"]); world["releases"]["mac/v2"]["published_at"] = stamp(0.5); tries("the owner lifted it: a newer version is fine")
+fresh(); stop("we/app", "agents[bot]"); alive(stops=["we/updates#50"], lifted=["we/updates#50"]); tries("the same number in the other repo isn't lifted", AGENTS)
+fresh(); stop(); alive(by="somebody", stops=["we/updates#50"], lifted=["we/updates#50"]); tries("nor when somebody else says so", STOP, SILENT)
+fresh(); stop(); world["comments"][50] = [{"user": {"id": 7}, "body": "go on", "created_at": stamp(1), "updated_at": stamp(1)}]; tries("nor by what is written under it", STOP)
 print("Something FAILED." if bad else "All good.")
 sys.exit(bool(bad))
