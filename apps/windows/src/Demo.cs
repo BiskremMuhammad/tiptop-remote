@@ -1124,6 +1124,15 @@ static partial class Demo
         Must(Heard() == click + ", button 0 down x2 held 0, button 0 up x2 held 0", "two are a double click");
         await Touch(window, [(0, x, y), (0.9, x, y)]);
         Must(Heard() == right, "holding is a right click, and nothing more when it goes up");
+        // Busy from the moment the finger is down until long after it is up: Tiptop hears of that late, and it was a tap all the same.
+        var isBusy = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => Thread.Sleep(900));
+        window.Content.AddHandler(UIElement.PointerPressedEvent, isBusy, true);
+        for (var i = 0; i < 3; i++)
+        {
+            await Tap(x, y);
+            Must(Heard() == click, "a tap is a click, also when Tiptop is busy");
+        }
+        window.Content.RemoveHandler(UIElement.PointerPressedEvent, isBusy);
         await Touch(window, [(0, x, y), (0.1, x, y), (0.4, x + 100, y), (0.5, x + 100, y)]);
         Must(Heard() == click, "sliding drags");
         await Touch(window, [(0, x - 30, y), (0.4, x - 30, y + 100), (0.7, x - 30, y + 100)], [(0, x + 30, y), (0.4, x + 30, y + 100), (0.7, x + 30, y + 100)]);
