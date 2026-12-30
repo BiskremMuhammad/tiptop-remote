@@ -808,6 +808,12 @@ impl Session {
         self.inner.show_display(id)
     }
 
+    /// `true` while the person has the choice open, and the app is in front and unlocked. Then `SessionEvents::preview` brings small pictures
+    /// of the other displays, one after the other.
+    pub fn show_previews(&self, are_shown: bool) {
+        self.inner.show_previews(are_shown);
+    }
+
     /// Call it when the first picture of another `display` is on the screen, and then say where the pointer is. On Windows `RemoteScreen`
     /// calls it.
     pub fn seen(&self, display: u32) {
