@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -96,7 +97,9 @@ private fun HelpRow(title: String, modifier: Modifier = Modifier, end: @Composab
 
 /** The newest one that is known, or how the look for it went. */
 @Composable
-private fun VersionRow(updates: Updates) {
+private fun VersionRow(updates: Updates) = BoxWithConstraints {
+    // With large letters the button takes two lines, before the version has to break in the middle of a word.
+    val half = Modifier.widthIn(max = maxWidth / 2)
     val newer = updates.newer
     val note = when (updates.note) {
         Updates.Note.NoInternet -> "No internet"
@@ -108,10 +111,10 @@ private fun VersionRow(updates: Updates) {
     val isProblem = updates.note == Updates.Note.NoInternet || updates.note == Updates.Note.Failed
     SettingRow("Version ${BuildConfig.VERSION_NAME}", note.orEmpty(), if (isProblem) Theme.colors.accent else Theme.colors.soft, isSaid = true) {
         when {
-            isProblem -> LinkButton("Try again", action = updates::tryAgain)
-            newer != null -> LinkButton("Update", action = updates::open)
+            isProblem -> LinkButton("Try again", half, action = updates::tryAgain)
+            newer != null -> LinkButton("Update", half, action = updates::open)
             updates.note == Updates.Note.Checking -> Busy()
-            else -> LinkButton("Check for updates", action = updates::check)
+            else -> LinkButton("Check for updates", half, action = updates::check)
         }
     }
 }
