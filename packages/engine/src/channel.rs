@@ -400,7 +400,6 @@ pub struct Receiver {
     /// Messages of unknown types in a row.
     skipped: u32,
     heard: Instant,
-    /// When the last piece of a large message arrived.
     closed: watch::Receiver<bool>,
     shared: Arc<Shared>,
 }
