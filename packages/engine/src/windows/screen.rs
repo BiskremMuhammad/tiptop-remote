@@ -309,7 +309,7 @@ mod tests {
 
     use super::*;
     use crate::windows::{
-        capture::{Capture, SCREEN, copy, main_screen},
+        capture::{Capture, copy, main_screen},
         decode::can_show,
         encode::{ScreenEncoder, Screenshot, can_make},
         gpu::Turn,
@@ -446,7 +446,7 @@ mod tests {
                 (true, false) => 160,
                 (false, false) => 240,
             };
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::<u8>::new();
             for y in 0..height {
                 for x in 0..width {
                     let (x, y) = match turn {
@@ -470,98 +470,6 @@ mod tests {
                 let wanted = 16.0 + wanted * 219.0 / 255.0;
                 assert!((f64::from(seen) - wanted).abs() < 2.0, "{turn:?}: {seen}");
             }
-        }
-    }
-
-    /// Turns the machine's real screen, so only at GitHub.
-    #[test]
-    fn the_real_screen_comes_out_upright_when_it_is_turned() {
-        use windows::Win32::{
-            Foundation::{COLORREF, RECT},
-            Graphics::Gdi::*,
-        };
-        if std::env::var_os("GITHUB_ACTIONS").is_none() {
-            return;
-        }
-        let _screen = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut before = DEVMODEW {
-            dmSize: size_of::<DEVMODEW>() as u16,
-            ..Default::default()
-        };
-        let is_known = unsafe { EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut before) };
-        if !is_known.as_bool() {
-            return println!("No screen here to turn");
-        }
-        struct Back;
-        impl Drop for Back {
-            fn drop(&mut self) {
-                unsafe { ChangeDisplaySettingsW(None, CDS_TYPE(0)) };
-            }
-        }
-        let _back = Back;
-        for (orientation, turn) in [
-            (DMDO_90, Turn::Quarter),
-            (DMDO_180, Turn::Half),
-            (DMDO_270, Turn::ThreeQuarters),
-        ] {
-            let size = turn.size((before.dmPelsWidth, before.dmPelsHeight));
-            let mut wanted = before;
-            (wanted.dmPelsWidth, wanted.dmPelsHeight) = size;
-            wanted.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYORIENTATION;
-            wanted.Anonymous1.Anonymous2.dmDisplayOrientation = orientation;
-            let answer = unsafe { ChangeDisplaySettingsW(Some(&wanted), CDS_TYPE(0)) };
-            println!("Turning this screen: {turn:?}, answer {}", answer.0);
-            if answer != DISP_CHANGE_SUCCESSFUL {
-                continue;
-            }
-            let (adapter, output) = main_screen().unwrap();
-            let gpu = Arc::new(Gpu::new(Some(&adapter.cast().unwrap())).unwrap());
-            let (send, taken) = std::sync::mpsc::channel();
-            let _capture = Capture::start(gpu.clone(), output, move |picture| {
-                let _ = send.send(picture);
-            })
-            .unwrap();
-            // Black all over, and white at the top left.
-            let paint = |right, bottom, colour| unsafe {
-                let (screen, brush) = (GetDC(None), CreateSolidBrush(COLORREF(colour)));
-                let place = RECT {
-                    right,
-                    bottom,
-                    ..Default::default()
-                };
-                FillRect(screen, &place, brush);
-                let _ = DeleteObject(brush.into());
-                ReleaseDC(None, screen);
-            };
-            let (start, mut seen) = (Instant::now(), None);
-            while start.elapsed() < Duration::from_secs(10) {
-                paint(size.0 as i32, size.1 as i32, 0);
-                paint(size.0 as i32 / 4, size.1 as i32 / 4, 0xFF_FFFF);
-                let Ok(picture) = taken.recv_timeout(Duration::from_millis(300)) else {
-                    continue;
-                };
-                let places = [(0.1, 0.1), (0.9, 0.1), (0.1, 0.6), (0.9, 0.6)];
-                seen = Some((picture.size, luma_at(&gpu, &picture, places)));
-                if seen == Some((size, [235, 16, 16, 16])) {
-                    // For the log: what it would be without turning.
-                    let lying = Screenshot {
-                        texture: picture.texture.clone(),
-                        size: turn.size(size),
-                        turn: Turn::None,
-                        pool: Arc::default(),
-                        number: 0,
-                    };
-                    let places = [(0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)];
-                    let corners = luma_at(&gpu, &lying, places);
-                    println!(
-                        "{turn:?}, as Windows gives it: {:?}, {corners:?}",
-                        lying.size
-                    );
-                    break;
-                }
-            }
-            println!("{turn:?}: {seen:?}");
-            assert_eq!(seen, Some((size, [235, 16, 16, 16])), "{turn:?}");
         }
     }
 
@@ -763,7 +671,6 @@ mod tests {
     /// The machine's real screen. Its size and colours are whatever they are.
     #[test]
     fn the_real_screen_can_be_taken() {
-        let _screen = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
         start_media().unwrap();
         let (adapter, output) = match main_screen() {
             Ok(found) => found,

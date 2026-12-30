@@ -372,10 +372,7 @@ mod tests {
         PinAnswer, PinQuestion, SessionEvents, ViewerPrompts,
         bindings::{Session, runtime},
         message::DenialReason,
-        windows::{
-            capture::SCREEN,
-            demo::{Memory, SoftKey},
-        },
+        windows::demo::{Memory, SoftKey},
     };
 
     struct News(mpsc::Sender<()>);
@@ -488,7 +485,6 @@ mod tests {
     /// The whole way between two of these apps: this machine's real screen, over TCP.
     #[test]
     fn only_a_device_the_owner_allowed_sees_this_screen() {
-        let _screen = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
         if start_media().is_err() || main_screen().is_err() {
             return println!("No screen here");
         }

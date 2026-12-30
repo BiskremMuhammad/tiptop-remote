@@ -43,10 +43,6 @@ pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
     }
 }
 
-/// Only one test at a time takes the machine's real screen, because one of them turns it.
-#[cfg(test)]
-pub static SCREEN: Mutex<()> = Mutex::new(());
-
 /// The first picture comes at once, also from a still screen. Copies that began while the screen was off may never bring one, so they
 /// begin anew after this. It doubles each time up to the longest, because a slow PC may need longer.
 const SILENT: Duration = Duration::from_secs(1);
