@@ -289,16 +289,22 @@ impl Still {
     fn read(&self, gpu: &Gpu) -> Result<SmallPicture> {
         let (width, height) = self.size;
         let wide = width as usize;
+        // Four bytes a pixel, twice as many of them.
+        let row = wide * 8;
+        let mut rows = Vec::with_capacity(row * height as usize * 2);
+        gpu.read_later(&self.readable, STILL_PATIENCE, |_, bytes| {
+            rows.extend_from_slice(&bytes[..row]);
+        })?;
         let mut sums = vec![[0u16; 3]; wide * height as usize];
-        gpu.read_later(&self.readable, STILL_PATIENCE, |y, row| {
-            for (x, pixel) in row.as_chunks::<4>().0.iter().take(wide * 2).enumerate() {
+        for (y, row) in rows.chunks(row).enumerate() {
+            for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
                 let sum = &mut sums[y / 2 * wide + x / 2];
                 // The screen has blue first.
                 for (sum, part) in sum.iter_mut().zip([pixel[2], pixel[1], pixel[0]]) {
                     *sum += u16::from(part);
                 }
             }
-        })?;
+        }
         let rgba = sums.iter().flat_map(|sum| {
             let [red, green, blue] = sum.map(|part| (part / 4) as u8);
             [red, green, blue, 255]

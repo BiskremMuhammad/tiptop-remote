@@ -259,7 +259,7 @@ impl Gpu {
                     if error.code() == DXGI_ERROR_WAS_STILL_DRAWING
                         && since.elapsed() < patience =>
                 {
-                    std::thread::sleep(Duration::from_millis(4));
+                    std::thread::sleep(Duration::from_millis(2));
                 }
                 result => return result,
             }
