@@ -31,7 +31,7 @@ struct SessionView: View {
                 VStack(spacing: 0) {
                     if !onSide, !isSmall { bar(wide: isWide) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
-                        .overlay { ShortcutLayer(controls: controls, isLow: onSide) }
+                        .overlay { ShortcutLayer(session: session, isLow: onSide) }
                         .overlay { if let tips { Tips(kind: tips, columns: onSide ? 3 : isWide ? 2 : 1, top: isSmall ? max(below, icon.maxY) - full.minY : 0) { controls.closeTips() }.transition(.opacity) } }
                 }
                 .ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: edges)
@@ -40,11 +40,13 @@ struct SessionView: View {
                     if isTyping { KeyRow(session: session, sharesClipboard: clipboard) { setTyping(false) }.transition(.move(edge: .bottom).combined(with: .opacity)) }
                 }
                 .ignoresSafeArea(.container, edges: isTyping ? edges.subtracting(.bottom) : edges)
+                SlowDisplay(displays: session.displays)
                 if onSide, !isTyping, !isSmall {
                     HStack(alignment: .bottom) {
                         round("Leave", "xmark") { session.leave() }
                         Spacer()
                         VStack(spacing: 4) {
+                            NextDisplayButton(session: session) { disc(NextDisplaySign.icon) }
                             ControlsButton(session: session, frame: $icon) { disc("slider.horizontal.3").overlay(alignment: .topTrailing) { FilesDot(session: session, ring: Theme.raised, size: 10).offset(x: 1, y: -1) } }
                                 .modifier(SendsFiles(files: session.files, chooses: $sends))
                             round("Keyboard", "keyboard") { setTyping(true) }
@@ -55,9 +57,15 @@ struct SessionView: View {
                 if isSmall {
                     SmallMessages(session: session, icon: icon).ignoresSafeArea(.keyboard)
                     SmallButton(session: session, isOnSide: onSide, frame: $icon, below: $below, sends: $sends).ignoresSafeArea(.keyboard)
-                } else if !session.files.isQuiet {
-                    FileStatus(files: session.files).padding(.horizontal, 16).frame(minHeight: 36).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
-                        .padding(.horizontal, 16).padding(.top, onSide ? 8 : 56).frame(maxHeight: .infinity, alignment: .top).transition(.opacity.combined(with: .offset(y: -8)))
+                } else {
+                    VStack(spacing: 8) {
+                        if !session.files.isQuiet {
+                            FileStatus(files: session.files).padding(.horizontal, 16).frame(minHeight: 36).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
+                                .transition(.opacity.combined(with: .offset(y: -8)))
+                        }
+                        DisplayNote(displays: session.displays)
+                    }
+                    .padding(.horizontal, 16).padding(.top, onSide ? 8 : 56).frame(maxHeight: .infinity, alignment: .top)
                 }
                 if !isCovered {
                     ControlsLayer(session: session, icon: icon, bar: isSmall ? icon.maxY : full.minY, name: isSmall && !onSide ? session.name : nil, isOnSide: onSide, setZoom: { session.screen.setZoom($0) }, showsAlt: hasKeyboard,
@@ -82,7 +90,7 @@ struct SessionView: View {
             hasKeyboard = GCKeyboard.coalesced != nil
             session.screen.keyboardWent = { setTyping(false) }
             controls.shortcuts = { [session, controls, sends = $sends, isMouse = $isMouse] in
-                Tile.shortcuts(session) { sends.wrappedValue = true } + [
+                session.displayShortcuts + Tile.shortcuts(session) { sends.wrappedValue = true } + [
                     Shortcut(letter: "M", words: "Touch or mouse") { isMouse.wrappedValue.toggle() },
                     Shortcut(letter: "C", words: "Controls") { controls.toggle() },
                     Shortcut(letter: "L", words: "Leave") { session.leave() }]
@@ -106,17 +114,16 @@ struct SessionView: View {
     }
 
     private func bar(wide: Bool) -> some View {
-        ZStack {
+        BarRow(side: 90, moves: !session.displays.choice.isEmpty) {
+            Button("Leave") { session.leave() }.buttonStyle(QuietButton(inBar: true))
             VStack(spacing: 0) {
                 Text(session.name).font(.system(size: Theme.bar, weight: .semibold)).lineLimit(1)
                 // No room beside the buttons.
                 if !wide { SlowConnection(session: session) }
             }
-            .padding(.horizontal, 90)
             HStack(spacing: 0) {
-                Button("Leave") { session.leave() }
-                Spacer()
                 if wide { SlowConnection(session: session).padding(.trailing, 8) }
+                NextDisplayButton(session: session) { NextDisplaySign() }
                 ControlsButton(session: session, frame: $icon) { ControlsSign(session: session) }.modifier(SendsFiles(files: session.files, chooses: $sends))
                 Button { setTyping(!isTyping) } label: { Image(systemName: isTyping ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 18)) }.accessibilityLabel("Keyboard")
             }

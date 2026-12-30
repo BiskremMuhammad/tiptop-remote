@@ -6,12 +6,16 @@ import SwiftUI
 /// Draws the remote picture and turns local mouse and keys into messages.
 final class RemoteScreenView: NSView {
     private let channel: SecureChannel
-    private let video = AVSampleBufferDisplayLayer()
+    private var video = AVSampleBufferDisplayLayer()
+    private var turning: PictureTurn?
+    private let displays: SessionDisplays
     private var viewport = Viewport()
     /// Where a pinch or ⌃ ⌥ scrolling is. It can be a little closer than Fit while the picture still shows all.
     private var reached = 1.0
     /// What began as zooming goes on as that, also when the keys are let go first.
     private var scrollZooms = false
+    /// The fingers let go over another display.
+    private var runsOnFromBefore = false
     /// Over the picture, or dragged beyond it.
     private var pointer: CGPoint?
     private var pushing: CADisplayLink?
@@ -50,8 +54,8 @@ final class RemoteScreenView: NSView {
 
     var renderer: AVSampleBufferVideoRenderer { video.sampleBufferRenderer }
 
-    init(channel: SecureChannel, controls: SessionControls) {
-        self.channel = channel; self.controls = controls
+    init(channel: SecureChannel, controls: SessionControls, displays: SessionDisplays) {
+        self.channel = channel; self.controls = controls; self.displays = displays
         shortcuts = Shortcuts(controls)
         super.init(frame: .zero)
         shortcuts.send = { [weak self] in self?.sendOwn($0, down: $1) }
@@ -62,6 +66,7 @@ final class RemoteScreenView: NSView {
         video.videoGravity = .resizeAspect
         video.backgroundColor = .black
         layer?.addSublayer(video)
+        displays.letGo = { [weak self] in self?.letGo() }
         registerForDraggedTypes([.fileURL])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -90,6 +95,8 @@ final class RemoteScreenView: NSView {
         let isShortcut = event.type == .keyDown && KeyGate.isShortcut(flags: event.modifierFlags.rawValue, key: key, letter: event.characters(byApplyingModifiers: []))
         switch gate.take(kind, cover: cover, isShortcut: isShortcut) {
         case .send(let isDown, let isRepeat):
+            // Shift and the like alone are no typing, and what is let go always counts.
+            if event.type == .keyDown, !displays.types(isRepeat: isRepeat) { break }
             // So copy here, then paste there, works however fast you are.
             if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
             sendKey(event, down: isDown, isRepeat: isRepeat)
@@ -106,10 +113,18 @@ final class RemoteScreenView: NSView {
             case MacKeyCodes.escape: controls.close()
             case MacKeyCodes.tab: controls.moveFocus(back: event.modifierFlags.contains(.shift))
             case MacKeyCodes.enter, MacKeyCodes.padEnter, MacKeyCodes.space: controls.pressFocus()
-            default: break
+            default: if let usage = MacKeyCodes.usage(forKeyCode: key) { pressForDisplays(usage) }
             }
         }
         return true
+    }
+
+    /// In the controls: an arrow goes from one shape to the next, a digit chooses.
+    private func pressForDisplays(_ usage: UInt16) {
+        let ways: [UInt16: DeskShapes.Way] = [0x50: .left, 0x4F: .right, 0x52: .up, 0x51: .down]
+        if let way = ways[usage] { return controls.moveFocus(way) }
+        guard let digit = OwnKey.letter(usage, written: nil), digit.isNumber else { return }
+        controls.pressDisplay?(digit)
     }
 
     /// The shortcuts come first: with their key held, nothing else may hear of our letters.
@@ -130,6 +145,7 @@ final class RemoteScreenView: NSView {
     private func now(_ flags: NSEvent.ModifierFlags) -> OwnKey.Now { .init(own: ShortcutKey.now.usage, down: shortcuts.held, macFlags: flags.rawValue, cover: isAsked ? .question : cover == .none ? .none : .ours) }
 
     func stop() {
+        turning?.stop(); turning = nil
         shortcuts.forget()
         stopPushing()
         if let keys { NSEvent.removeMonitor(keys) }
@@ -162,11 +178,45 @@ final class RemoteScreenView: NSView {
         if controls.isAtTop != viewport.isAtTop { controls.isAtTop = viewport.isAtTop }
     }
 
+    /// Of the display that is shown already.
     func setPictureSize(_ size: CGSize) {
+        turning?.stop(); turning = nil
         guard size != viewport.picture, size.width > 0, size.height > 0 else { return }
         let focus = viewport.full.isEmpty ? CGPoint(x: 0.5, y: 0.5) : viewport.fraction(CGPoint(x: bounds.midX, y: bounds.midY))
         viewport.setPicture(size)
         setRoom(focus: focus)
+    }
+
+    /// Pictures of another display come. `seen`: as soon as one sees them. Until then all stays as it is.
+    func change(to size: CGSize, seen: @escaping () -> Void) -> AVSampleBufferVideoRenderer {
+        turning?.stop()
+        let next = AVSampleBufferDisplayLayer()
+        next.videoGravity = .resizeAspect
+        next.backgroundColor = .black
+        var fresh = Viewport()
+        fresh.setPicture(size)
+        fresh.setRoom(full: bounds, free: bounds, focus: CGPoint(x: 0.5, y: 0.5))
+        layer?.insertSublayer(next, above: video)
+        turning = PictureTurn(from: video, to: next, at: fresh.frame) { [weak self] in
+            guard let self else { return }
+            turning = nil
+            letGo()
+            // The whole of it, to see where one is.
+            (video, viewport, reached) = (next, fresh, 1)
+            seen()
+            setRoom(focus: CGPoint(x: 0.5, y: 0.5))
+            // The other computer's pointer is still on the old one.
+            if cover == .none, let window { let at = convert(window.mouseLocationOutsideOfEventStream, from: nil); if bounds.contains(at) { point(at: at) } }
+        }
+        return next.sampleBufferRenderer
+    }
+    /// Another display comes. The shortcut's key may be down here all the same.
+    private func letGo() {
+        stopPushing()
+        runsOnFromBefore = true
+        buttons.forget()
+        try? channel.send(.releaseAll)
+        shortcuts.covered(byQuestion: false)
     }
 
     override func viewDidMoveToWindow() {
@@ -216,10 +266,13 @@ final class RemoteScreenView: NSView {
         startPushing()
     }
     private func point(at place: CGPoint) {
+        guard displays.acceptsPointer else { return }
         let to = viewport.fraction(place)
-        try? channel.send(.pointer, json: Pointer(x: to.x, y: to.y))
+        try? channel.send(.pointer, json: Pointer(x: to.x, y: to.y, display: displays.said))
     }
     private func press(_ event: NSEvent, down: Bool) {
+        // Until the new picture is there nobody knows what is under the mouse.
+        if down, cover == .none, !displays.acceptsPointer { return }
         guard buttons.passes(event.buttonNumber, down: down, isCovered: cover != .none) else {
             // Beside the controls. It closes them and does nothing else.
             if down, !isAsked { controls.closeAll() }
@@ -229,7 +282,8 @@ final class RemoteScreenView: NSView {
         if !down, !isOver(event) { pointer = nil; stopPushing() }
         if down { shortcuts.clicked() }
         let p = position(event)
-        try? channel.send(.button, json: Button(x: p.x, y: p.y, button: event.buttonNumber, down: down, clicks: event.clickCount, modifiers: modifiers(event)))
+        try? channel.send(.button, json: Button(x: p.x, y: p.y, button: event.buttonNumber, down: down, clicks: event.clickCount, modifiers: modifiers(event), display: displays.said))
+        if down { displays.clicked(event.buttonNumber) }
     }
 
     /// The very edges belong to it: the pointer stops there in full screen.
@@ -256,6 +310,7 @@ final class RemoteScreenView: NSView {
         if event.phase.isEmpty && event.momentumPhase.isEmpty || !event.phase.isDisjoint(with: [.mayBegin, .began]) {
             scrollZooms = event.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option]
         }
+        if event.momentumPhase.isEmpty { runsOnFromBefore = false }
         guard cover == .none else { return }
         if scrollZooms {
             // It doesn't run on by itself.
@@ -263,8 +318,9 @@ final class RemoteScreenView: NSView {
             let away = event.scrollingDeltaY * (event.isDirectionInvertedFromDevice ? -1 : 1)
             return zoom(by: ZoomSteps.factor(scrolled: away, isPrecise: event.hasPreciseScrollingDeltas), around: event)
         }
+        guard displays.acceptsPointer, !runsOnFromBefore else { return }
         if event.momentumPhase.isEmpty { shortcuts.clicked() }
-        try? channel.send(.scroll, json: Scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, modifiers: modifiers(event)))
+        try? channel.send(.scroll, json: Scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, modifiers: modifiers(event), display: displays.said))
     }
 
     override func mouseExited(with event: NSEvent) { if NSEvent.pressedMouseButtons == 0 { pointer = nil; stopPushing() } }

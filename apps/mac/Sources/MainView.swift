@@ -374,7 +374,7 @@ private struct PairingCards: View {
 
 // MARK: Inside a device
 
-private struct SessionView: View {
+struct SessionView: View {
     let session: RemoteSession, isCovered: Bool
     /// The picture is there, and the way into it is over.
     let isThere: Bool
@@ -404,8 +404,10 @@ private struct SessionView: View {
             Color.black
             RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
                 .overlay { if let tips { Tips(kind: tips, columns: 1, top: isSmall && !hasBar ? max(below, round.maxY) : 0) { controls.closeTips() }.transition(.opacity) } }
-                .overlay { ShortcutLayer(controls: controls) }.padding(.top, isOver ? 0 : 40)
+                .overlay { ShortcutLayer(session: session) }.padding(.top, isOver ? 0 : 40)
+            SlowDisplay(displays: session.displays).frame(maxWidth: .infinity, maxHeight: .infinity)
             if session.files.isDropping { dropHint.transition(.opacity) }
+            if !isSmall || hasBar { DisplayNote(displays: session.displays).padding(.top, hasBar ? 52 : session.files.isQuiet ? 12 : 54) }
             // In full screen there is no bar to say it in.
             if isSmall {
                 if !hasBar {
@@ -469,7 +471,7 @@ private struct SessionView: View {
     /// Only what is the same for the whole session: this view may be another one by then.
     private var shortcuts: () -> [Shortcut] {
         { [session, controls, chooser = $chooser] in
-            Tile.shortcuts(session) { Self.chooseFiles(session, chooser) } + [
+            session.displayShortcuts + Tile.shortcuts(session) { Self.chooseFiles(session, chooser) } + [
                 Shortcut(letter: "F", words: "Full screen") { controls.close(); session.screen.window?.toggleFullScreen(nil) },
                 Shortcut(letter: "C", words: "Controls") { controls.isOpen ? controls.close() : controls.openByKeyboard() },
                 Shortcut(letter: "L", words: "Leave") { session.leave() }]
@@ -497,14 +499,14 @@ private struct SessionView: View {
     }
 
     private var bar: some View {
-        ZStack {
+        BarRow(side: 0, moves: !session.displays.choice.isEmpty, taken: session.files.isQuiet ? 84 : nil) {
             // Next to the window's own buttons.
-            FileStatus(files: session.files).frame(maxWidth: 300, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 84)
-            Text(session.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            FileStatus(files: session.files).frame(maxWidth: 300, alignment: .leading).padding(.leading, 84)
+            Text(session.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
             HStack(spacing: 4) {
-                Spacer()
                 SlowConnection(session: session).padding(.trailing, 8)
                 if isFull { Button("Exit full screen") { session.screen.window?.toggleFullScreen(nil) }.says("Exit full screen", "F") }
+                NextDisplayButton(session: session) { NextDisplaySign() }
                 ControlsButton(session: session, frame: $icon) { ControlsSign(session: session) }
                 Button("Leave") { session.leave() }.says("Leave", "L")
             }
