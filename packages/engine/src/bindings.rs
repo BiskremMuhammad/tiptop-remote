@@ -682,6 +682,9 @@ pub struct PictureInfo {
     pub is_keyframe: bool,
     /// Set when the decoder must be set up: on the first picture, when the size changes, and after `restart_video`.
     pub format: Option<PictureFormat>,
+    /// The other computer's display that it shows. `None`: that one knows only its main one. See `Session::seen`.
+    #[uniffi(default = None)]
+    pub display: Option<u32>,
 }
 
 /// With start codes (Annex B).
@@ -724,6 +727,7 @@ impl Session {
         let info = PictureInfo {
             size: picture.data.len() as u32,
             is_keyframe: picture.is_keyframe,
+            display: picture.display,
             format: picture.config.as_ref().map(|config| PictureFormat {
                 codec: config.codec.clone(),
                 width: config.width,
@@ -796,6 +800,34 @@ impl Session {
             is_repeat,
             modifiers,
         });
+    }
+
+    /// Shows this one of `SessionEvents::displays`. `false`: it isn't on the last list. The old picture stays until the new one is there, and
+    /// meanwhile no pointer, scroll or click goes out.
+    pub fn show_display(&self, id: u32) -> bool {
+        self.inner.show_display(id)
+    }
+
+    /// Call it when the first picture of another `display` is on the screen, and then say where the pointer is. On Windows `RemoteScreen`
+    /// calls it.
+    pub fn seen(&self, display: u32) {
+        self.inner.seen(display);
+    }
+
+    /// Seconds since the last piece of a picture, or of something else that is big, arrived. On a slow line a new display may take long: give
+    /// up only when 5 seconds passed since asking and since the last piece.
+    pub fn seconds_since_piece(&self) -> f64 {
+        self.inner.since_piece().as_secs_f64()
+    }
+
+    /// The display in the picture that is on the screen. `None`: the other computer knows only its main one.
+    pub fn shown_display(&self) -> Option<u32> {
+        self.inner.shown_display()
+    }
+
+    /// After a change of the display keys and text go nowhere until a left or right click. Then a paste shouldn't send the clipboard.
+    pub fn typing_waits(&self) -> bool {
+        self.inner.typing_waits()
     }
 
     /// What an on-screen keyboard typed, in any language. Return, Tab, the space bar and shortcuts go through `key`.

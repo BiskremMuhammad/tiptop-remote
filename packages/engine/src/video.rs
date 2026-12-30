@@ -69,6 +69,10 @@ pub struct Picture {
     pub is_keyframe: bool,
     /// Set on a picture that needs the decoder to be set up again: the first one, and when the size changes.
     pub config: Option<VideoConfig>,
+    /// The host's display that it shows. `None`: it knows only its main one.
+    pub display: Option<u32>,
+    /// The first whole one after a list with only one display.
+    pub(crate) is_alone: bool,
     pub data: BytesMut,
 }
 
@@ -95,6 +99,8 @@ impl Picture {
             sequence,
             is_keyframe: flags & KEYFRAME != 0,
             config: None,
+            display: None,
+            is_alone: false,
             data: payload,
         })
     }
@@ -141,6 +147,10 @@ struct Waiting {
     pictures: VecDeque<Picture>,
     /// Sent just before each keyframe. `None` also while it is one the app can't show.
     config: Option<VideoConfig>,
+    /// What it said. A decoder doesn't care, so it isn't in `config` any more.
+    display: Option<u32>,
+    /// A list with only one display came, and since then a videoConfig.
+    alone: Alone,
     /// Since when there has been nothing but pictures the app can't show.
     useless_since: Option<Instant>,
     /// What the decoder was last set up with.
@@ -163,6 +173,13 @@ struct Waiting {
     /// When the app gave up on HEVC before anything was on the screen. Only pictures in H.264 count from then on.
     again: Option<Instant>,
     over: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Alone {
+    No,
+    Listed,
+    Configured,
 }
 
 impl Waiting {
@@ -193,6 +210,8 @@ impl Pictures {
         let state = Waiting {
             pictures: VecDeque::new(),
             config: None,
+            display: None,
+            alone: Alone::No,
             useless_since: None,
             current: None,
             needs_keyframe: true,
@@ -215,8 +234,26 @@ impl Pictures {
         }
     }
 
-    pub fn configure(&self, config: VideoConfig) {
+    /// A list came. `is_alone`: the host has only one display left.
+    pub fn listed(&self, is_alone: bool) {
         let mut state = self.lock();
+        if is_alone {
+            state.alone = Alone::Listed;
+        } else {
+            // Another one is back, so typing waits for a click after all.
+            state.alone = Alone::No;
+            for picture in &mut state.pictures {
+                picture.is_alone = false;
+            }
+        }
+    }
+
+    pub fn configure(&self, mut config: VideoConfig) {
+        let mut state = self.lock();
+        state.display = config.display.take();
+        if state.alone == Alone::Listed {
+            state.alone = Alone::Configured;
+        }
         if self.codecs.contains(&config.codec) {
             state.config = Some(config);
             state.useless_since = None;
@@ -279,16 +316,21 @@ impl Pictures {
                 if state.over {
                     return;
                 }
+                picture.display = state.display;
                 if picture.is_keyframe && state.config.is_some() {
                     // It replaces everything before it.
                     for old in std::mem::take(&mut state.pictures) {
                         self.confirm(old.sequence);
+                        picture.is_alone |= old.is_alone;
                     }
                     // Others may follow every second. The first one counts, until something fails.
                     if std::mem::take(&mut state.needs_keyframe) {
                         state.came = Some(Instant::now());
                     }
                     picture.config = state.config.clone();
+                    if state.alone == Alone::Configured {
+                        (state.alone, picture.is_alone) = (Alone::No, true);
+                    }
                 } else if state.needs_keyframe {
                     self.confirm(picture.sequence);
                     if state.asked.is_none() && state.useless_since.is_none() {
@@ -342,6 +384,9 @@ impl Pictures {
         let mut state = self.lock();
         for old in std::mem::take(&mut state.pictures) {
             self.confirm(old.sequence);
+            if old.is_alone && state.alone == Alone::No {
+                state.alone = Alone::Configured;
+            }
         }
         state.misses_whole();
         state.current = None;

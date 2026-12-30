@@ -230,6 +230,7 @@ impl NoPicture {
 
 /// One display of the host. `id` means something only in this session. The place is seen from the main one's top left corner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct Display {
     #[serde(deserialize_with = "display_id::read")]
     pub id: u32,
