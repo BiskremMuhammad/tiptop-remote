@@ -189,14 +189,14 @@ struct ShortcutLayer: View {
 
 extension View {
     /// The mouse rests on a button: its shortcut too. Only a Mac shows that.
-    /// `always`: its name also without one.
-    func says(_ name: String, _ letter: Character, always: Bool = false) -> some View { modifier(Says(name: name, letter: letter, always: always)) }
+    /// `always`: its name also without one. `isOff`: nothing now, because it would cover something.
+    func says(_ name: String, _ letter: Character, always: Bool = false, isOff: Bool = false) -> some View { modifier(Says(name: name, letter: letter, always: always, isOff: isOff)) }
 }
 private struct Says: ViewModifier {
-    let name: String, letter: Character, always: Bool
+    let name: String, letter: Character, always: Bool, isOff: Bool
     func body(content: Content) -> some View {
         #if os(macOS)
-        WithShortcutKey { key in content.help(key.wrappedValue.name.map { "\(name), \($0) + \(String(letter))" } ?? (always ? name : "")) }
+        WithShortcutKey { key in content.help(isOff ? "" : key.wrappedValue.name.map { "\(name), \($0) + \(String(letter))" } ?? (always ? name : "")) }
         #else
         content
         #endif

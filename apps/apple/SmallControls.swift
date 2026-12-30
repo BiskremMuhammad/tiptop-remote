@@ -93,14 +93,16 @@ struct SmallButton: View {
     }
 
     private var hasNext: Bool { !session.displays.choice.isEmpty }
+    /// Something of `SmallMessages` may hang below it.
+    private var hasMessage: Bool { session.displays.note != nil || !session.files.isQuiet || session.isSlow }
     private func button(_ wide: CGFloat, _ high: CGFloat, _ drop: @escaping (CGFloat) -> Void) -> some View {
         let look: RoundSign.Look = controls.tips != nil ? .main : .usual, way = isOnSide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return way {
             if hasNext {
-                RoundSign.sign(NextDisplaySign.icon, look).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(grip(drop) { session.showNextDisplay() }).says("Next display", "D", always: true)
+                RoundSign.sign(NextDisplaySign.icon, look).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(grip(drop) { session.showNextDisplay() }).says("Next display", "D", always: true, isOff: hasMessage)
                     .accessibilityElement(children: .ignore).accessibilityLabel("Next display").accessibilityAddTraits(.isButton).accessibilityAction { session.showNextDisplay() }
             }
-            RoundSign.sign("slider.horizontal.3", look).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(grip(drop) { controls.toggle() }).says("Controls", "C")
+            RoundSign.sign("slider.horizontal.3", look).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(grip(drop) { controls.toggle() }).says("Controls", "C", isOff: hasMessage)
                 #if os(iOS)
                 .modifier(SendsFiles(files: session.files, chooses: $sends))
                 #endif
