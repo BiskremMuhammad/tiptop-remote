@@ -24,6 +24,7 @@ use windows::{
                 CoInitializeEx, CoTaskMemFree, CoUninitialize,
             },
             Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW},
+            RemoteDesktop::*,
             StationsAndDesktops::{CloseDesktop, DESKTOP_READOBJECTS, OpenInputDesktop},
         },
         UI::Shell::*,
@@ -114,14 +115,40 @@ impl Drop for Com {
 }
 
 /// Or Windows asks for an administrator.
-fn is_locked() -> bool {
-    match unsafe { OpenInputDesktop(Default::default(), false, DESKTOP_READOBJECTS) } {
-        Ok(desktop) => {
-            let _ = unsafe { CloseDesktop(desktop) };
-            false
+pub(super) fn is_locked() -> bool {
+    session_is_locked()
+        || match unsafe { OpenInputDesktop(Default::default(), false, DESKTOP_READOBJECTS) } {
+            Ok(desktop) => {
+                let _ = unsafe { CloseDesktop(desktop) };
+                false
+            }
+            Err(_) => true,
         }
-        Err(_) => true,
+}
+
+/// What Windows itself says about the person who is signed in here. `false` when it says nothing.
+fn session_is_locked() -> bool {
+    let (mut about, mut size) = (PWSTR::null(), 0);
+    let asked = unsafe {
+        WTSQuerySessionInformationW(
+            None,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut about,
+            &mut size,
+        )
+    };
+    if asked.is_err() || about.is_null() {
+        return false;
     }
+    let is_whole = size as usize >= size_of::<WTSINFOEXW>();
+    let is_locked = is_whole && {
+        let about = unsafe { about.0.cast::<WTSINFOEXW>().read_unaligned() };
+        about.Level == 1
+            && unsafe { about.Data.WTSInfoExLevel1 }.SessionFlags == WTS_SESSIONSTATE_LOCK as i32
+    };
+    unsafe { WTSFreeMemory(about.0.cast()) };
+    is_locked
 }
 
 /// Everything that the picture depends on. When it is the same, so is the picture.

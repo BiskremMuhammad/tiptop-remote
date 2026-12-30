@@ -20,10 +20,12 @@ use super::{
     encode::Screenshot,
     gpu::Gpu,
     steps::{answer, step},
+    wallpaper::is_locked,
 };
 use crate::{
     screens::{Screens, Seen, Wanted},
     video::VideoSender,
+    wallpaper::{PREVIEW_SIDE, Pixels},
 };
 
 /// How often it looks whether a display came or went.
@@ -106,6 +108,95 @@ fn device(of: Option<PCWSTR>, number: u32, flags: u32) -> Option<DISPLAY_DEVICEW
     let of = of.unwrap_or(PCWSTR::null());
     let is_there = unsafe { EnumDisplayDevicesW(of, number, &mut found, flags) };
     is_there.as_bool().then_some(found)
+}
+
+/// A small picture of what this display shows now, without the pointer. `None` for a PC that is locked or shows a question that nobody may
+/// answer from afar. Copied from the desktop, so it doesn't matter which card it hangs on, and a turned one comes out upright.
+pub fn small_picture(handle: &str) -> Option<Pixels> {
+    if is_locked() {
+        return None;
+    }
+    let place = seen().into_iter().find(|one| one.handle == handle)?;
+    let picture = shrunk(&place);
+    // It may have been locked meanwhile.
+    picture.filter(|_| !is_locked())
+}
+
+fn shrunk(place: &Seen) -> Option<Pixels> {
+    let longest = place.width.max(place.height).max(1);
+    let most = PREVIEW_SIDE.min(longest);
+    let scaled = |side: u32| {
+        let side = u64::from(side) * u64::from(most) / u64::from(longest);
+        side.max(1) as i32
+    };
+    let (width, height) = (scaled(place.width), scaled(place.height));
+    let about = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            // From the top.
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let desktop = Desktop(unsafe { GetDC(None) });
+    if desktop.0.is_invalid() {
+        return None;
+    }
+    unsafe {
+        let paper = CreateCompatibleDC(Some(desktop.0));
+        let made = CreateDIBSection(Some(paper), &about, DIB_RGB_COLORS, &mut bits, None, 0);
+        let rgb = made
+            .as_ref()
+            .ok()
+            .filter(|_| !bits.is_null())
+            .and_then(|picture| {
+                let before = SelectObject(paper, (*picture).into());
+                SetStretchBltMode(paper, HALFTONE);
+                let _ = SetBrushOrgEx(paper, 0, 0, None);
+                let (wide, high) = (place.width as i32, place.height as i32);
+                let copied = StretchBlt(
+                    paper,
+                    0,
+                    0,
+                    width,
+                    height,
+                    Some(desktop.0),
+                    place.x,
+                    place.y,
+                    wide,
+                    high,
+                    SRCCOPY,
+                );
+                let _ = GdiFlush();
+                // It belongs to `picture`, which is still there.
+                let pixels =
+                    std::slice::from_raw_parts(bits as *const [u8; 4], (width * height) as usize);
+                let rgb = pixels
+                    .iter()
+                    .flat_map(|[blue, green, red, _]| [*red, *green, *blue]);
+                let rgb = copied.as_bool().then(|| rgb.collect());
+                SelectObject(paper, before);
+                rgb
+            });
+        if let Ok(picture) = made {
+            let _ = DeleteObject(picture.into());
+        }
+        let _ = DeleteDC(paper);
+        Pixels::new(width as u32, height as u32, rgb?)
+    }
+}
+
+struct Desktop(HDC);
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        unsafe { ReleaseDC(None, self.0) };
+    }
 }
 
 /// One graphics card, and what was made for it. A display can only be copied on the card that it hangs on.
@@ -220,5 +311,21 @@ mod tests {
             assert_eq!(size, (one.width as i32, one.height as i32));
         }
         assert!(screen_named(r"\\.\NOTHING").is_err());
+        assert!(small_picture(r"\\.\NOTHING").is_none());
+        let begun = Instant::now();
+        let picture = small_picture(&main.handle);
+        println!(
+            "a small picture after {:?}, locked: {}",
+            begun.elapsed(),
+            is_locked()
+        );
+        assert_eq!(picture.is_some(), !is_locked());
+        if let Some(picture) = picture {
+            let (width, height) = picture.sides();
+            assert_eq!(
+                width.max(height),
+                PREVIEW_SIDE.min(main.width.max(main.height))
+            );
+        }
     }
 }

@@ -13,6 +13,21 @@ public enum MacKeyCodes {
         // Keys that another program presses may not say which side.
         return flags & own != 0 || flags & other == 0
     }
+    /// Nil: one of the two is down, and nobody says which.
+    static func isSurelyDown(modifier code: UInt16, flags: UInt) -> Bool? {
+        guard let (own, other, either) = modifierBits[code], flags & either != 0 else { return false }
+        return flags & own != 0 ? true : flags & other != 0 ? false : nil
+    }
+    /// Whether no other ⇧ ⌃ ⌥ or ⌘ than this one is down. Where nobody says which of two it is, it is this one.
+    static func isAlone(modifier code: UInt16?, flags: UInt) -> Bool {
+        let mine = code.flatMap { modifierBits[$0]?.either }
+        return modifierBits.allSatisfy { other, bits in other == code || flags & bits.either == 0 || flags & bits.own == 0 && (flags & bits.other != 0 || bits.either == mine) }
+    }
+    /// As if this one, named as on the wire, wasn't down. The other of its kind may be.
+    public static func flags(_ flags: UInt, without usage: UInt16?) -> UInt {
+        guard let (own, other, either) = usage.flatMap(keyCode).flatMap({ modifierBits[$0] }) else { return flags }
+        return flags & ~(flags & other != 0 ? own : own | either)
+    }
     private static let modifierBits: [UInt16: (own: UInt, other: UInt, either: UInt)] = [
         0x38: (0x2, 0x4, 0x2_0000), 0x3C: (0x4, 0x2, 0x2_0000), 0x3B: (0x1, 0x2000, 0x4_0000), 0x3E: (0x2000, 0x1, 0x4_0000),
         0x3A: (0x20, 0x40, 0x8_0000), 0x3D: (0x40, 0x20, 0x8_0000), 0x37: (0x8, 0x10, 0x10_0000), 0x36: (0x10, 0x8, 0x10_0000),

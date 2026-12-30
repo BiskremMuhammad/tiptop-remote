@@ -21,7 +21,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     readonly ClipboardSync clipboard;
     readonly DispatcherQueueTimer ticker;
     RemoteScreen? screen;
-    bool takesKeys = true, isAsked, hasControls, hasTips;
+    bool takesKeys = true, isAsked, hasControls, hasTips, hasMenu, hasList;
     readonly Slowness slowness = new();
     /// Of the newest answer, and when that came.
     TimeSpan? roundTrip;
@@ -38,7 +38,7 @@ sealed class RemoteSession : Observable, ScreenEvents
         (this.session, this.settings, Name) = (session, settings, name);
         clipboard = new(queue, sendsCurrent: true, () => settings.ShareClipboard, text => session.SendClipboard(text));
         Files = new(queue, session, name);
-        Displays = new(LetGo, session.ShowDisplay, Later);
+        Displays = new(LetGo, session.ShowDisplay, Later, session.SecondsSincePiece);
         ticker = queue.CreateTimer();
         ticker.Interval = TimeSpan.FromSeconds(1);
         ticker.Tick += (_, _) => Tick();
@@ -57,7 +57,7 @@ sealed class RemoteSession : Observable, ScreenEvents
             AskZoom();
             return;
         }
-        try { screen = new(session, panel, window, width, height, scale, settings.AltIsCommand, this); screen.TakeKeys(takesKeys); }
+        try { screen = new(session, panel, window, width, height, scale, settings.AltIsCommand, this); screen.TakeKeys(takesKeys); screen.TakeShortcuts(TakesShortcuts); screen.ChooseShortcutKey(settings.ShortcutKey); }
         catch (EngineException) { End(OpeningProblem.Failed); }
     }
 
@@ -78,6 +78,11 @@ sealed class RemoteSession : Observable, ScreenEvents
     /// Somebody pressed the shortcut for Controls.
     public event Action? ControlsAsked;
     void ScreenEvents.Controls() => Queue.TryEnqueue(() => { if (!isOver) ControlsAsked?.Invoke(); });
+    /// The key for shortcuts with one of its letters or digits, and whether the list of them shows.
+    public event Action<char>? ShortcutPressed;
+    public event Action<bool>? ListAsked;
+    void ScreenEvents.Shortcut(byte key) => Queue.TryEnqueue(() => { if (!isOver) ShortcutPressed?.Invoke((char)key); });
+    void ScreenEvents.Shortcuts(bool shows) => Queue.TryEnqueue(() => { if (!isOver) ListAsked?.Invoke(shows); });
     void ScreenEvents.Failed(string why) => Queue.TryEnqueue(() => End(OpeningProblem.Failed));
 
     void Tick()
@@ -152,21 +157,28 @@ sealed class RemoteSession : Observable, ScreenEvents
     public void Button(double x, double y, byte button, bool down, uint clicks)
     {
         if (!takesKeys) return;
+        if (down) screen?.BeforeClick();
         session.Button(x, y, button, down, clicks, Modifiers);
         if (down && !session.TypingWaits()) Displays.Clicked();
     }
-    public void Scroll(double dx, double dy, bool precise) { if (takesKeys) session.Scroll(dx, dy, precise, Modifiers); }
+    public void Scroll(double dx, double dy, bool precise) { if (!takesKeys) return; screen?.BeforeClick(); session.Scroll(dx, dy, precise, Modifiers); }
     public void ReleaseAll() => screen?.ReleaseAll();
 
     /// This PC asks something in front of the picture: its keys stay here, and nothing stays pressed there.
-    public bool IsAsked { set { isAsked = value; TakeKeys(); } }
-    /// The same while Controls is open, and while the tips show. Each of the three may end while another goes on.
+    public bool IsAsked { set { isAsked = value; TakeKeys(); screen?.TakeShortcuts(TakesShortcuts); } }
+    /// The same while Controls or a menu is open, and while the tips show. Each of them may end while another goes on.
     public bool HasControls { set { hasControls = value; TakeKeys(); } }
     public bool HasTips { set { hasTips = value; TakeKeys(); } }
+    public bool HasMenu { set { hasMenu = value; TakeKeys(); screen?.TakeShortcuts(TakesShortcuts); } }
+    public bool HasList { set { hasList = value; TakeKeys(); } }
+    /// Also over Controls and the tips, but not while Tiptop asks something.
+    bool TakesShortcuts => !isAsked && !hasMenu;
+    public void CloseList() => screen?.CloseList();
+    public OwnKey ShortcutKeyNow(nint window) => ShortcutKey.Now(settings, window);
 
     void TakeKeys()
     {
-        var on = !isAsked && !hasControls && !hasTips;
+        var on = !isAsked && !hasControls && !hasTips && !hasMenu && !hasList;
         if (takesKeys == on) return;
         takesKeys = on;
         screen?.TakeKeys(on);

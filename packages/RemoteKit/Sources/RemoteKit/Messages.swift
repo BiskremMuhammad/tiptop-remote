@@ -6,7 +6,7 @@ public enum MessageType: UInt8, Sendable {
     case hostAuth = 1, pairRequest = 2, pairConfirm = 3, unlock = 4, accepted = 5, denied = 6
     case pinRequest = 7, pinChallenge = 8, pinProof = 9, pinWrong = 10
     case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19, videoRequest = 20, noPicture = 21
-    case displays = 22, showDisplay = 23
+    case displays = 22, showDisplay = 23, previewRequest = 24, preview = 25
     case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37, text = 38
     case ping = 48, pong = 49
     case filesCopied = 64, fileRequest = 65, fileOffer = 66, fileAck = 67, fileData = 68, fileStop = 69
@@ -164,6 +164,50 @@ public struct ShowDisplay: Codable, Sendable, Equatable {
 
     /// Nil: ignore it.
     public static func read(_ payload: Data) -> ShowDisplay? { payload.count <= limit ? try? payload.decoded() : nil }
+}
+
+/// The viewer wants a small picture of this one of `Displays`.
+public struct PreviewRequest: Codable, Sendable, Equatable {
+    public static let limit = 4096
+    public var id: DisplayID
+    public init(id: DisplayID) { self.id = id }
+
+    /// Nil: ignore it.
+    public static func read(_ payload: Data) -> PreviewRequest? { payload.count <= limit ? try? payload.decoded() : nil }
+}
+
+/// A small still picture of a display, or nil when there is none. Never on the disk, never in a log.
+public struct Preview: Sendable, Equatable {
+    /// `largest` in bytes on the direct way, both sides at most `longestSide`.
+    public static let largest = 32_768, longestSide = 480
+    public let id: DisplayID
+    /// A plain JPEG that passed the checks before decoding.
+    public let picture: Data?
+
+    /// Nil: ignore it. A picture that breaks the rules counts as none. Call it away from the thread that reads the network, and then let the
+    /// decoder have it as JPEG only, with its size compared once more.
+    public static func read(_ payload: Data) -> Preview? {
+        guard let id = id(in: payload) else { return nil }
+        return Preview(id: id, picture: Data(payload.dropFirst(4)))
+    }
+
+    /// Whose answer it is, without looking at the picture.
+    public static func id(in payload: Data) -> DisplayID? {
+        payload.count < 4 ? nil : DisplayID(payload.prefix(4).reduce(0) { $0 << 8 | UInt32($1) })
+    }
+
+    /// For a host. A picture that breaks the rules isn't sent.
+    public init(id: DisplayID, picture: Data?) {
+        self.id = id
+        self.picture = picture.flatMap { Self.size(of: $0) == nil ? nil : $0 }
+    }
+
+    public static func size(of picture: Data) -> (width: Int, height: Int)? {
+        guard picture.count <= largest, let size = WallpaperFile.size(of: picture), max(size.width, size.height) <= longestSide else { return nil }
+        return size
+    }
+
+    public var payload: Data { withUnsafeBytes(of: id.number.bigEndian) { Data($0) } + (picture ?? Data()) }
 }
 
 /// Positions are fractions of `display`, origin top left. It is the one in the picture that the person sees.

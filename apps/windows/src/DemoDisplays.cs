@@ -94,6 +94,15 @@ static partial class Demo
         Must(Heard().Contains("key 04 down"), "back where the last click was, typing needs none");
 
         Desk("1,2,3");
+        await Strike(window, Own(true), (0x44, 0x20, true), (0x44, 0x20, false), Own(false));
+        await Wide(1280, "The shortcut D never brought the next one");
+        await Strike(window, Own(true));
+        Must(Find<ShortcutList>(window).Any() && Shapes() == 3, "the list of shortcuts has the shapes too");
+        await Picture(window, "displays-shortcuts-" + look);
+        await Strike(window, (three, 0x04, true), (three, 0x04, false));
+        await Wide(720, "The 3 in the list never brought the third one");
+        await Strike(window, Own(false));
+        Must(!Find<ShortcutList>(window).Any() && !Heard().Contains("key "), "then the list is gone, and none of these keys went there");
         view.ShowDisplay(2);
         await Wide(1280, "2 never came");
         Press(window, "Controls");

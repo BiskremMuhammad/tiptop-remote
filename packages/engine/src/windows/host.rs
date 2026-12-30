@@ -20,7 +20,7 @@ use windows::Win32::{
 use super::{
     capture::main_screen,
     discovery::Announcement,
-    displays::{Captures, Card, seen, text},
+    displays::{Captures, Card, seen, small_picture, text},
     encode::{ScreenEncoder, Screenshot, can_make},
     input::{Injector, wake_screen},
     start_media,
@@ -29,7 +29,7 @@ use super::{
 };
 use crate::{
     Error, FileTransfers, H264, HEVC, HostPlatform, HostSession, Hosting, PairingAnswer, Peer,
-    PlatformError, Screens, Seen, Sender, VideoSender, bindings::Tiptop,
+    PlatformError, Previews, Screens, Seen, Sender, VideoSender, bindings::Tiptop,
 };
 
 #[uniffi::export(foreign)]
@@ -80,6 +80,7 @@ impl Host {
             announcement: Mutex::default(),
             inbox: tiptop.inbox.clone(),
             files: Mutex::default(),
+            previews: Previews::new(small_picture),
         });
         let hosting = tiptop.hosting(Some(look), pc.clone())?;
         Ok(Self(hosting, pc, Mutex::default()))
@@ -186,6 +187,8 @@ struct Pc {
     inbox: Arc<Mutex<Option<PathBuf>>>,
     /// Of whoever is viewing this PC.
     files: Mutex<Weak<FileTransfers>>,
+    /// For everybody who is viewing it.
+    previews: Arc<Previews>,
 }
 
 impl Pc {
@@ -239,6 +242,7 @@ impl HostPlatform for Pc {
             };
         session.files = self.start_files(session.sender());
         session.screens = Some(screens);
+        session.previews = Some(self.previews.clone());
         let events = self.events.clone();
         let mut input = Injector::new(move |text| {
             let _ = events.clipboard(text);
@@ -424,6 +428,9 @@ mod tests {
             Ok(())
         }
         fn displays(&self, _: Vec<crate::Display>) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn preview(&self, _: u32, _: Option<crate::SmallPicture>) -> Result<(), PlatformError> {
             Ok(())
         }
         fn files_moved(&self, _: crate::FileProgress) -> Result<(), PlatformError> {

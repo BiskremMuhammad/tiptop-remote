@@ -403,7 +403,8 @@ private struct SessionView: View {
         ZStack(alignment: .top) {
             Color.black
             RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
-                .overlay { if let tips { Tips(kind: tips, columns: 1, top: isSmall && !hasBar ? max(below, round.maxY) : 0) { controls.closeTips() }.transition(.opacity) } }.padding(.top, isOver ? 0 : 40)
+                .overlay { if let tips { Tips(kind: tips, columns: 1, top: isSmall && !hasBar ? max(below, round.maxY) : 0) { controls.closeTips() }.transition(.opacity) } }
+                .overlay { ShortcutLayer(controls: controls) }.padding(.top, isOver ? 0 : 40)
             if session.files.isDropping { dropHint.transition(.opacity) }
             // In full screen there is no bar to say it in.
             if isSmall {
@@ -418,7 +419,7 @@ private struct SessionView: View {
             if hasBar { bar.transition(.move(edge: .top)) }
             if !isCovered {
                 ControlsLayer(session: session, icon: isSmall && !isFromBar ? round : icon, bar: 40, setZoom: { session.screen.setZoom($0) }, tiles: Tile.files(session, send: chooseFiles) + [
-                    Tile(name: isFull ? "Exit full screen" : "Full screen", icon: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") { controls.close(); session.screen.window?.toggleFullScreen(nil) },
+                    Tile(name: isFull ? "Exit full screen" : "Full screen", icon: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", letter: "F") { controls.close(); session.screen.window?.toggleFullScreen(nil) },
                     Tile(name: "Tips", icon: "lightbulb") { controls.show(.zoom) }])
             }
         }
@@ -437,7 +438,7 @@ private struct SessionView: View {
                 if !Task.isCancelled, let window { change { $0.look(mouse: NSEvent.mouseLocation, window: window.frame, isOpen: controls.isOpen) } }
             }
         }
-        .onChange(of: isCovered) { if isCovered { controls.close() } }
+        .onChange(of: isCovered) { if isCovered { controls.close(); controls.closeList() } }
         // The computer is gone, so there is nobody to send them to.
         .onDisappear { chooser?.cancel(nil); showButtons(true) }
         .animation(.easeOut(duration: 0.2), value: session.files.isDropping).animation(.easeOut(duration: 0.25), value: session.files.isQuiet)
@@ -449,6 +450,7 @@ private struct SessionView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = false } }
         .onAppear {
             session.screen.files = session.files
+            controls.shortcuts = shortcuts
             // Only these two, or the screen would keep its own session.
             session.screen.entered = { [window = $window, isFull = $isFull] in window.wrappedValue = $0; isFull.wrappedValue = $0.styleMask.contains(.fullScreen) }
         }
@@ -464,13 +466,24 @@ private struct SessionView: View {
         if next != edge { withAnimation(.easeOut(duration: 0.2)) { edge = next } }
     }
 
-    private func chooseFiles() {
+    /// Only what is the same for the whole session: this view may be another one by then.
+    private var shortcuts: () -> [Shortcut] {
+        { [session, controls, chooser = $chooser] in
+            Tile.shortcuts(session) { Self.chooseFiles(session, chooser) } + [
+                Shortcut(letter: "F", words: "Full screen") { controls.close(); session.screen.window?.toggleFullScreen(nil) },
+                Shortcut(letter: "C", words: "Controls") { controls.isOpen ? controls.close() : controls.openByKeyboard() },
+                Shortcut(letter: "L", words: "Leave") { session.leave() }]
+        }
+    }
+
+    private func chooseFiles() { Self.chooseFiles(session, $chooser) }
+    private static func chooseFiles(_ session: RemoteSession, _ chooser: Binding<NSOpenPanel?>) {
         guard let window = session.screen.window else { return }
         let panel = NSOpenPanel(), files = session.files
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        chooser = panel
-        panel.beginSheetModal(for: window) { chooser = nil; if $0 == .OK { files.send(panel.urls) } }
+        chooser.wrappedValue = panel
+        panel.beginSheetModal(for: window) { chooser.wrappedValue = nil; if $0 == .OK { files.send(panel.urls) } }
     }
 
     private var dropHint: some View {
@@ -491,12 +504,12 @@ private struct SessionView: View {
             HStack(spacing: 4) {
                 Spacer()
                 SlowConnection(session: session).padding(.trailing, 8)
-                if isFull { Button("Exit full screen") { session.screen.window?.toggleFullScreen(nil) } }
+                if isFull { Button("Exit full screen") { session.screen.window?.toggleFullScreen(nil) }.says("Exit full screen", "F") }
                 ControlsButton(session: session, frame: $icon) { ControlsSign(session: session) }
-                Button("Leave") { session.leave() }
+                Button("Leave") { session.leave() }.says("Leave", "L")
             }
             .buttonStyle(QuietButton()).padding(.trailing, 10)
         }
-        .frame(height: 40).background { Theme.base.gesture(TapGesture().onEnded { controls.closeAll() }, including: controls.isOpen ? .all : .none) }
+        .frame(height: 40).background { Theme.base.gesture(TapGesture().onEnded { controls.closeAll() }, including: controls.isOpen || controls.isListing ? .all : .none) }
     }
 }

@@ -188,7 +188,12 @@ sealed partial class MainWindow : Window
         if (help.Visibility != isSeen)
         {
             help.Visibility = isSeen;
-            if (isSeen == Visibility.Visible) Motion.Arrive(help, from: 0);
+            if (isSeen == Visibility.Visible)
+            {
+                Motion.Arrive(help, from: 0);
+                // Once what had the keyboard is gone.
+                if (Page == Page.Help) DispatcherQueue.TryEnqueue(() => help.Children.OfType<HelpView>().FirstOrDefault()?.Return());
+            }
         }
 
         captions.Width = new GridLength(CaptionWidth);

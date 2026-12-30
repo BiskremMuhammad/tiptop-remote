@@ -213,6 +213,10 @@ static partial class Demo
                     case "displays": await Displays(window, model, value); break;
                     case "pill": await Pill(window, model, value); break;
                     case "pan": await Pan(window); break;
+                    case "shortcuts": await Shortcuts(window, model, value); break;
+                    // Held until the list shows. It stays held.
+                    case "holds": window.ComeForward(); await Task.Delay(700); await Strike(window, Own(true)); Must(Find<ShortcutList>(window).Any(), "the list shows"); break;
+                    case "letgo": await Strike(window, Own(false)); Must(!Find<ShortcutList>(window).Any(), "and goes"); break;
                     case "fingers": await Hands(window, model, value); break;
                     case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;
                     case "moving": await Moving(window, model, isSending: value == "there"); break;
@@ -266,6 +270,8 @@ static partial class Demo
                         Find<Button>(window).First(button => button.IsTabStop && NameOf(button) == value).Focus(FocusState.Keyboard);
                         await Task.Delay(300);
                         break;
+                    // What the Tab key would leave from, with its ring.
+                    case "marked": Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is ButtonBase marked && NameOf(marked) == value && marked.FocusState != FocusState.Pointer, $"the keyboard is on “{value}”"); break;
                     // Whether an update may restart the app now.
                     case "busy": Must(model.IsBusy == (value == "yes"), value == "yes" ? "no update restarts the app now" : "an update may restart the app"); break;
                     // Only what is inside the window, in this size, as the Store wants it.
@@ -323,7 +329,8 @@ static partial class Demo
         foreach (var (key, code, down) in keys)
         {
             MustBeInFront(Native.GetForegroundWindow() == window.Handle);
-            keybd_event(key, code, down ? 0u : 2u, 0);
+            // The right Alt and the right Ctrl are the left ones with a mark.
+            keybd_event(key, code, (down ? 0u : 2u) | (key is 0xA3 or 0xA5 ? 1u : 0), 0);
             await Task.Delay(40);
         }
         await Task.Delay(700);
@@ -384,6 +391,7 @@ static partial class Demo
             if (told.Count > 0 && !InjectTouchInput((uint)told.Count, [.. told])) throw new InvalidOperationException($"Windows takes no fingers: {Marshal.GetLastPInvokeError()}");
             await Task.Delay(10);
         }
+        Log($"fingers: {clock.Elapsed.TotalSeconds:0.00}");
         await Task.Delay(100);
     }
     static bool hasFingers;
@@ -400,6 +408,113 @@ static partial class Demo
     }
     [LibraryImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool InitializeTouchInjection(uint most, uint shows);
     [LibraryImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool InjectTouchInput(uint count, [In] Contact[] contacts);
+
+    /// The key for shortcuts, on the keyboards of GitHub's machines.
+    static (byte, byte, bool) Own(bool down) => (0xA5, 0x38, down);
+
+    /// The key for shortcuts with real keys: quick, slow, over Controls, with others, and on a German keyboard.
+    static async Task Shortcuts(MainWindow window, AppModel model, string look)
+    {
+        var view = Find<SessionView>(window).Single();
+        var (wide, high) = (view.ActualWidth, view.ActualHeight);
+        bool Shows() => Find<ShortcutList>(window).Any();
+        bool IsOpen() => Find<SessionControls>(window).Any();
+        bool Nothing() => Heard().Replace("release all", "").Trim(',', ' ') == "";
+        (byte, byte, bool)[] Tap(char letter, byte code) => [((byte)letter, code, true), ((byte)letter, code, false)];
+
+        window.ComeForward();
+        await Mouse(window, wide / 2, high - 40);
+        await Task.Delay(700);
+        Heard();
+        await Strike(window, Own(true), Own(false));
+        Must(Heard() == "key E6 down held 4, key E6 up held 0" && !Shows(), "alone and short it goes there");
+        await Strike(window, [Own(true), .. Tap('F', 0x21), Own(false)]);
+        await Task.Delay(900);
+        Must(window.IsFull && !Shows() && Nothing(), "with F it is full screen, at once, and nothing goes there");
+        await Strike(window, [Own(true), .. Tap('F', 0x21), .. Tap('D', 0x20), Own(false)]);
+        await Task.Delay(900);
+        Must(!window.IsFull && Nothing(), "and back. D has nothing to do, and isn't typed there either");
+        await Strike(window, [Own(true), .. Tap('A', 0x1E), Own(false)]);
+        Must(Heard() == "key E6 down held 4, key 04 down held 4, key 04 up held 4, key E6 up held 0", "with another letter it goes there, in the right order");
+        await Strike(window, Own(true));
+        Must(Shows() && Nothing(), "held for half a second it shows the list");
+        await Picture(window, "shortcuts-" + look);
+        await Strike(window, [.. Tap('A', 0x1E), .. Tap('D', 0x20)]);
+        Must(Shows() && Nothing(), "other keys do nothing, and it stays");
+        await Strike(window, Tap('C', 0x2E));
+        Must(!Shows() && IsOpen() && Nothing(), "C opens Controls instead");
+        await Task.Delay(700);
+        Must(!Shows(), "and the list doesn't come again while the key is held");
+        await Strike(window, Own(false));
+        Must(IsOpen() && Nothing(), "letting go changes nothing");
+        await Strike(window, Own(true));
+        Must(Shows() && !IsOpen(), "over Controls the list takes its place");
+        await Strike(window, Own(false));
+        Must(!Shows() && !IsOpen() && Nothing(), "letting go closes it");
+        await Strike(window, Tap('A', 0x1E));
+        Must(Heard() == "key 04 down held 0, key 04 up held 0", "and the keys go there again");
+
+        await Strike(window, Own(true));
+        await Click(window, 60, high / 2);
+        Must(!Shows() && Nothing(), "a press beside it closes it, and doesn't go there");
+        await Strike(window, Own(false));
+        await Strike(window, Own(true));
+        var line = Find<TextBlock>(window).Single(text => text.Text == "Full screen" && Ui.IsInside(text, Find<ShortcutList>(window).Single()));
+        var at = line.TransformToVisual(window.Content).TransformPoint(new(10, 5));
+        await Click(window, at.X, at.Y);
+        await Task.Delay(900);
+        Must(window.IsFull && !Shows() && Nothing(), "a press on a line does what it says");
+        await Strike(window, [.. Tap('F', 0x21), Own(false)]);
+        await Task.Delay(900);
+        Must(!window.IsFull && Nothing(), "and its key works on while ours is held");
+
+        // Quicker than `Strike`, or the list would be there.
+        await Mouse(window, wide / 2, high - 40);
+        Heard();
+        keybd_event(0xA5, 0x38, 1, 0);
+        await Mouse(window, wide / 2, high - 40, (0x2, 0), (0x4, 0));
+        keybd_event(0xA5, 0x38, 3, 0);
+        await Task.Delay(500);
+        Must(Heard() == "key E6 down held 4, button 0 down x1 held 4, button 0 up x1 held 4, key E6 up held 0" && !Shows(), "a click with it is one with it");
+
+        await Strike(window, Own(true));
+        window.Confirm("One question", "", "Yes", () => { });
+        await Task.Delay(700);
+        Must(!Shows(), "a question comes in front of the list");
+        await Strike(window, Own(false));
+        await Strike(window, Own(true));
+        Must(!Shows(), "and there it is a usual key");
+        await Strike(window, Own(false));
+        Press(window, "Cancel");
+        await Task.Delay(900);
+        Must(Nothing(), "nothing of that goes there");
+
+        Must(LoadKeyboardLayout("00000401", 0x101) != 0, "an Arabic keyboard");
+        await Task.Delay(500);
+        Must(EngineTools.ShortcutKeyWithoutChoice(window.Handle) == OwnKey.RightAlt, "only writes a currency with the right Alt, so that stays ours");
+        await Strike(window, [Own(true), .. Tap('C', 0x2E), Own(false)]);
+        Must(IsOpen() && Nothing(), "and the C is where it is printed");
+        await Strike(window, (0x1B, 0x01, true), (0x1B, 0x01, false));
+        LoadKeyboardLayout("00000409", 0x101);
+        await Task.Delay(500);
+        await Strike(window, [Own(true), .. Tap('C', 0x2E), Own(false)]);
+        Must(IsOpen() && Nothing(), "back on the English one it is the same key");
+        await Strike(window, (0x1B, 0x01, true), (0x1B, 0x01, false));
+        Must(LoadKeyboardLayout("00000407", 0x101) != 0, "a German keyboard");
+        await Task.Delay(500);
+        Must(EngineTools.ShortcutKeyWithoutChoice(window.Handle) == OwnKey.RightControl, "writes with the right Alt, so it is the right Ctrl");
+        await Strike(window, [Own(true), .. Tap('C', 0x2E), Own(false)]);
+        Must(!IsOpen() && Heard() == "key E6 down held 4, key 06 down held 4, key 06 up held 4, key E6 up held 0", "right Alt types there");
+        await Strike(window, [(0xA3, 0x1D, true), .. Tap('C', 0x2E), (0xA3, 0x1D, false)]);
+        Must(IsOpen() && Nothing(), "and right Ctrl is ours");
+        await Strike(window, (0x1B, 0x01, true), (0x1B, 0x01, false));
+        LoadKeyboardLayout("00000409", 0x101);
+        await Task.Delay(500);
+        await Strike(window, [Own(true), .. Tap('L', 0x26), Own(false)]);
+        await Task.Delay(1500);
+        Must(model.Viewer.Session == null, "L leaves");
+    }
+    [LibraryImport("user32.dll", EntryPoint = "LoadKeyboardLayoutW", StringMarshalling = StringMarshalling.Utf16)] private static partial nint LoadKeyboardLayout(string name, uint flags);
 
     /// Ctrl+Alt+Shift+T.
     static Task Shortcut(MainWindow window) => Strike(window, (0x11, 0x1D, true), (0x12, 0x38, true), (0x10, 0x2A, true), (0x54, 0x14, true), (0x54, 0x14, false), (0x10, 0x2A, false), (0x12, 0x38, false), (0x11, 0x1D, false));
@@ -820,6 +935,36 @@ static partial class Demo
         await Picture(window, "small-corner-" + look);
         await Click(window, wide - 60, high / 2);
         await Drag(At(), wide / 2);
+
+        // For whoever can't drag.
+        async Task<string> Ways() { FrameworkElementAutomationPeer.CreatePeerForElement(Button()!).ShowContextMenu(); await Task.Delay(700); return string.Join(", ", Find<ButtonBase>(window).Select(NameOf).Where(name => name.StartsWith("Move "))); }
+        var ways = await Ways();
+        await Strike(window, (0x41, 0x1E, true), (0x41, 0x1E, false));
+        Must(ways == "Move left, Move right" && Nothing(), $"without a mouse it has a menu, and its keys stay here ({ways})");
+        Press(window, "Move left");
+        await Task.Delay(700);
+        ways = await Ways();
+        Must(Math.Abs(At() - 28) < 1 && ways == "Move right", $"to the start, and no further ({At():0}, {ways})");
+        Press(window, "Move right");
+        await Task.Delay(700);
+        Must(Math.Abs(At() - wide / 2) < 2 && !IsOpen(), $"and back to the middle ({At():0})");
+        await Strike(window, (0x41, 0x1E, true), (0x41, 0x1E, false));
+        Must(Heard().EndsWith("key 04 down held 0, key 04 up held 0"), "after that the keys go there again");
+
+        // Dragging something up there doesn't mean the bar.
+        await Mouse(window, wide / 4, high / 2, (0x2, 0));
+        await Mouse(window, wide / 4, 3);
+        await Task.Delay(500);
+        Must(!HasBar() && !Heard().Contains("up"), "no bar while a button is held");
+        await Mouse(window, wide / 4, high / 2, (0x4, 0));
+        Must(Heard() == "button 0 up x1 held 0", "which is let go there as ever");
+        // As when Windows takes the mouse away.
+        await Mouse(window, wide / 4, high / 2, (0x2, 0));
+        Find<SwapChainPanel>(window).Single().ReleasePointerCaptures();
+        await Task.Delay(300);
+        Must(Heard().EndsWith("release all"), "a button that Windows takes away doesn't stay pressed there");
+        await Mouse(window, wide / 4, high / 2, (0x4, 0));
+        Heard();
 
         await Mouse(window, wide / 4, 3);
         await Task.Delay(700);

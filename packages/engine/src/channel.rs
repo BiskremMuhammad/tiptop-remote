@@ -171,6 +171,7 @@ impl Channel {
             wake: Notify::new(),
             closed: watch::Sender::new(false),
             is_relayed: AtomicBool::new(false),
+            arriving: Mutex::new(Instant::now()),
         });
         let (give_back, reader_back) = oneshot::channel();
         tokio::spawn(write_frames(
@@ -195,7 +196,6 @@ impl Channel {
                 limit: SMALL_FRAMES,
                 skipped: 0,
                 heard: Instant::now(),
-                arriving: Instant::now(),
                 closed: shared.closed.subscribe(),
                 shared,
             },
@@ -231,6 +231,8 @@ struct Shared {
     wake: Notify,
     closed: watch::Sender<bool>,
     is_relayed: AtomicBool,
+    /// When the last piece of a large message arrived.
+    arriving: Mutex<Instant>,
 }
 
 /// Frames not yet encrypted: four empty bytes for the length, the type, the payload.
@@ -296,6 +298,10 @@ impl Sender {
         self.0.is_relayed.load(Relaxed)
     }
 
+    pub(crate) fn since_piece(&self) -> Duration {
+        self.0.arriving().elapsed()
+    }
+
     pub fn is_closed(&self) -> bool {
         *self.0.closed.borrow()
     }
@@ -304,6 +310,14 @@ impl Sender {
 impl Shared {
     fn outbox(&self) -> MutexGuard<'_, Outbox> {
         self.outbox.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn arrived(&self, now: Instant) {
+        *self.arriving.lock().unwrap_or_else(PoisonError::into_inner) = now;
+    }
+
+    fn arriving(&self) -> Instant {
+        *self.arriving.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn close(&self) {
@@ -387,7 +401,6 @@ pub struct Receiver {
     skipped: u32,
     heard: Instant,
     /// When the last piece of a large message arrived.
-    arriving: Instant,
     closed: watch::Receiver<bool>,
     shared: Arc<Shared>,
 }
@@ -415,7 +428,7 @@ impl Receiver {
 
     /// The same, but only for pieces of a large message, such as a picture on a slow network.
     pub(crate) fn arriving(&self) -> Instant {
-        self.arriving
+        self.shared.arriving()
     }
 
     async fn next(&mut self) -> Result<(MessageType, BytesMut), Error> {
@@ -436,7 +449,7 @@ impl Receiver {
             self.fill(4 + count).await?;
             if count > LARGE {
                 // Also when all of it came at once, together with what was before it.
-                self.arriving = self.heard;
+                self.shared.arrived(self.heard);
             }
             let mut frame = self.buffer.split_to(4 + count);
             frame.advance(4);
@@ -464,7 +477,7 @@ impl Receiver {
             }
             self.heard = Instant::now();
             if count > LARGE {
-                self.arriving = self.heard;
+                self.shared.arrived(self.heard);
             }
         }
         Ok(())

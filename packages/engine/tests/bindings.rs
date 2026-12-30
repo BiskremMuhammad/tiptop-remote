@@ -26,6 +26,9 @@ impl SessionEvents for Log {
     fn displays(&self, _: Vec<Display>) -> Result<(), PlatformError> {
         Ok(())
     }
+    fn preview(&self, _: u32, _: Option<SmallPicture>) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
         Ok(())
     }

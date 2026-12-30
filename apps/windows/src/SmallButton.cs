@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Shapes;
 
@@ -28,8 +29,8 @@ sealed partial class SmallButton : Grid
     PressOrDrag? press;
     Windows.Foundation.Point start;
 
-    /// `place`: where it was last. `keep`: it was let go somewhere else.
-    public SmallButton(double place, Action pressed, Action further, Action<double> keep)
+    /// `place`: where it was last. `further`: to the next display. `keep`: it was let go somewhere else. `menu`: its menu opens or closes.
+    public SmallButton(double place, Action pressed, Action further, Action<double> keep, Action<bool> menu)
     {
         (this.place, this.keep) = (place, keep);
         under = Ui.Lift(new Border(), down: 8, blur: 36);
@@ -40,8 +41,20 @@ sealed partial class SmallButton : Grid
         (next.HorizontalAlignment, next.Visibility) = (HorizontalAlignment.Left, Visibility.Collapsed);
         foreach (var part in (UIElement[])[under, circle, next, controls]) Children.Add(part);
         (HorizontalAlignment, VerticalAlignment) = (HorizontalAlignment.Left, VerticalAlignment.Top);
-        ToolTipService.SetToolTip(controls, "Controls");
-        ToolTipService.SetToolTip(next, "Next display");
+        // Their tooltips. Above them there is only the edge of the window.
+        foreach (var part in (Button[])[controls, next]) ToolTipService.SetPlacement(part, PlacementMode.Bottom);
+        // For a screen reader and the keyboard. The mouse and a finger drag it.
+        ContextRequested += (_, e) =>
+        {
+            e.Handled = true;
+            if (e.TryGetPosition(this, out var _)) return;
+            menu(true);
+            (string, Action, bool)[] ways = [.. from way in new (string Name, int By)[] { ("Move left", -1), ("Move right", 1) }
+                let to = TopEdge.Next(this.place, way.By)
+                where to != null
+                select (way.Name, (Action)(() => Go(to.Value)), false)];
+            Ui.Menu(this, ways, closed: () => menu(false));
+        };
         // The buttons keep these for themselves.
         AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
@@ -75,6 +88,8 @@ sealed partial class SmallButton : Grid
     public event Action? Stands;
 
     public void Fit(double width) { this.width = width; Stand(); }
+    /// What the mouse reads when it rests on one of them.
+    public void Hint(string controls, string next) { ToolTipService.SetToolTip(this.controls, controls); ToolTipService.SetToolTip(this.next, next); }
     public void TakeFocus() => controls.Focus(FocusState.Pointer);
 
     /// Whether there is a next display. `stays`: its middle stays where it is.
@@ -95,6 +110,8 @@ sealed partial class SmallButton : Grid
         circle.CornerRadius = new CornerRadius(Size / 2 + 1);
         Stand();
     }
+
+    void Go(double to) { place = to; keep(to); Stand(); }
 
     /// Let go, and it stays there.
     void LetGo()
@@ -146,9 +163,7 @@ sealed partial class SmallButton : Grid
         {
             var now = GetBoundingRectangle();
             var scale = button.XamlRoot?.RasterizationScale ?? 1;
-            button.place = TopEdge.Step(TopEdge.Place(button.Middle + (x - now.X) / scale, button.Wide, button.width));
-            button.keep(button.place);
-            button.Stand();
+            button.Go(TopEdge.Step(TopEdge.Place(button.Middle + (x - now.X) / scale, button.Wide, button.width)));
         }
         public void Resize(double width, double height) { }
         public void Rotate(double degrees) { }

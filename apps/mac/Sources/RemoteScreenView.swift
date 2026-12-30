@@ -18,6 +18,9 @@ final class RemoteScreenView: NSView {
     private var gate = KeyGate()
     private var buttons = ButtonGate()
     private let controls: SessionControls
+    private let shortcuts: Shortcuts
+    /// With the last key.
+    private var flags: NSEvent.ModifierFlags = []
     private var keys: Any?
     private var lookedAway: Any?
     /// Takes what is dropped on the picture.
@@ -36,17 +39,23 @@ final class RemoteScreenView: NSView {
         let was = cover
         cover = isAsked ? .asks : controls.cover
         if cover != .none { stopPushing() }
-        guard was == .none, cover != .none else { return }
-        // Not the gate: what is down here is let go sometime.
-        buttons.forget()
-        try? channel.send(.releaseAll)
+        if was == .none, cover != .none {
+            // Not the gate: what is down here is let go sometime.
+            buttons.forget()
+            try? channel.send(.releaseAll)
+        }
+        if cover != .none { shortcuts.covered(byQuestion: isAsked) }
+        if !controls.isListing { shortcuts.listClosed() }
     }
 
     var renderer: AVSampleBufferVideoRenderer { video.sampleBufferRenderer }
 
     init(channel: SecureChannel, controls: SessionControls) {
         self.channel = channel; self.controls = controls
+        shortcuts = Shortcuts(controls)
         super.init(frame: .zero)
+        shortcuts.send = { [weak self] in self?.sendOwn($0, down: $1) }
+        shortcuts.now = { [weak self] in self?.now(NSEvent.modifierFlags) ?? .init(own: nil) }
         controls.changed = { [weak self] in self?.look() }
         wantsLayer = true
         layer?.masksToBounds = true
@@ -76,6 +85,8 @@ final class RemoteScreenView: NSView {
         case .keyDown: .down(key, isRepeat: event.isARepeat)
         default: .up(key)
         }
+        // Before `cover` is looked at: it may put something over the picture.
+        if isOurs(event) { return true }
         let isShortcut = event.type == .keyDown && KeyGate.isShortcut(flags: event.modifierFlags.rawValue, key: key, letter: event.characters(byApplyingModifiers: []))
         switch gate.take(kind, cover: cover, isShortcut: isShortcut) {
         case .send(let isDown, let isRepeat):
@@ -101,7 +112,25 @@ final class RemoteScreenView: NSView {
         return true
     }
 
+    /// The shortcuts come first: with their key held, nothing else may hear of our letters.
+    private func isOurs(_ event: NSEvent) -> Bool {
+        let code = event.keyCode, now = now(event.modifierFlags)
+        flags = event.modifierFlags
+        // A key without a name on the wire, such as fn, is still another key.
+        let usage = MacKeyCodes.usage(forKeyCode: code) ?? 0
+        switch event.type {
+        case .keyDown: return shortcuts.down(usage, written: event.characters(byApplyingModifiers: []), isRepeat: event.isARepeat, now)
+        case .keyUp: return shortcuts.up(usage, now)
+        // It says only once that it was pressed.
+        case .flagsChanged where code == MacKeyCodes.capsLock: defer { _ = shortcuts.up(usage, now) }; return shortcuts.down(usage, written: nil, now)
+        case .flagsChanged: return MacKeyCodes.isDown(modifier: code, flags: event.modifierFlags.rawValue) ? shortcuts.down(usage, written: nil, now) : shortcuts.up(usage, now)
+        default: return false
+        }
+    }
+    private func now(_ flags: NSEvent.ModifierFlags) -> OwnKey.Now { .init(own: ShortcutKey.now.usage, down: shortcuts.held, macFlags: flags.rawValue, cover: isAsked ? .question : cover == .none ? .none : .ours) }
+
     func stop() {
+        shortcuts.forget()
         stopPushing()
         if let keys { NSEvent.removeMonitor(keys) }
         if let lookedAway { NotificationCenter.default.removeObserver(lookedAway) }
@@ -198,6 +227,7 @@ final class RemoteScreenView: NSView {
         }
         // A drag that ended beyond the edge pushes no longer.
         if !down, !isOver(event) { pointer = nil; stopPushing() }
+        if down { shortcuts.clicked() }
         let p = position(event)
         try? channel.send(.button, json: Button(x: p.x, y: p.y, button: event.buttonNumber, down: down, clicks: event.clickCount, modifiers: modifiers(event)))
     }
@@ -233,6 +263,7 @@ final class RemoteScreenView: NSView {
             let away = event.scrollingDeltaY * (event.isDirectionInvertedFromDevice ? -1 : 1)
             return zoom(by: ZoomSteps.factor(scrolled: away, isPrecise: event.hasPreciseScrollingDeltas), around: event)
         }
+        if event.momentumPhase.isEmpty { shortcuts.clicked() }
         try? channel.send(.scroll, json: Scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, modifiers: modifiers(event)))
     }
 
@@ -301,14 +332,22 @@ final class RemoteScreenView: NSView {
         try? channel.send(.key, json: Key(usage: usage, down: down, isRepeat: isRepeat, modifiers: modifiers(event)))
     }
 
+    /// The key of the shortcuts, when it wasn't for them.
+    private func sendOwn(_ usage: UInt16, down: Bool) {
+        let swap = KeySwap.isOn, others = modifiers(MacKeyCodes.flags(flags.rawValue, without: usage)), own: Modifiers = (usage == OwnKey.rightOption) != swap ? .option : .command
+        try? channel.send(.key, json: Key(usage: swap ? KeySwap.swap(usage) : usage, down: down, isRepeat: false, modifiers: down ? others.union(own) : others))
+    }
+
     private func releaseAll() {
-        gate.forget(); buttons.forget()
+        shortcuts.forget(); gate.forget(); buttons.forget()
         try? channel.send(.releaseAll)
     }
 
-    private func modifiers(_ event: NSEvent) -> Modifiers {
+    /// Nothing says that our key is held while the other computer doesn't know, or it would write with it.
+    private func modifiers(_ event: NSEvent) -> Modifiers { modifiers(MacKeyCodes.flags(event.modifierFlags.rawValue, without: shortcuts.hidden)) }
+    private func modifiers(_ flags: UInt) -> Modifiers {
         var result: Modifiers = []
-        let flags = event.modifierFlags
+        let flags = NSEvent.ModifierFlags(rawValue: flags)
         if flags.contains(.shift) { result.insert(.shift) }
         if flags.contains(.control) { result.insert(.control) }
         let swap = KeySwap.isOn

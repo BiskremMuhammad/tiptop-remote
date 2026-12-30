@@ -23,12 +23,14 @@ sealed partial class SessionView
     bool HasAll => window.IsFull || IsSmall;
     /// This close to the top is pushing. Windows holds the mouse right at the edge in full screen, not in a window.
     double Edge => window.IsFull ? 2 : 6;
+    /// Whoever drags something to the top of a window doesn't want the bar.
+    bool MayPush => window.IsFull || pressed.Count == 0;
     bool HasBar => !HasAll || isPushed || controls != null || tips != null && !IsSmall;
 
     void MakeSmall()
     {
         if (!session.IsSmall) return;
-        round = new(session.SmallPlace, () => OpenControls(byKeyboard: false), NextDisplay, place => session.SmallPlace = place);
+        round = new(session.SmallPlace, () => OpenControls(byKeyboard: false), NextDisplay, place => session.SmallPlace = place, isOpen => session.HasMenu = isOpen);
         capsule.Child = Ui.Line("Controls and Leave", Theme.Body, null, FontWeights.SemiBold);
         AutomationHide(capsule);
         capsule.Background = Theme.Quiet;
@@ -102,7 +104,7 @@ sealed partial class SessionView
     /// nobody says when it goes from the bar over the edge.
     void Look()
     {
-        if (!IsHitTestVisible || Ui.InFront != null || controls != null || tips != null || !Native.GetCursorPos(out var now)) return;
+        if (!IsHitTestVisible || Ui.InFront != null || controls != null || tips != null || list != null || !Native.GetCursorPos(out var now)) return;
         var corner = new Native.Place();
         Native.ClientToScreen(window.Handle, ref corner);
         var scale = XamlRoot.RasterizationScale;

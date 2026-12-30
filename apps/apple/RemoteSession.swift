@@ -61,6 +61,7 @@ final class RemoteSession {
         files.close()
         // Open ones hold this session.
         controls.closeAll()
+        controls.shortcuts = nil
         screen.stop()
         channel.close()
         reader?.cancel()
@@ -100,7 +101,7 @@ final class RemoteSession {
                         await self?.end(why.isAllowed ? .noPicture : .pictureNotAllowed)
                         return
                     case .pong: meter.countPong(payload)
-                    case .displays: break // This app offers no choice yet.
+                    case .displays, .preview: break // This app offers no choice yet.
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
                     default: guard try transfers.receive(type, payload) else { throw ChannelError.unexpected(type) }
                     }

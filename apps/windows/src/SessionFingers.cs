@@ -190,13 +190,13 @@ sealed partial class SessionView
 
     // MARK: The pointer
 
-    /// Never out of sight. Hidden while the tips show, which are see-through, and while a mouse has its own.
+    /// Never out of sight. Hidden while the tips show, which are see-through, or the list, and while a mouse has its own.
     void PlaceArrow()
     {
         var glass = Glass;
         if (!session.TouchIsMouse) hasPlace = false;
         else if (!hasPlace && !glass.IsEmpty) { pointer.ToMiddle(glass); hasPlace = true; }
-        var shows = hasPlace && !hasOwnPointer && tips == null;
+        var shows = hasPlace && !hasOwnPointer && tips == null && list == null;
         arrow.Visibility = shows ? Visibility.Visible : Visibility.Collapsed;
         if (!shows) return;
         pointer.Stay(glass);

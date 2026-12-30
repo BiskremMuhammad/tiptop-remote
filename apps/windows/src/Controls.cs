@@ -69,6 +69,21 @@ static class Ui
     public static FontIcon Glyph(string glyph, double size, Brush? color = null) => new() { Glyph = glyph, FontSize = size, Foreground = color ?? Theme.Soft };
     public static ProgressRing Busy() => new() { Width = 18, Height = 18, MinWidth = 0, MinHeight = 0, Foreground = Theme.Soft, IsActive = true };
 
+    /// What scrolls fades into the panel at its lower end, only while there is more below. `scrolls`: whether not all of it fits.
+    public static Grid Fades(ScrollViewer list, Action<bool>? scrolls = null)
+    {
+        var shade = new Border { Height = 32, Margin = list.Margin, VerticalAlignment = VerticalAlignment.Bottom, Background = Theme.FadePanel, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        void Look()
+        {
+            shade.Visibility = list.ScrollableHeight - list.VerticalOffset > 1 ? Visibility.Visible : Visibility.Collapsed;
+            scrolls?.Invoke(list.ScrollableHeight > 0);
+        }
+        list.ViewChanged += (_, _) => Look();
+        // The list knows how much there is after it was laid out, not when its size changes.
+        list.LayoutUpdated += (_, _) => Look();
+        return new Grid { Children = { list, shade } };
+    }
+
     // MARK: Pages with one question
 
     /// So high at least, and from the top: then the title is at the same place on all of them.
@@ -198,7 +213,7 @@ static class Ui
     }
 
     /// A few things to do, right under what you clicked.
-    public static void Menu(FrameworkElement under, (string Name, Action Act, bool IsAlert)[] actions, bool atEnd = false)
+    public static void Menu(FrameworkElement under, (string Name, Action Act, bool IsAlert)[] actions, bool atEnd = false, Action? closed = null)
     {
         var look = new Style(typeof(FlyoutPresenter));
         foreach (var (what, value) in ((DependencyProperty, object)[])
@@ -220,7 +235,7 @@ static class Ui
             list.Children.Add(item);
         }
         // Closing gives the focus back first. What was chosen may want it.
-        menu.Closed += (_, _) => chosen?.Invoke();
+        menu.Closed += (_, _) => { closed?.Invoke(); chosen?.Invoke(); };
         menu.ShowAt(under);
     }
 

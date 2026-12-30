@@ -14,6 +14,10 @@ sealed partial class HelpView : UserControl
 {
     internal static string Version => typeof(HelpView).Assembly.GetName().Version is { } own ? $"{own.Major}.{own.Minor}.{own.Build}" : "";
 
+    readonly Button licences;
+    /// Back from the licences the keyboard is where it was.
+    public void Return() => licences.Focus(FocusState.Programmatic);
+
     public HelpView(Action licences)
     {
         var icon = new Image { Width = 72, Height = 72, Source = new BitmapImage { DecodePixelType = DecodePixelType.Logical, DecodePixelWidth = 72, UriSource = new(System.IO.Path.Combine(AppContext.BaseDirectory, "Icon.png")) } };
@@ -33,7 +37,7 @@ sealed partial class HelpView : UserControl
         foreach (var text in ((Grid)version).Children.OfType<StackPanel>().SelectMany(words => words.Children.OfType<TextBlock>())) (text.IsTextSelectionEnabled, text.SelectionHighlightColor) = (true, Theme.Selection);
 
         var page = Ui.Column(24, Ui.Column(0, icon, name, Ui.Text("Your desktops at your fingertips", Theme.Small, Theme.Soft)), Ui.Panel("", version),
-            Ui.Panel("", Link("Contact support", true, () => Open(Web.Support), "WhatsApp"), Link("Privacy", true, () => Open(Web.Privacy)), Link("Licences", false, licences),
+            Ui.Panel("", Link("Contact support", true, () => Open(Web.Support), "WhatsApp"), Link("Privacy", true, () => Open(Web.Privacy)), this.licences = Link("Licences", false, licences),
                 Link("Developer", true, () => Open(Web.Developer), "biskremer")), problem);
         (page.Width, page.HorizontalAlignment, page.VerticalAlignment, page.Margin) = (560, HorizontalAlignment.Center, VerticalAlignment.Top, new Thickness(24, 8, 24, 48));
         // Below the bar with Done.
