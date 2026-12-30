@@ -23,11 +23,13 @@ sealed partial class SessionControls : Grid
     readonly Tile send, get, full, tips;
     readonly Button further, closer;
     readonly ZoomNumber number;
+    readonly StackPanel displays;
 
     /// `chooses`: they want to pick files. Both that and getting files close the panel first. `byKeyboard`: "Leave" has the keyboard and its ring
     /// from the start, so Enter leaves. `zoom` brings the picture that close. `shows`: they want the tips, and those close the panel.
-    /// `byFinger`: a finger opened it, and needs more room. `own`: the key for shortcuts, if there is one.
-    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, bool byFinger, string? own, Action close, Action chooses, Action<double> zoom, Action shows)
+    /// `byFinger`: a finger opened it, and needs more room. `own`: the key for shortcuts, if there is one. `goes`: to the display with this
+    /// number, which closes the panel too.
+    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, bool byFinger, string? own, Action close, Action chooses, Action<double> zoom, Action shows, Action<int> goes)
     {
         (this.session, this.window) = (session, window);
         // Side by side, two long words would be cut in large text.
@@ -85,11 +87,15 @@ sealed partial class SessionControls : Grid
             tiles.Children.Add(tile.Button);
         }
 
+        // 16 above the next part, which has some room of its own when it is a choice.
+        var picker = new DisplayPicker(session.Displays, wide - 2 * Around - 2, byFinger, goes).With(new Thickness(0, 8, 0, hands == null ? 16 : 8));
+        displays = Ui.Column(0, picker, hands == null ? Ui.Rule() : null);
+
         // The ring of the keyboard ends 5 outside, and a list that scrolls cuts off what is outside of it.
         const double ring = 6;
         var above = new ScrollViewer
         {
-            Content = Ui.Column(0, hands, hands == null ? null : Ui.Rule(), zoomRow, Ui.Rule(), row, Ui.Rule(), tiles).With(new Thickness(ring, 0, ring, 0)), Margin = new Thickness(-ring, -8, -ring, 0),
+            Content = Ui.Column(0, displays, hands, hands == null ? null : Ui.Rule(), zoomRow, Ui.Rule(), row, Ui.Rule(), tiles).With(new Thickness(ring, 0, ring, 0)), Margin = new Thickness(-ring, -8, -ring, 0),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false,
         };
         var leave = Ui.Primary("Leave", session.Leave).With(across: HorizontalAlignment.Stretch);
@@ -120,9 +126,17 @@ sealed partial class SessionControls : Grid
         AutomationProperties.SetLiveSetting(this, AutomationLiveSetting.Assertive);
         // Also when a button is turned off that had it.
         LosingFocus += (_, e) => { if (IsOpen && e.NewFocusedElement is { } next && !Ui.IsInside(next, this)) e.TrySetNewFocusedElement(this); };
-        PreviewKeyDown += (_, e) => { if (e.Key == VirtualKey.Escape) { e.Handled = true; close(); } };
-        Loaded += (_, _) => { session.Files.Changed += Refresh; Refresh(); if (!byKeyboard || !leave.Focus(FocusState.Keyboard)) Focus(FocusState.Programmatic); };
-        Unloaded += (_, _) => session.Files.Changed -= Refresh;
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Escape) { e.Handled = true; close(); return; }
+            // The top row by its place, because in some languages it writes something else there.
+            var digit = e.KeyStatus.ScanCode is >= 2 and <= 10 ? (int)e.KeyStatus.ScanCode - 1 : e.Key is >= VirtualKey.NumberPad1 and <= VirtualKey.NumberPad9 ? e.Key - VirtualKey.NumberPad0 : 0;
+            if (digit == 0 || e.KeyStatus.WasKeyDown) return;
+            e.Handled = true;
+            goes(digit);
+        };
+        Loaded += (_, _) => { session.Files.Changed += Refresh; session.Displays.Changed += Refresh; Refresh(); if (!byKeyboard || !leave.Focus(FocusState.Keyboard)) Focus(FocusState.Programmatic); };
+        Unloaded += (_, _) => { session.Files.Changed -= Refresh; session.Displays.Changed -= Refresh; };
         SizeChanged += (_, _) => Fit();
         Refresh();
     }
@@ -169,6 +183,8 @@ sealed partial class SessionControls : Grid
         tips.Show("\uE82F", "Tips", null, "Tips");
         (further.IsEnabled, closer.IsEnabled) = (ZoomSteps.Further(session.Zoom) != null, ZoomSteps.Closer(session.Zoom) != null);
         number.Show(session.Zoom);
+        // With its line.
+        displays.Visibility = session.Displays.List.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// Something to press, with its sign above its words.

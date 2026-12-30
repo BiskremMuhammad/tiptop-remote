@@ -209,6 +209,9 @@ static partial class Demo
                     case "closer": await Closer(window, model, value); break;
                     case "tips": await Tips(window, model); break;
                     case "round": await Round(window, model, value); break;
+                    case "desk": Desk(value); break;
+                    case "displays": await Displays(window, model, value); break;
+                    case "pill": await Pill(window, model, value); break;
                     case "pan": await Pan(window); break;
                     case "shortcuts": await Shortcuts(window, model, value); break;
                     // Held until the list shows. It stays held.
@@ -226,8 +229,10 @@ static partial class Demo
                     case "clicked": model.Notices!.Clicked(); break;
                     case "windowspage": Must(SystemNotices.Asked == "ms-settings:notifications", "the button opens Windows' page about notifications"); break;
                     case "waiting":
-                        for (var i = 0; !Updates.IsWaiting && i < 120; i++) await Task.Delay(1000);
-                        Must(Updates.IsWaiting && model.Viewer.Session != null, "a new version waits while a computer is open");
+                        // Asked twice, Windows may fail the second time.
+                        var isWaiting = Updates.IsWaiting;
+                        for (var i = 0; !isWaiting && i < 120; i++) { await Task.Delay(1000); isWaiting = Updates.IsWaiting; }
+                        Must(isWaiting && model.Viewer.Session != null, "a new version waits while a computer is open");
                         await Task.Delay(15000);
                         Must(model.Viewer.Session != null, "and goes on waiting");
                         break;
@@ -362,32 +367,39 @@ static partial class Demo
         var scale = window.Content.XamlRoot.RasterizationScale;
         var corner = new Corner();
         ClientToScreen(window.Handle, ref corner);
-        var isDown = new bool[fingers.Length];
-        var isUp = new bool[fingers.Length];
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (isUp.Contains(false))
+        var handle = window.Handle;
+        // On a thread of its own, as a real finger: when the app is busy it must not stay down longer.
+        var took = await Task.Run(async () =>
         {
-            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
-            var now = clock.Elapsed.TotalSeconds;
-            var told = new List<Contact>();
-            for (var i = 0; i < fingers.Length; i++)
+            var isDown = new bool[fingers.Length];
+            var isUp = new bool[fingers.Length];
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (isUp.Contains(false))
             {
-                var way = fingers[i];
-                if (isUp[i] || now < way[0].At) continue;
-                var to = Array.FindIndex(way, place => place.At > now);
-                // Not up before it was seen at its last place.
-                var isOver = to < 0 && isDown[i];
-                if (!isDown[i]) to = 0; else if (to < 0) to = way.Length - 1;
-                var (a, b) = (way[Math.Max(to - 1, 0)], way[to]);
-                var part = b.At > a.At ? Math.Clamp((now - a.At) / (b.At - a.At), 0, 1) : 1;
-                var contact = new Contact { Type = 2, Id = (uint)i, Flags = !isDown[i] ? down : isOver ? up : on, X = corner.X + (int)Math.Round((a.X + (b.X - a.X) * part) * scale), Y = corner.Y + (int)Math.Round((a.Y + (b.Y - a.Y) * part) * scale) };
-                if (isOver && !rested.Remove(i)) { contact.Flags = on; rested.Add(i); isOver = false; }
-                (isDown[i], isUp[i]) = (true, isOver);
-                told.Add(contact);
+                MustBeInFront(Native.GetForegroundWindow() == handle);
+                var now = clock.Elapsed.TotalSeconds;
+                var told = new List<Contact>();
+                for (var i = 0; i < fingers.Length; i++)
+                {
+                    var way = fingers[i];
+                    if (isUp[i] || now < way[0].At) continue;
+                    var to = Array.FindIndex(way, place => place.At > now);
+                    // Not up before it was seen at its last place.
+                    var isOver = to < 0 && isDown[i];
+                    if (!isDown[i]) to = 0; else if (to < 0) to = way.Length - 1;
+                    var (a, b) = (way[Math.Max(to - 1, 0)], way[to]);
+                    var part = b.At > a.At ? Math.Clamp((now - a.At) / (b.At - a.At), 0, 1) : 1;
+                    var contact = new Contact { Type = 2, Id = (uint)i, Flags = !isDown[i] ? down : isOver ? up : on, X = corner.X + (int)Math.Round((a.X + (b.X - a.X) * part) * scale), Y = corner.Y + (int)Math.Round((a.Y + (b.Y - a.Y) * part) * scale) };
+                    if (isOver && !rested.Remove(i)) { contact.Flags = on; rested.Add(i); isOver = false; }
+                    (isDown[i], isUp[i]) = (true, isOver);
+                    told.Add(contact);
+                }
+                if (told.Count > 0 && !InjectTouchInput((uint)told.Count, [.. told])) throw new InvalidOperationException($"Windows takes no fingers: {Marshal.GetLastPInvokeError()}");
+                await Task.Delay(10);
             }
-            if (told.Count > 0 && !InjectTouchInput((uint)told.Count, [.. told])) throw new InvalidOperationException($"Windows takes no fingers: {Marshal.GetLastPInvokeError()}");
-            await Task.Delay(10);
-        }
+            return clock.Elapsed.TotalSeconds;
+        });
+        Log($"fingers: {took:0.00}");
         await Task.Delay(100);
     }
     static bool hasFingers;
@@ -830,7 +842,7 @@ static partial class Demo
         await Still();
         await Mouse(window, half + 1, 0);
         await Task.Delay(300);
-        Must(HasBar() && session.Spot(0, 0).Y < 0.002, "then the bar");
+        Must(HasBar() && session.Spot(0, 0).Y < 0.002, $"then the bar ({session.Spot(0, 0).Y:0.000})");
         Press(window, "Exit full screen");
         await Task.Delay(1000);
     }
@@ -933,7 +945,7 @@ static partial class Demo
         await Drag(At(), wide / 2);
 
         // For whoever can't drag.
-        async Task<string> Ways() { FrameworkElementAutomationPeer.CreatePeerForElement(Button()!).ShowContextMenu(); await Task.Delay(700); return string.Join(", ", Find<ButtonBase>(window).Select(NameOf).Where(name => name.StartsWith("Move "))); }
+        async Task<string> Ways() { FrameworkElementAutomationPeer.CreatePeerForElement(Find<ButtonBase>(Button()!).Single(button => NameOf(button).StartsWith("Controls"))).ShowContextMenu(); await Task.Delay(700); return string.Join(", ", Find<ButtonBase>(window).Select(NameOf).Where(name => name.StartsWith("Move "))); }
         var ways = await Ways();
         await Strike(window, (0x41, 0x1E, true), (0x41, 0x1E, false));
         Must(ways == "Move left, Move right" && Nothing(), $"without a mouse it has a menu, and its keys stay here ({ways})");
@@ -979,7 +991,7 @@ static partial class Demo
         await Mouse(window, wide / 4 + 5, 2);
         Must(!HasBar() && session.Spot(0, 0).Y > 0.01, "zoomed in, the picture comes first");
         for (var i = 0; !HasBar() && i < 40; i++) await Task.Delay(100);
-        Must(HasBar() && session.Spot(0, 0).Y < 0.002, "then the bar");
+        Must(HasBar() && session.Spot(0, 0).Y < 0.002, $"then the bar ({session.Spot(0, 0).Y:0.000})");
         await Mouse(window, wide / 2, high / 2);
         session.ZoomTo(1, 0, 0);
         await Task.Delay(500);
@@ -1016,7 +1028,7 @@ static partial class Demo
         EngineTools.DemoCopy([Sample("Report.pdf", 3)]);
         await Task.Delay(900);
         await Picture(window, "small-files-" + look);
-        Must(NameOf(Button()!) == "Controls, files to save", "it says that files wait");
+        Must(Find<ButtonBase>(Button()!).Any(button => NameOf(button) == "Controls, files to save"), "it says that files wait");
         await Click(window, At(), y);
         Press(window, "Tips");
         await Task.Delay(700);

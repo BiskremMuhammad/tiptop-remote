@@ -653,6 +653,197 @@ await Test("The round button: inside the corners, at its place, and a drag is no
     Same(true, down.IsDrag);
     return Task.CompletedTask;
 });
+await Test("Displays: as they stand on the desk, or in rows, and the way from one to the next", () =>
+{
+    var (laptop, left, upright) = (new Desk(7, 0, 0, 1440, 900), new Desk(3, -1920, -100, 1920, 1080), new Desk(9, 1440, -400, 1080, 1920));
+    foreach (var list in (Desk[][])[[laptop, left], [laptop, left, upright], [laptop, new(4, 0, 900, 1440, 900)]])
+    {
+        var spots = DisplayShapes.Spots(list, 266, 96, 28);
+        Same("0 0", $"{spots.Min(spot => spot.Left):0.##} {spots.Min(spot => spot.Top):0.##}");
+        Same(true, spots.Max(spot => spot.Right) <= 266.01 && spots.Max(spot => spot.Bottom) <= 96.01);
+    }
+    var real = DisplayShapes.Spots([laptop, left], 266, 96, 28);
+    Same(4.0, Math.Round(real[0].Left - real[1].Right, 6));
+    Same(true, real[1].Top < real[0].Top);
+
+    // One would be too small to press.
+    var wall = DisplayShapes.Spots([.. Enumerable.Range(0, 7).Select(i => new Desk((uint)i + 1, i * 1920, 0, 1920, 1080))], 266, 96, 28);
+    Same("52x52", string.Join(' ', wall.Select(spot => $"{spot.Width}x{spot.Height}").Distinct()));
+    Same("4 3", string.Join(' ', wall.GroupBy(spot => spot.Top).Select(row => row.Count())));
+    // The main one isn't always the first from the left.
+    var row = DisplayShapes.Spots([laptop, new(3, -9000, 0, 9000, 400)], 266, 96, 28);
+    Same("80 0 76", $"{row[0].Left} {row[1].Left} {row[1].Width}");
+    Same(0, DisplayShapes.Spots([], 266, 96, 28).Length);
+
+    Desk[] all = [laptop, left, upright];
+    Same("3 9 7 7", string.Join(' ', ((uint?[])[7, 3, 9, 99]).Select(now => DisplayShapes.Next(all, now)!.Value.Id)));
+    Same(null, DisplayShapes.Next([], 1));
+    // Arrow keys go where one looks, not by the numbers.
+    var three = DisplayShapes.Spots(all, 266, 96, 28);
+    string Way(int x, int y) => string.Join(' ', Enumerable.Range(0, 3).Select(i => DisplayShapes.Neighbour(three, i, x, y)?.ToString() ?? "-"));
+    Same("2 0 -", Way(1, 0));
+    Same("1 - 0", Way(-1, 0));
+    var stack = DisplayShapes.Spots([laptop, new(4, 0, 900, 1440, 900)], 266, 96, 28);
+    Same("1 -", $"{DisplayShapes.Neighbour(stack, 0, 0, 1)} {DisplayShapes.Neighbour(stack, 0, 1, 0)?.ToString() ?? "-"}");
+    Same("Display 1, main; Display 2", $"{DisplayShapes.Spoken(1)}; {DisplayShapes.Spoken(2)}");
+    return Task.CompletedTask;
+});
+await Test("Displays: what is shown, waited for and said", () =>
+{
+    static Desk At(uint id) => new(id, (int)id * 1000, 0, 1000, 600);
+    static Desk[] All(params uint[] ids) => [.. ids.Select(At)];
+    static (SeenDisplays Seen, PretendClock Clock, List<string> Asked) Begun(Func<double>? quiet = null)
+    {
+        var (clock, asked) = (new PretendClock(), new List<string>());
+        var seen = new SeenDisplays(() => asked.Add("let go"), id => { asked.Add($"{id}"); return id < 50; }, clock.After, quiet);
+        seen.Listed(All(5, 6, 7));
+        seen.Sees(5);
+        return (seen, clock, asked);
+    }
+    static string? Words(SeenDisplays seen) => seen.What?.Words(byFinger: false);
+
+    var (seen, clock, asked) = Begun();
+    var switched = new List<int?>();
+    seen.Switched += switched.Add;
+    Same("5", $"{seen.Shown}");
+    Same(0, switched.Count);
+    seen.ChooseNumber(1);
+    seen.ChooseNumber(4);
+    seen.ChooseNumber(0);
+    Same("", string.Join(' ', asked));
+    // First everything is let go, then it asks.
+    seen.ChooseNumber(2);
+    Same("let go 6", string.Join(' ', asked));
+    clock.Pass(0.9);
+    Same(null, seen.SlowNumber);
+    clock.Pass(0.2);
+    Same(2, seen.SlowNumber);
+    seen.Sees(6);
+    Same("6  2", $"{seen.Shown} {seen.SlowNumber} {string.Join(' ', switched)}");
+    clock.Pass(20);
+    Same(null, Words(seen));
+
+    // Pressed again while it still changes, it goes one further, and after the last comes the first.
+    asked.Clear();
+    seen.Next();
+    seen.Next();
+    Same("let go 7 let go 5", string.Join(' ', asked));
+    // Back to the one that is there: nothing is waited for.
+    seen.Choose(6);
+    clock.Pass(20);
+    Same(null, Words(seen));
+
+    // Nothing comes. The old one is asked for, so that the new one can't come late.
+    asked.Clear();
+    seen.Choose(7);
+    clock.Pass(4.9);
+    Same(null, Words(seen));
+    clock.Pass(0.2);
+    Same("Can’t show Display 3", Words(seen));
+    Same("let go 7 6", string.Join(' ', asked));
+    Same(null, seen.SlowNumber);
+    // It comes after all.
+    seen.Sees(7);
+    Same("7 ", $"{seen.Shown} {Words(seen)}");
+    // The list says that it can't.
+    asked.Clear();
+    seen.Choose(5);
+    seen.Listed(All(5, 6, 7));
+    Same("Can’t show Display 1", Words(seen));
+    Same("let go 5 7", string.Join(' ', asked));
+    clock.Pass(11);
+    Same(null, Words(seen));
+
+    // On a slow line it is on its way.
+    var piece = 0.5;
+    var (slow, clock2, _) = Begun(() => piece);
+    slow.ChooseNumber(2);
+    clock2.Pass(5.1);
+    Same(null, Words(slow));
+    piece = 9;
+    clock2.Pass(4.6);
+    Same("Can’t show Display 2", Words(slow));
+
+    // The old picture moves, so there are always new pieces.
+    piece = 0;
+    slow.ChooseNumber(2);
+    clock2.Pass(19.9);
+    Same(null, Words(slow));
+    clock2.Pass(0.2);
+    Same("Can’t show Display 2", Words(slow));
+
+    // Pressed twice, and the one in between comes on the way.
+    var (twice, clock5, asked5) = Begun();
+    twice.Next();
+    twice.Next();
+    twice.Sees(6);
+    twice.Next();
+    Same("let go 6 let go 7 let go 5", string.Join(' ', asked5));
+    twice.Sees(5);
+    twice.Next();
+    twice.Next();
+    twice.Sees(6);
+    clock5.Pass(5.1);
+    Same("Can’t show Display 3", Words(twice));
+    // The one that is shown goes while another one is asked for: only that is said.
+    twice.Choose(5);
+    twice.Listed(All(5, 7));
+    Same(null, Words(twice));
+    twice.Sees(5);
+    Same("Display 2 was disconnected", Words(twice));
+
+    // Unplugged: the one that is seen, with the number it had, and another one.
+    var (gone, clock3, _) = Begun();
+    gone.ChooseNumber(2);
+    gone.Sees(6);
+    gone.Listed(All(5, 6));
+    Same(null, Words(gone));
+    gone.Listed(All(5));
+    Same(0, gone.List.Count);
+    Same(null, Words(gone));
+    gone.Sees(5);
+    Same("Display 2 was disconnected", Words(gone));
+    clock3.Pass(4.1);
+    Same(null, Words(gone));
+    // Only for a moment.
+    gone.Listed(All(5, 6));
+    gone.Listed(All(6));
+    gone.Listed(All(5, 6));
+    gone.ChooseNumber(2);
+    gone.Sees(6);
+    Same(null, Words(gone));
+
+    var (typing, clock4, _) = Begun();
+    typing.ChooseNumber(2);
+    typing.Sees(6);
+    typing.TypedInVain();
+    clock4.Pass(100);
+    Same("Click where you want to type", Words(typing));
+    Same("Tap where you want to type", typing.What!.Words(byFinger: true));
+    typing.Clicked();
+    Same(null, Words(typing));
+    typing.TypedInVain();
+    typing.Close();
+    typing.TypedInVain();
+    Same("Click where you want to type", Words(typing));
+    typing.ChooseNumber(1);
+    Same(null, Words(typing));
+    typing.Sees(5);
+    typing.TypedInVain();
+    // All windows are on the one that is left.
+    typing.Listed(All(5));
+    Same(null, Words(typing));
+    typing.TypedInVain();
+    Same(null, Words(typing));
+
+    // A computer that sent no list.
+    var old = new SeenDisplays(() => { }, _ => true, new PretendClock().After);
+    old.Sees(null);
+    old.Next();
+    old.ChooseNumber(1);
+    Same("0  ", $"{old.List.Count} {old.Shown} {Words(old)}");
+    return Task.CompletedTask;
+});
 await Test("Files: what waits on the other computer, and long names cut in the middle", () =>
 {
     static bool All(string words) => true;
@@ -984,6 +1175,30 @@ static Task OneAfterTheOther(Func<Task> work) => Task.Factory.StartNew(work, Can
 static async Task Until(Func<bool> check, [CallerArgumentExpression(nameof(check))] string what = "")
 {
     for (var i = 0; !check(); i++) { if (i > 1000) throw new Exception($"never: {what}"); await Task.Delay(5); }
+}
+
+/// Time passes only when it is told to.
+sealed class PretendClock
+{
+    readonly List<(double At, Action Work)> waiting = [];
+    double now;
+    public Action After(double seconds, Action work)
+    {
+        var one = (now + seconds, work);
+        waiting.Add(one);
+        return () => waiting.Remove(one);
+    }
+    public void Pass(double seconds)
+    {
+        var end = now + seconds;
+        while (waiting.Where(one => one.At <= end).OrderBy(one => one.At).FirstOrDefault() is { Work: not null } next)
+        {
+            waiting.Remove(next);
+            now = next.At;
+            next.Work();
+        }
+        now = end;
+    }
 }
 
 sealed class PretendAsking : INoticeAccount

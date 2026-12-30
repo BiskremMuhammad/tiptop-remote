@@ -188,6 +188,10 @@ foreach ($look in 'light', 'dark') { See "shortcuts-$look" @('--look', $look) "p
 See 'shortcuts-touch' @('--look', 'light', '--touch', '--fingers') 'press:Open open holds shot:shortcuts-touch letgo press:Leave wait:1500'
 # The small controls: chosen in Settings, one round button instead of the bar.
 foreach ($look in 'light', 'dark') { See "round-$look" @('--look', $look, '--touch') "press:Settings wait:900 press:Experience wait:700 press:Small_controls wait:500 shot:small-setting-$look press:Done wait:900 press:Open open round:$look" }
+# Several displays: choosing one, what it says meanwhile, and the pill of the small controls.
+foreach ($look in 'light', 'dark') { See "displays-$look" @('--look', $look) "desk:1,2,3 press:Open open displays:$look press:Leave wait:1500" }
+foreach ($look in 'light', 'dark') { See "pill-$look" @('--look', $look) "desk:1,2 press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 press:Open open pill:$look" }
+See 'displays-touch' @('--look', 'light', '--touch', '--fingers') 'over desk:1,2,3 small wait:700 press:Open open shot:displays-bar-small press:Controls wait:700 shot:displays-touch press:Leave wait:1500'
 See 'round-hint' @('--look', 'light') 'press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 press:Open open press:Controls wait:700 press:Get_files_from_MacBook_Air wait:900 shot:small-hint press:Controls wait:700 press:Leave wait:1500'
 See 'round-slow' @('--look', 'dark') 'press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 press:Open open late:300 shot:small-slow wait:4500 silent:Slow_connection press:Controls wait:700 press:Leave wait:1500'
 See 'fingers-small' @('--look', 'light', '--touch', '--fingers') 'over small wait:700 press:Open open press:Controls wait:700 shot:controls-touch-small press:Mouse press:Tips wait:700 shot:tips-mouse-small press:Leave wait:1500'
@@ -256,9 +260,11 @@ try {
         See "code-large-$look" @('--look', $look) "small wait:700 press:Studio_Mac wait:900 press:Tower_PC wait:900 picked:The_quiet_Windows_PC_on_the_desk_in_the_big_hall called:The_other_Windows_PC_on_the_desk_in_the_big_hall wait:700 press:Pair wait:1500 large:code-large-$look"
         See "controls-large-$look" @('--look', $look) "over small wait:700 press:Open open report:3 press:Controls,_files_to_save wait:700 shot:controls-large-$look press:Leave wait:1500"
         See "hint-large-$look" @('--look', $look) "over small wait:700 press:Open open press:Controls wait:700 press:Get_files_from_MacBook_Air wait:700 shot:hint-large-$look press:Leave wait:1500"
+        See "displays-large-$look" @('--look', $look) "over desk:1,2,3 small wait:700 press:Open open press:Controls wait:700 shot:displays-large-$look press:Leave wait:1500"
         See "tips-large-$look" @('--look', $look, '--tips', '--touchpad') "over small wait:700 press:Open open shot:tips-large-$look press:Leave wait:1500"
         See "fingers-large-$look" @('--look', $look, '--touch', '--fingers') "over small wait:700 press:Open open press:Controls wait:700 shot:controls-touch-large-$look press:Tips wait:700 shot:tips-touch-large-$look pan press:Tap_anywhere_to_start wait:700 press:Controls wait:700 press:Mouse press:Tips wait:700 shot:tips-mouse-large-$look press:Leave wait:1500"
         See "round-large-$look" @('--look', $look) "press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 small wait:700 press:Open open shot:small-large-$look press:Controls wait:700 shot:small-controls-large-$look press:Tips wait:700 shot:small-tips-large-$look press:Controls wait:700 press:Leave wait:1500"
+        See "displays-shortcuts-large-$look" @('--look', $look) "over desk:1,2,3 small wait:700 press:Open open holds shot:displays-shortcuts-large-$look letgo press:Leave wait:1500"
         See "shortcuts-large-$look" @('--look', $look) "over small wait:700 press:Open open holds shot:shortcuts-large-$look letgo press:Leave wait:1500"
         See "help-large-$look" @('--look', $look) "small wait:700 shot:home-large-$look press:Help wait:900 shot:help-large-$look scroll:9000 wait:700 shot:help-large-end-$look"
     }
