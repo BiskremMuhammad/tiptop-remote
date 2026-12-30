@@ -781,7 +781,7 @@ static partial class Demo
         async Task Tap(double x, double y) { await Touch(window, [(0, x, y), (0.06, x, y)]); await Task.Delay(700); }
         async Task On(string name)
         {
-            var button = Find<ButtonBase>(window).Single(button => NameOf(button) == name);
+            var button = Find<ButtonBase>(window).Single(one => NameOf(one) == name);
             var at = button.TransformToVisual(window.Content).TransformPoint(new(button.ActualWidth / 2, button.ActualHeight / 2));
             await Tap(at.X, at.Y);
         }
