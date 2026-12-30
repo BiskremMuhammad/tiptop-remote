@@ -158,8 +158,8 @@ sealed partial class MainWindow : Window
     /// As it was before Windows' buttons went. Without them it says there is no room.
     double? kept;
     bool hasCaptions = true;
-    /// Moves nothing: the picture has all of the window.
-    public readonly Border Nowhere = new() { Width = 0, Height = 0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+    /// Moves nothing: the picture has all of the window. One point in the corner, because for less than that Windows keeps the last part.
+    public readonly Border Nowhere = new() { Width = 1, Height = 1, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
 
     /// Windows' own buttons, which draw over everything.
     public void ShowCaptions(bool on)
