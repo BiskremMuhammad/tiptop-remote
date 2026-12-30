@@ -132,7 +132,7 @@ sealed partial class SettingsView : UserControl
         var (settings, wallpapers) = (model.Settings, model.Wallpapers);
         return Ui.Panel("", Ui.ThemePicker(settings.Appearance, model.SetAppearance),
             wallpapers.HasSwitches ? Ui.Row("Real wallpapers", "Of each computer", Ui.Switch("Real wallpapers", wallpapers.IsOn, wallpapers.Set)) : null,
-            Ui.Row(clipboard, model.Host.ClipboardNote ?? Note(clipboard, "Copy text or files on one, get them on the other"), Ui.Switch(clipboard, settings.ShareClipboard, on => Keep(clipboard, model.Host.ShareClipboard(on)))),
+            Ui.Row(clipboard, model.Host.ClipboardNote ?? Note(clipboard, "Copy on one computer, paste on the other"), Ui.Switch(clipboard, settings.ShareClipboard, on => Keep(clipboard, model.Host.ShareClipboard(on)))),
             Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on))));
     }
 
