@@ -158,3 +158,16 @@ public struct MousePad: Sendable {
     /// Something came over the picture, and the other computer was told to let go of everything. Nothing more until every finger is up.
     public mutating func forget() { state = .closed; lastTap = nil }
 }
+
+/// How far the tip of the pointer gets that a finger moves, along one side of the screen. The whole arrow stays visible as long as there is more picture there.
+public enum PointerReach {
+    /// Of the arrow, which lies to the right of its tip and below it.
+    public static let right = 16.0, bottom = 24.0
+    /// `room` is what one sees, `picture` where the picture lies now, both from their start to their end. `arrow` is `right` or `bottom`.
+    /// `EdgePush` counts from here too: the length is that of the answer, and then all four sides are equally fast.
+    public static func along(room: (start: Double, end: Double), picture: (start: Double, end: Double), arrow: Double) -> (start: Double, end: Double) {
+        let start = max(room.start, picture.start), end = min(room.end, picture.end)
+        // Sizes are rounded, so less than a point too much is none.
+        return (start, max(start, picture.end > room.end + 0.5 ? end - arrow : end))
+    }
+}

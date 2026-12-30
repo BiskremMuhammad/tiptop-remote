@@ -126,4 +126,31 @@ struct MousePadTests {
             }
         }
     }
+
+    @Test func theArrowStaysVisible() {
+        func along(_ start: Double, _ end: Double, _ arrow: Double = PointerReach.right) -> [Double] {
+            let reach = PointerReach.along(room: (0, 400), picture: (start, end), arrow: arrow)
+            return [reach.start, reach.end]
+        }
+        #expect(along(-300, 900) == [0, 384] && along(-300, 900, PointerReach.bottom) == [0, 376], "More picture there")
+        #expect(along(-800, 400) == [0, 400] && along(-800, 400.4) == [0, 400], "Its end")
+        #expect(along(0, 400) == [0, 400] && along(100, 300) == [100, 300], "All of it")
+        #expect(along(-300, 5) == [0, 5] && PointerReach.along(room: (0, 10), picture: (-50, 90), arrow: 16) == (0, 0), "Hardly any room")
+    }
+
+    /// The pointer goes as far as it can, and the picture comes until its last point is under the tip. Equally fast on all sides.
+    @Test func everyPlaceCanBeReached() {
+        for arrow in [PointerReach.right, PointerReach.bottom] {
+            var picture = (start: 0.0, end: 1200.0), fastest = 0.0
+            for _ in 0..<1000 {
+                let reach = PointerReach.along(room: (0, 400), picture: picture, arrow: arrow)
+                let speed = EdgePush.speed(at: reach.end - reach.start, length: reach.end - reach.start), way = min(speed / 60, picture.end - 400)
+                fastest = max(fastest, speed)
+                picture = (picture.start - way, picture.end - way)
+            }
+            #expect(picture == (-800, 400) && fastest == EdgePush.fastest)
+            #expect(PointerReach.along(room: (0, 400), picture: picture, arrow: arrow).end == 400)
+            #expect(EdgePush.speed(at: 0, length: 400 - arrow) == -EdgePush.fastest)
+        }
+    }
 }
