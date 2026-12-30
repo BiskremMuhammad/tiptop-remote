@@ -88,7 +88,7 @@ sealed partial class SessionControls : Grid
         }
 
         // 16 above the next part, which has some room of its own when it is a choice.
-        var picker = new DisplayPicker(session.Displays, wide - 2 * Around - 2, byFinger, goes).With(new Thickness(0, 8, 0, hands == null ? 16 : 8));
+        var picker = new DisplayPicker(session.Displays, session.Pictures, wide - 2 * Around - 2, byFinger, goes).With(new Thickness(0, 8, 0, hands == null ? 16 : 8));
         displays = Ui.Column(0, picker, hands == null ? Ui.Rule() : null);
 
         // The ring of the keyboard ends 5 outside, and a list that scrolls cuts off what is outside of it.

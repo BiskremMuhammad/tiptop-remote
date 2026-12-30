@@ -36,8 +36,9 @@ sealed partial class SessionView
         CloseTips(seen: true);
         pressed.Clear();
         ForgetFingers();
-        list = new(Lines(), session.Displays, window.UsesFingers, HideList, ByKey) { Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0) };
+        list = new(Lines(), session.Displays, session.Pictures, window.UsesFingers, HideList, ByKey) { Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0) };
         Children.Add(list);
+        ShowPictures();
         Motion.To(list, "Opacity", 1, Motion.Quick, start: 0);
         PlaceArrow();
     }
@@ -47,6 +48,7 @@ sealed partial class SessionView
         if (list == null) return;
         Children.Remove(list);
         list = null;
+        ShowPictures();
         session.CloseList();
         session.HasList = false;
         PlaceArrow();
@@ -91,6 +93,9 @@ sealed partial class SessionView
         }
     }
 
+    /// Words hang below the round button.
+    bool isHanging;
+
     /// The mouse resting on a button says its shortcut too.
     void ShowHints()
     {
@@ -100,7 +105,8 @@ sealed partial class SessionView
         ToolTipService.SetToolTip(tune, Hint("Controls", 'C'));
         ToolTipService.SetToolTip(full, own == null ? null : Hint((string)full.Content, 'F'));
         ToolTipService.SetToolTip(leave, own == null ? null : Hint("Leave", 'L'));
-        round?.Hint(Hint("Controls", 'C'), Hint("Next display", 'D'));
+        // They would cover what hangs below it.
+        if (isHanging) round?.Hint(null, null); else round?.Hint(Hint("Controls", 'C'), Hint("Next display", 'D'));
     }
 }
 
@@ -110,7 +116,7 @@ sealed partial class ShortcutList : Grid
     const double Around = 16;
 
     /// Above the lines are the displays, as in Controls: their numbers are keys too.
-    public ShortcutList(IEnumerable<(char Key, string Words)> lines, SeenDisplays displays, bool byFinger, Action close, Action<char> pressed)
+    public ShortcutList(IEnumerable<(char Key, string Words)> lines, SeenDisplays displays, SmallPictures pictures, bool byFinger, Action close, Action<char> pressed)
     {
         var all = lines.ToArray();
         var wide = byFinger ? 320.0 : 300.0;
@@ -135,7 +141,7 @@ sealed partial class ShortcutList : Grid
             Ui.Sinks(row);
             rows.Children.Add(row);
         }
-        var picker = new DisplayPicker(displays, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 16));
+        var picker = new DisplayPicker(displays, pictures, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 16));
         var scroll = new ScrollViewer { Content = Ui.Column(0, picker, rows), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
         var card = new Border
         {

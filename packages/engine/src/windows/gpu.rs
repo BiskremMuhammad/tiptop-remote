@@ -1,7 +1,10 @@
 //! Direct3D, as little as the two directions need: turning a decoded picture into colours, and a screen into what an encoder
 //! takes. Both are one triangle and a pixel shader, so they also work on a PC without a graphics card.
 
-use std::sync::{Mutex, PoisonError};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 use windows::{
     Win32::{
@@ -9,7 +12,7 @@ use windows::{
         Graphics::{
             Direct3D::{Fxc::D3DCompile, *},
             Direct3D11::*,
-            Dxgi::{Common::*, IDXGIAdapter},
+            Dxgi::{Common::*, DXGI_ERROR_WAS_STILL_DRAWING, IDXGIAdapter},
         },
         Media::MediaFoundation::*,
     },
@@ -236,6 +239,37 @@ impl Gpu {
         &self,
         texture: &ID3D11Texture2D,
         readable: &ID3D11Texture2D,
+        row: impl FnMut(usize, &[u8]),
+    ) -> Result<()> {
+        unsafe { self.context.CopyResource(readable, texture) };
+        self.rows(readable, 0, row)
+    }
+
+    /// What was copied into `readable` before. The graphics card gets `patience` to finish that, and nothing else waits meanwhile.
+    pub fn read_later(
+        &self,
+        readable: &ID3D11Texture2D,
+        patience: Duration,
+        mut row: impl FnMut(usize, &[u8]),
+    ) -> Result<()> {
+        let since = Instant::now();
+        loop {
+            match self.rows(readable, D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32, &mut row) {
+                Err(error)
+                    if error.code() == DXGI_ERROR_WAS_STILL_DRAWING
+                        && since.elapsed() < patience =>
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    fn rows(
+        &self,
+        readable: &ID3D11Texture2D,
+        flags: u32,
         mut row: impl FnMut(usize, &[u8]),
     ) -> Result<()> {
         let (mut description, mut mapped) = (
@@ -243,10 +277,9 @@ impl Gpu {
             D3D11_MAPPED_SUBRESOURCE::default(),
         );
         unsafe {
-            texture.GetDesc(&mut description);
-            self.context.CopyResource(readable, texture);
+            readable.GetDesc(&mut description);
             self.context
-                .Map(readable, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                .Map(readable, 0, D3D11_MAP_READ, flags, Some(&mut mapped))?;
             for y in 0..description.Height as usize {
                 let start = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
                 row(

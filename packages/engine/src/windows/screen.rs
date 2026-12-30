@@ -22,10 +22,12 @@ use super::{
     decode::{Decoded, Decoder},
     gpu::Gpu,
 };
-use crate::{HEVC, viewport::Viewport};
+use crate::{HEVC, SmallPicture, viewport::Viewport};
 
 /// How long the other computer has to send another kind of video, once it was asked.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How long the graphics card has to finish a small still.
+const STILL_PATIENCE: Duration = Duration::from_millis(100);
 
 /// `ISwapChainPanelNative` in WinUI 3's `microsoft.ui.xaml.media.dxinterop.h`. The older UWP one has another id.
 const PANEL: GUID = GUID::from_u128(0x63aad0b8_7c24_40ff_85a8_640d944cc325);
@@ -50,7 +52,14 @@ struct Paint {
     /// Made for `shape`.
     target: Option<ID3D11RenderTargetView>,
     /// The last picture, for when the window changes and the other screen is still.
-    last: Option<(Decoded, (u32, u32))>,
+    last: Option<Last>,
+}
+
+struct Last {
+    picture: Decoded,
+    size: (u32, u32),
+    /// Of the other computer.
+    display: Option<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -170,15 +179,32 @@ impl Glass {
         (x / scale, y / scale)
     }
 
-    fn show(&self, picture: Decoded, size: (u32, u32)) -> Result<()> {
+    /// All of the last picture, also while it is zoomed, and no side longer than `most`. And of which display it is.
+    pub fn still(&self, most: u32) -> Option<(Option<u32>, SmallPicture)> {
+        // New pictures wait only while this one is drawn, not until it can be read.
+        let (display, still) = {
+            let paint = self.lock();
+            let last = paint.last.as_ref()?;
+            let picture = &last.picture;
+            let still = Still::draw(&self.gpu, &picture.planes, picture.size, last.size, most);
+            (last.display, still.ok()?)
+        };
+        Some((display, still.read(&self.gpu).ok()?))
+    }
+
+    fn show(&self, picture: Decoded, size: (u32, u32), display: Option<u32>) -> Result<()> {
         let mut paint = self.lock();
-        paint.last = Some((picture, size));
+        paint.last = Some(Last {
+            picture,
+            size,
+            display,
+        });
         paint.view.set_picture(size);
         self.draw(&mut paint)
     }
 
     fn draw(&self, paint: &mut Paint) -> Result<()> {
-        let Some((picture, size)) = &paint.last else {
+        let Some(Last { picture, size, .. }) = &paint.last else {
             return Ok(());
         };
         let shape = paint.shape;
@@ -220,6 +246,74 @@ impl Glass {
 
     fn lock(&self) -> MutexGuard<'_, Paint> {
         self.paint.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A small still on its way out of the graphics card.
+struct Still {
+    size: (u32, u32),
+    /// Twice as large.
+    readable: ID3D11Texture2D,
+}
+
+impl Still {
+    /// Doesn't wait for the graphics card. `textures` and `shown` are as in [`Gpu::show`].
+    fn draw(
+        gpu: &Gpu,
+        planes: &[ID3D11ShaderResourceView; 2],
+        textures: (u32, u32),
+        shown: (u32, u32),
+        most: u32,
+    ) -> Result<Self> {
+        let longest = shown.0.max(shown.1).max(1);
+        let scaled = |side: u32| {
+            let side = u64::from(side) * u64::from(most.min(longest)) / u64::from(longest);
+            side.max(1) as u32
+        };
+        let size = (scaled(shown.0), scaled(shown.1));
+        // Drawn twice as large, and four pixels become one, or fine lines would break up.
+        let large = (size.0 * 2, size.1 * 2);
+        let screen = gpu.texture(large, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET)?;
+        let target = gpu.target(&screen, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+        let readable = gpu.readable(&screen)?;
+        let place = [0.0, 0.0, large.0 as f32, large.1 as f32];
+        gpu.show(planes, textures, shown, &target, place);
+        unsafe {
+            gpu.context.CopyResource(&readable, &screen);
+            // Or the graphics card might not begin before the next picture.
+            gpu.context.Flush();
+        }
+        Ok(Self { size, readable })
+    }
+
+    fn read(&self, gpu: &Gpu) -> Result<SmallPicture> {
+        let (width, height) = self.size;
+        let wide = width as usize;
+        // Four bytes a pixel, twice as many of them.
+        let row = wide * 8;
+        let mut rows = Vec::with_capacity(row * height as usize * 2);
+        gpu.read_later(&self.readable, STILL_PATIENCE, |_, bytes| {
+            rows.extend_from_slice(&bytes[..row]);
+        })?;
+        let mut sums = vec![[0u16; 3]; wide * height as usize];
+        for (y, row) in rows.chunks(row).enumerate() {
+            for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
+                let sum = &mut sums[y / 2 * wide + x / 2];
+                // The screen has blue first.
+                for (sum, part) in sum.iter_mut().zip([pixel[2], pixel[1], pixel[0]]) {
+                    *sum += u16::from(part);
+                }
+            }
+        }
+        let rgba = sums.iter().flat_map(|sum| {
+            let [red, green, blue] = sum.map(|part| (part / 4) as u8);
+            [red, green, blue, 255]
+        });
+        Ok(SmallPicture {
+            width,
+            height,
+            rgba: rgba.collect(),
+        })
     }
 }
 
@@ -281,7 +375,7 @@ pub fn play(
         match own.decode(&glass.gpu, &data) {
             Ok(Some(picture)) => {
                 failures = 0;
-                glass.show(picture, size)?;
+                glass.show(picture, size, display)?;
                 if announced != (size, display) {
                     announced = (size, display);
                     first(size, display);
@@ -412,6 +506,55 @@ mod tests {
                     }
                 })
                 .unwrap();
+            }
+        }
+    }
+
+    /// Dark on the left and bright on the right, both reddish.
+    #[test]
+    fn a_still_is_all_of_the_picture_only_smaller() {
+        let gpu = Gpu::new(None).unwrap();
+        let plane = |format, bytes: &[u8], size| {
+            let texture = gpu
+                .texture(size, format, D3D11_BIND_SHADER_RESOURCE)
+                .unwrap();
+            let data = bytes.as_ptr().cast();
+            unsafe {
+                gpu.context
+                    .UpdateSubresource(&texture, 0, None, data, 64, 0)
+            };
+            gpu.source(&texture, format).unwrap()
+        };
+        let bright: Vec<u8> = (0..64 * 40)
+            .map(|i| if i % 64 < 32 { 60 } else { 160 })
+            .collect();
+        let planes = [
+            plane(DXGI_FORMAT_R8_UNORM, &bright, (64, 40)),
+            plane(
+                DXGI_FORMAT_R8G8_UNORM,
+                &[110, 170].repeat(32 * 20),
+                (32, 20),
+            ),
+        ];
+        // The decoder's textures may be larger than the picture.
+        for (shown, most, size) in [
+            ((64, 40), 480, (64, 40)),
+            ((64, 40), 32, (32, 20)),
+            ((64, 30), 32, (32, 15)),
+        ] {
+            let made = Still::draw(&gpu, &planes, (64, 40), shown, most)
+                .and_then(|still| still.read(&gpu))
+                .unwrap();
+            assert_eq!((made.width, made.height), size);
+            let (wide, high) = (size.0 as usize, size.1 as usize);
+            assert_eq!(made.rgba.len(), wide * high * 4);
+            let pixel = |x: usize, y: usize| &made.rgba[(y * wide + x) * 4..][..4];
+            for y in [0, high - 1] {
+                let (dark, bright) = (pixel(1, y), pixel(wide - 2, y));
+                assert!(dark[0] + 60 < bright[0], "{dark:?} {bright:?}");
+                for one in [dark, bright] {
+                    assert!(one[0] > one[2] + 40 && one[3] == 255, "{one:?}");
+                }
             }
         }
     }

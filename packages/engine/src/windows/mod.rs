@@ -50,12 +50,13 @@ pub use discovery::Nearby;
 pub use host::{Host, HostEvents, HostState, PairingRequest};
 
 use crate::{
-    Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,
+    Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, SmallPicture,
+    ViewerPrompts,
     bindings::{Session, Tiptop, blocking},
     drawing::{BarPicture, ScreenPicture},
     peers::Storage,
     wallpaper::{
-        Pixels,
+        PREVIEW_SIDE, Pixels,
         lit::{Bar, ScreenPlace, light, lit_or_dark},
     },
 };
@@ -187,6 +188,14 @@ fn draw(
         height,
         pixels,
     })
+}
+
+/// A small still of what is on the screen.
+#[derive(uniffi::Record)]
+pub struct StillPicture {
+    /// Whose picture it is. It can be another one than a moment ago. `None`: the other computer knows only its main one.
+    pub display: Option<u32>,
+    pub picture: SmallPicture,
 }
 
 /// Keeps this PC from sleeping until it is let go. The screen still turns off.
@@ -646,6 +655,13 @@ impl RemoteScreen {
     pub fn spot(&self, x: f64, y: f64) -> PicturePoint {
         let (x, y) = self.glass.spot((x, y));
         PicturePoint { x, y }
+    }
+
+    /// A small still of the whole picture on the screen, for the choice between displays: nobody asks the other computer for that one. It
+    /// takes a moment, so not on the window's thread. `None`: there is no picture yet, or the graphics card is too busy.
+    pub fn still(&self) -> Option<StillPicture> {
+        let (display, picture) = self.glass.still(PREVIEW_SIDE)?;
+        Some(StillPicture { display, picture })
     }
 
     /// The window lost the keyboard: nothing may stay pressed there.

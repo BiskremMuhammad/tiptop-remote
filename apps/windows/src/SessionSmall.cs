@@ -44,7 +44,7 @@ sealed partial class SessionView
         foreach (var part in (FrameworkElement[])[files, slow, capsule]) part.SizeChanged += (_, _) => Hang();
         (looking.Interval, saying.Interval, saying.IsRepeating) = (TimeSpan.FromSeconds(0.2), TimeSpan.FromSeconds(4), false);
         looking.Tick += (_, _) => Look();
-        saying.Tick += (_, _) => { slow.Visibility = Visibility.Collapsed; };
+        saying.Tick += (_, _) => { slow.Visibility = Visibility.Collapsed; Hang(); };
         Loaded += (_, _) => looking.Start();
         Unloaded += (_, _) => { looking.Stop(); saying.Stop(); window.ShowCaptions(true); };
     }
@@ -89,6 +89,8 @@ sealed partial class SessionView
         Put(slow, 8);
         Put(capsule, 6);
         if (filesPlace == this) Put(files, 8);
+        var hangs = slow.Visibility == Visibility.Visible || filesPlace == this && files.Visibility == Visibility.Visible;
+        if (hangs != isHanging) { isHanging = hangs; ShowHints(); }
         tips?.Below(capsule.Visibility == Visibility.Visible ? SmallButton.Top + round.Size + 6 + capsule.ActualHeight + 12 : 0);
     }
 

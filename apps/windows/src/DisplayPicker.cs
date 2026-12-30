@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.System;
 
 namespace Tiptop;
@@ -14,6 +15,7 @@ namespace Tiptop;
 sealed partial class DisplayPicker : StackPanel
 {
     readonly SeenDisplays seen;
+    readonly SmallPictures pictures;
     readonly double wide, high, least;
     readonly Action<int> choose;
     /// From left to right in every language, because this is the real desk.
@@ -22,9 +24,9 @@ sealed partial class DisplayPicker : StackPanel
     Spot[] spots = [];
 
     /// `wide`, `high`: the most all shapes together take. `choose` gets the number, from 1.
-    public DisplayPicker(SeenDisplays seen, double wide, bool byFinger, Action<int> choose, double high = DisplayShapes.Highest)
+    public DisplayPicker(SeenDisplays seen, SmallPictures pictures, double wide, bool byFinger, Action<int> choose, double high = DisplayShapes.Highest)
     {
-        (this.seen, this.wide, this.high, this.choose) = (seen, wide, high, choose);
+        (this.seen, this.pictures, this.wide, this.high, this.choose) = (seen, pictures, wide, high, choose);
         least = byFinger ? DisplayShapes.LeastToTouch : DisplayShapes.LeastWithMouse;
         var label = Ui.Line("Displays", Theme.Small, Theme.Soft, FontWeights.Medium);
         // The group has that name already.
@@ -32,8 +34,8 @@ sealed partial class DisplayPicker : StackPanel
         Children.Add(new Grid { MinHeight = 20, Children = { label } });
         Children.Add(desk);
         this.Named("Displays");
-        Loaded += (_, _) => { seen.Changed += Show; Show(); };
-        Unloaded += (_, _) => seen.Changed -= Show;
+        Loaded += (_, _) => { seen.Changed += Show; pictures.Changed += Show; Show(); };
+        Unloaded += (_, _) => { seen.Changed -= Show; pictures.Changed -= Show; };
         KeyDown += (_, e) =>
         {
             var (x, y) = e.Key switch { VirtualKey.Left => (-1, 0), VirtualKey.Right => (1, 0), VirtualKey.Up => (0, -1), VirtualKey.Down => (0, 1), _ => (0, 0) };
@@ -68,7 +70,7 @@ sealed partial class DisplayPicker : StackPanel
             Canvas.SetLeft(shapes[i], spots[i].Left);
             Canvas.SetTop(shapes[i], spots[i].Top);
             (shapes[i].Width, shapes[i].Height) = (spots[i].Width, spots[i].Height);
-            shapes[i].Show(isChosen: all[i].Id == seen.Shown, all.Count);
+            shapes[i].Show(isChosen: all[i].Id == seen.Shown, all.Count, pictures.Of(all[i].Id));
         }
         if (shapes.All(shape => shape.FocusState == FocusState.Unfocused)) Stops();
     }
@@ -96,8 +98,9 @@ sealed partial class DisplayPicker : StackPanel
     sealed partial class Shape : Button
     {
         readonly DisplayPicker group;
-        /// A small still picture of what is on that display will fill this.
-        readonly Border picture = new() { Background = Theme.Fill };
+        /// The small still picture lies over the ground, once there is one.
+        readonly Border ground = new() { Background = Theme.Fill }, picture = new() { Opacity = 0 };
+        ImageSource? shown;
         readonly Border line = new() { BorderBrush = Theme.Accent, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(Theme.Corner.Inner) };
         public bool IsChosen { get; private set; }
 
@@ -113,20 +116,28 @@ sealed partial class DisplayPicker : StackPanel
                 Width = 20 * scale, Height = 20 * scale, CornerRadius = new CornerRadius(10 * scale), Background = Theme.Panel, BorderBrush = Theme.Line, BorderThickness = new Thickness(1),
                 Margin = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Child = words,
             };
-            Ui.Bare(this, new Grid { Children = { picture, line, spot } }, () => choose(number), Theme.Corner.Inner);
+            Ui.Bare(this, new Grid { Children = { ground, picture, line, spot } }, () => choose(number), Theme.Corner.Inner);
             (HorizontalContentAlignment, VerticalContentAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
             this.Named(DisplayShapes.Spoken(number));
             AutomationProperties.SetPositionInSet(this, number);
             Ui.Sinks(this);
+            // The ring of the keyboard is 3 outside, and the next one only 4 away.
+            GotFocus += (_, _) => Canvas.SetZIndex(this, 1);
+            LostFocus += (_, _) => Canvas.SetZIndex(this, 0);
         }
 
-        public void Show(bool isChosen, int count)
+        public void Show(bool isChosen, int count, ImageSource? still)
         {
             IsChosen = isChosen;
             line.Visibility = isChosen ? Visibility.Visible : Visibility.Collapsed;
             // 2 for the line and 1 of the panel in between.
-            picture.Margin = new Thickness(isChosen ? 3 : 0);
-            picture.CornerRadius = new CornerRadius(Theme.Corner.Inner - (isChosen ? 3 : 0));
+            foreach (var part in (Border[])[ground, picture]) (part.Margin, part.CornerRadius) = (new Thickness(isChosen ? 3 : 0), new CornerRadius(Theme.Corner.Inner - (isChosen ? 3 : 0)));
+            if (still != shown)
+            {
+                picture.Background = still == null ? null : new ImageBrush { ImageSource = still, Stretch = Stretch.UniformToFill };
+                if (shown == null) Motion.To(picture, "Opacity", 1, Motion.Quick, start: 0);
+                shown = still;
+            }
             AutomationProperties.SetSizeOfSet(this, count);
         }
 

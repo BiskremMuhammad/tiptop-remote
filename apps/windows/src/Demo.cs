@@ -1871,18 +1871,21 @@ static partial class Demo
     {
         Must(ClipboardText.Write("one\ntwo", isSecret: false) && ClipboardText.TryRead(out var text) && text == "one\ntwo", "copied text comes back with the same lines");
         Must(ClipboardText.Write("secret", isSecret: true) && ClipboardText.TryRead(out text) && text == null, "text marked as secret is never read");
-        var (isLocked, sent) = (false, new List<string>());
+        var (isLocked, sent) = ((bool?)false, new List<string>());
         var sync = new ClipboardSync(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(), sendsCurrent: false, () => true, sent.Add, files => sent.Add($"{files.Length} files"), () => isLocked);
         isLocked = true;
         Must(ClipboardText.Write("while locked", isSecret: false), "something is copied while this PC is locked");
         await Task.Delay(1000);
+        isLocked = null;
+        Must(ClipboardText.Write("no answer", isSecret: false), "and once more while Windows doesn't say");
+        await Task.Delay(1000);
         isLocked = false;
         await Task.Delay(1000);
-        Must(sent is ["0 files"], $"it isn't sent, also not after unlocking ({string.Join(", ", sent)})");
+        Must(sent is ["0 files", "0 files"], $"it isn't sent, also not after unlocking ({string.Join(", ", sent)})");
         Must(ClipboardText.Write("unlocked", isSecret: false), "something is copied after that");
         await Task.Delay(1000);
         sync.Stop();
-        Must(sent is ["0 files", "0 files", "unlocked"], $"and that is sent ({string.Join(", ", sent)})");
+        Must(sent is ["0 files", "0 files", "0 files", "unlocked"], $"and that is sent ({string.Join(", ", sent)})");
         var file = Path.Combine(Folder, "settings.json");
         var settings = Settings.Read(file);
         (settings.IdleMinutes, settings.Looks["a"]) = (60, "laptop-pro-sand");

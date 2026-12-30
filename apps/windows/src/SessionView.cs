@@ -91,6 +91,7 @@ sealed partial class SessionView : Grid
             window.DragBy(drag);
             window.AppWindow.Changed += WindowChanged;
             window.Activated += Activated;
+            window.Front.Changed += ShowPictures;
             window.FingersChanged += ShowRound;
             session.Changed += ShowStatus;
             session.Files.Changed += ShowFiles;
@@ -108,6 +109,7 @@ sealed partial class SessionView : Grid
         {
             window.AppWindow.Changed -= WindowChanged;
             window.Activated -= Activated;
+            window.Front.Changed -= ShowPictures;
             window.FingersChanged -= ShowRound;
             // What is said about files goes away by itself, also after they left.
             session.Changed -= ShowStatus;
@@ -115,6 +117,7 @@ sealed partial class SessionView : Grid
             session.ControlsAsked -= ByShortcut;
             session.ShortcutPressed -= ByKey;
             session.ListAsked -= ShowList;
+            session.Pictures.Show(false);
             StopGliding();
             ForgetFingers();
             window.DragBy(null);
@@ -167,9 +170,13 @@ sealed partial class SessionView : Grid
         controls.Place(captions.Width.Value);
         ShowBar();
         Children.Add(controls);
+        ShowPictures();
         Motion.To(controls, "Opacity", 1, Motion.Soon, start: 0);
         ShowIcon();
     }
+
+    /// The small ones of the displays are there only while somebody may look at them.
+    void ShowPictures() => session.Pictures.Show(window.Front.Is && (controls != null || list != null));
 
     void CloseControls()
     {
@@ -177,6 +184,7 @@ sealed partial class SessionView : Grid
         controls.IsOpen = false;
         Children.Remove(controls);
         controls = null;
+        ShowPictures();
         ShowIcon();
         isPushed = false;
         // Back to where it came from, for a screen reader. Without the ring: the keys are the other computer's again.
@@ -336,7 +344,7 @@ sealed partial class SessionView : Grid
     void Place()
     {
         var isFull = window.IsFull;
-        dark.Margin = wait.Margin = arrow.Margin = panel.Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0);
+        wait.Margin = arrow.Margin = panel.Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0);
         full.Content = isFull ? "Exit full screen" : "Full screen";
         ShowHints();
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
