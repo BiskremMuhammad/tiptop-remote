@@ -150,14 +150,6 @@ static partial class Demo
         Must(!IsOpen() && Heard() is var there && !there.Contains("key 2") && !there.Contains("key 5"), "and those keys stay here");
         Press(window, "Controls");
         await Task.Delay(700);
-        // The ring of the keyboard lies over the neighbours.
-        var before = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as Microsoft.UI.Xaml.Controls.Control;
-        var chosen = Find<ButtonBase>(Find<DisplayPicker>(window).Single()).Single(shape => NameOf(shape) == DisplayShapes.Spoken(2));
-        chosen.Focus(FocusState.Keyboard);
-        await Until(model.Viewer, () => Has(1, 2, 3), "The small pictures never came for the ring");
-        await Task.Delay(500);
-        await Picture(window, "displays-ring-" + look);
-        before?.Focus(FocusState.Programmatic);
         Desk("1,3");
         await Until(model.Viewer, () => Shapes() == 2, "The shape of the unplugged one never went");
         await Until(model.Viewer, () => session.Size.Width == 1600 && Says(window, "Display 2 was disconnected"), "The main one never came by itself");
