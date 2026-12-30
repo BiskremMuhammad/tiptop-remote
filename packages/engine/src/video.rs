@@ -69,6 +69,10 @@ pub struct Picture {
     pub is_keyframe: bool,
     /// Set on a picture that needs the decoder to be set up again: the first one, and when the size changes.
     pub config: Option<VideoConfig>,
+    /// The host's display that it shows. `None`: it knows only its main one.
+    pub display: Option<u32>,
+    /// The first whole one after a list with only one display.
+    pub(crate) is_alone: bool,
     pub data: BytesMut,
 }
 
@@ -95,6 +99,8 @@ impl Picture {
             sequence,
             is_keyframe: flags & KEYFRAME != 0,
             config: None,
+            display: None,
+            is_alone: false,
             data: payload,
         })
     }
@@ -141,6 +147,10 @@ struct Waiting {
     pictures: VecDeque<Picture>,
     /// Sent just before each keyframe. `None` also while it is one the app can't show.
     config: Option<VideoConfig>,
+    /// What it said. A decoder doesn't care, so it isn't in `config` any more.
+    display: Option<u32>,
+    /// A list with only one display came, and since then a videoConfig.
+    alone: Alone,
     /// Since when there has been nothing but pictures the app can't show.
     useless_since: Option<Instant>,
     /// What the decoder was last set up with.
@@ -163,6 +173,13 @@ struct Waiting {
     /// When the app gave up on HEVC before anything was on the screen. Only pictures in H.264 count from then on.
     again: Option<Instant>,
     over: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Alone {
+    No,
+    Listed,
+    Configured,
 }
 
 impl Waiting {
@@ -193,6 +210,8 @@ impl Pictures {
         let state = Waiting {
             pictures: VecDeque::new(),
             config: None,
+            display: None,
+            alone: Alone::No,
             useless_since: None,
             current: None,
             needs_keyframe: true,
@@ -215,8 +234,26 @@ impl Pictures {
         }
     }
 
-    pub fn configure(&self, config: VideoConfig) {
+    /// A list came. `is_alone`: the host has only one display left.
+    pub fn listed(&self, is_alone: bool) {
         let mut state = self.lock();
+        if is_alone {
+            state.alone = Alone::Listed;
+        } else {
+            // Another one is back, so typing waits for a click after all.
+            state.alone = Alone::No;
+            for picture in &mut state.pictures {
+                picture.is_alone = false;
+            }
+        }
+    }
+
+    pub fn configure(&self, mut config: VideoConfig) {
+        let mut state = self.lock();
+        state.display = config.display.take();
+        if state.alone == Alone::Listed {
+            state.alone = Alone::Configured;
+        }
         if self.codecs.contains(&config.codec) {
             state.config = Some(config);
             state.useless_since = None;
@@ -279,16 +316,21 @@ impl Pictures {
                 if state.over {
                     return;
                 }
+                picture.display = state.display;
                 if picture.is_keyframe && state.config.is_some() {
                     // It replaces everything before it.
                     for old in std::mem::take(&mut state.pictures) {
                         self.confirm(old.sequence);
+                        picture.is_alone |= old.is_alone;
                     }
                     // Others may follow every second. The first one counts, until something fails.
                     if std::mem::take(&mut state.needs_keyframe) {
                         state.came = Some(Instant::now());
                     }
                     picture.config = state.config.clone();
+                    if state.alone == Alone::Configured {
+                        (state.alone, picture.is_alone) = (Alone::No, true);
+                    }
                 } else if state.needs_keyframe {
                     self.confirm(picture.sequence);
                     if state.asked.is_none() && state.useless_since.is_none() {
@@ -342,6 +384,9 @@ impl Pictures {
         let mut state = self.lock();
         for old in std::mem::take(&mut state.pictures) {
             self.confirm(old.sequence);
+            if old.is_alone && state.alone == Alone::No {
+                state.alone = Alone::Configured;
+            }
         }
         state.misses_whole();
         state.current = None;
@@ -471,6 +516,11 @@ struct Desk<P> {
 }
 
 struct Slot<P> {
+    /// Which display the latest one shows. `None`: the platform doesn't say.
+    display: Option<u32>,
+    /// A picture of another display, until the session changes to it.
+    other: Option<(u32, Arc<P>)>,
+    marks: Marks,
     /// What the viewer asked for, until the encoder's thread sees it.
     codecs: Option<Vec<String>>,
     latest: Option<Arc<P>>,
@@ -488,6 +538,17 @@ struct Slot<P> {
     has_sent: bool,
     gave_up: bool,
     over: bool,
+}
+
+/// Lets the session find out when the viewer has a whole picture that was made after a certain moment.
+#[derive(Default)]
+struct Marks {
+    last: u32,
+    /// For the next whole picture.
+    due: Option<u32>,
+    /// The number of the picture that carried it.
+    sent: Option<(u32, u32)>,
+    confirmed: u32,
 }
 
 /// How often a still picture comes again. The same as in `VideoSender.swift`.
@@ -534,6 +595,9 @@ impl Repeats {
 impl<P: Send + Sync + 'static> VideoSender<P> {
     pub fn start(mut encoder: impl Encoder<Picture = P>, sender: Sender) -> std::io::Result<Self> {
         let slot = Slot {
+            display: None,
+            other: None,
+            marks: Marks::default(),
             codecs: None,
             latest: None,
             latest_is_sent: true,
@@ -574,6 +638,63 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
         });
     }
 
+    /// Say it before the session goes on. Pictures of any other display then wait for [`switch_to`](Self::switch_to).
+    pub(crate) fn begin_with(&self, display: u32) {
+        self.0.change(|slot| slot.display = Some(display));
+    }
+
+    /// Like [`submit`](Self::submit), for a computer with several displays. Without [`begin_with`](Self::begin_with) the first one that
+    /// comes is shown. A picture of another one waits,
+    /// and that is what `true` means.
+    pub(crate) fn submit_from(&self, display: u32, picture: P) -> bool {
+        let mut waits = false;
+        self.0.change(|slot| {
+            waits = *slot.display.get_or_insert(display) != display;
+            let picture = Arc::new(picture);
+            if waits {
+                slot.other = Some((display, picture));
+            } else {
+                slot.latest = Some(picture);
+                slot.send_latest();
+            }
+        });
+        waits
+    }
+
+    /// Whether a picture of this one waits.
+    pub(crate) fn has_from(&self, display: u32) -> bool {
+        let slot = self.0.lock();
+        slot.other.as_ref().is_some_and(|other| other.0 == display)
+    }
+
+    pub(crate) fn forget_other(&self) {
+        self.0.change(|slot| slot.other = None);
+    }
+
+    /// Goes on with the picture that waits, as a whole one. None of the old display follows it. Returns its mark, or `None` if there is none.
+    pub(crate) fn switch_to(&self, display: u32) -> Option<u32> {
+        let mut mark = None;
+        self.0.change(|slot| {
+            if let Some((_, picture)) = slot.other.take().filter(|other| other.0 == display) {
+                (slot.display, slot.latest) = (Some(display), Some(picture));
+                mark = Some(slot.start_marked());
+            }
+        });
+        mark
+    }
+
+    /// The same picture as a whole one. Returns its mark.
+    pub(crate) fn fresh(&self) -> u32 {
+        let mut mark = 0;
+        self.0.change(|slot| mark = slot.start_marked());
+        mark
+    }
+
+    /// The viewer has a picture with this mark or a later one.
+    pub(crate) fn is_confirmed(&self, mark: u32) -> bool {
+        self.0.lock().marks.confirmed >= mark
+    }
+
     /// An encoder can also fail because its graphics card is gone. Then whoever takes the pictures makes everything anew.
     pub fn stage(&self) -> Stage {
         let slot = self.0.lock();
@@ -591,6 +712,12 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
 
     pub(crate) fn confirm(&self, sequence: u32) {
         self.0.change(|slot| {
+            if let Some((mark, at)) = slot.marks.sent
+                && sequence >= at
+                && sequence <= slot.sequence
+            {
+                (slot.marks.confirmed, slot.marks.sent) = (mark, None);
+            }
             let Some(at) = slot.unconfirmed.iter().position(|one| one.0 == sequence) else {
                 return;
             };
@@ -633,6 +760,13 @@ impl<P> Slot<P> {
         self.send_latest();
     }
 
+    fn start_marked(&mut self) -> u32 {
+        self.marks.last += 1;
+        self.marks.due = Some(self.marks.last);
+        self.start_over();
+        self.marks.last
+    }
+
     fn send_latest(&mut self) {
         self.latest_is_sent = self.latest.is_none();
         (self.drops, self.dropped_since, self.pause) = (0, None, None);
@@ -655,9 +789,18 @@ impl<P> Slot<P> {
     }
 }
 
+/// A new picture for the encoder.
+struct Whole<P> {
+    picture: Arc<P>,
+    sequence: u32,
+    display: Option<u32>,
+    keyframe: bool,
+    mark: Option<u32>,
+}
+
 enum Work<P> {
     Use(Vec<String>),
-    Encode(Arc<P>, u32, bool),
+    Encode(Whole<P>),
     Repeat(Arc<P>, u32),
 }
 
@@ -673,9 +816,18 @@ impl<P> Desk<P> {
 
     fn work(&self, mut encoder: impl Encoder<Picture = P>, sender: &Sender) {
         while let Some(work) = self.next() {
-            let (picture, sequence, keyframe, is_new) = match work {
-                Work::Encode(picture, sequence, keyframe) => (picture, sequence, keyframe, true),
-                Work::Repeat(picture, sequence) => (picture, sequence, false, false),
+            let (whole, is_new) = match work {
+                Work::Encode(whole) => (whole, true),
+                Work::Repeat(picture, sequence) => {
+                    let whole = Whole {
+                        picture,
+                        sequence,
+                        display: None,
+                        keyframe: false,
+                        mark: None,
+                    };
+                    (whole, false)
+                }
                 Work::Use(codecs) => {
                     let mut wanted = codecs.iter().take(CODECS);
                     if !wanted.any(|codec| encoder.use_codec(codec)) {
@@ -685,6 +837,13 @@ impl<P> Desk<P> {
                     continue;
                 }
             };
+            let Whole {
+                picture,
+                sequence,
+                display,
+                keyframe,
+                mark,
+            } = whole;
             // Nothing else needs the line while the screen stands still.
             let bits = if is_new {
                 self.lock().line.bits_per_second()
@@ -692,12 +851,19 @@ impl<P> Desk<P> {
                 MOST_BITS
             };
             encoder.aim(bits);
-            let encoded = encoder.encode(&picture, keyframe);
+            let mut encoded = encoder.encode(&picture, keyframe);
+            if let Some(encoded) = &mut encoded {
+                encoded.config.display = display;
+            }
             if is_new {
                 let mut slot = self.lock();
                 let one = slot.unconfirmed.iter_mut().find(|one| one.0 == sequence);
                 if let Some((_, left)) = one {
                     *left = Some(Instant::now());
+                }
+                // Before it leaves, because the answer may be quick.
+                if let Some(mark) = mark {
+                    slot.marks.sent = Some((mark, sequence));
                 }
             }
             // One that is too large to send never gets confirmed either.
@@ -715,6 +881,10 @@ impl<P> Desk<P> {
                     continue;
                 }
                 slot.needs_keyframe |= keyframe;
+                if mark.is_some() {
+                    slot.marks.sent = None;
+                    slot.marks.due = slot.marks.due.or(mark);
+                }
                 slot.dropped();
             }
         }
@@ -763,7 +933,13 @@ impl<P> Desk<P> {
         slot.latest_is_sent = true;
         slot.repeats.next = None;
         let keyframe = std::mem::take(&mut slot.needs_keyframe);
-        Some(Work::Encode(picture, sequence, keyframe))
+        Some(Work::Encode(Whole {
+            picture,
+            sequence,
+            display: slot.display,
+            keyframe,
+            mark: slot.marks.due.take_if(|_| keyframe),
+        }))
     }
 }
 
@@ -821,6 +997,9 @@ mod tests {
         let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds));
         for (dropped_since, tries_again) in [(None, true), (ago(4), true), (ago(6), false)] {
             let mut slot = Slot {
+                display: None,
+                other: None,
+                marks: Marks::default(),
                 codecs: None,
                 latest: Some(Arc::new(1)),
                 latest_is_sent: true,

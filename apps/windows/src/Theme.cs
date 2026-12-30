@@ -20,6 +20,8 @@ static class Theme
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
     /// What scrolls out of a list fades away, at its top and at its bottom.
     public static readonly LinearGradientBrush FadeAbove = Down(), FadeBelow = Down();
+    /// The same in a panel.
+    public static readonly LinearGradientBrush FadePanel = Down();
     /// The sizes of text and the corners, by the names in `design/DESIGN.md`.
     public const double Title = 28, Heading = 20, Body = 15, Small = 13;
     public static class Corner { public const double Inner = 10, Field = 14, Group = 20, Card = 26; }
@@ -59,6 +61,7 @@ static class Theme
         // The ground up there, where a third of the light behind the computer is left. Slow at its end, or a dark device would show a straight edge there.
         Fade(FadeAbove, Mix(Base.Color, glow, 0.33), (0, 1), (0.3, 0.88), (0.65, 0.45), (1, 0));
         Fade(FadeBelow, Base.Color, (0, 0), (1, 0.9));
+        Fade(FadePanel, Panel.Color, (0, 0), (1, 1));
         Shade = IsDark ? (Hex(0), 0.42f) : (Hex(0x4A3020), 0.2f);
         Fade(Shadow, Shade.Color, Shade.Strength);
         SeeThrough();

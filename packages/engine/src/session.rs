@@ -3,7 +3,7 @@
 use std::{
     path::PathBuf,
     pin::pin,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -13,13 +13,15 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 use crate::{
     OPEN_TIMEOUT, Opened, PATIENCE,
     channel::{Receiver, Sender, decode},
+    displays::Choice,
     error::{Error, PlatformError},
     files::{FileNews, FileProgress, FileTransfers},
     message::{
-        Button, Clipboard, DenialReason, Key, MessageType, NoPicture, Pointer, Scroll, Text,
-        VideoAck, VideoConfig, VideoRequest,
+        Button, Clipboard, DenialReason, Display, Displays, Key, MessageType, NoPicture, Pointer,
+        Scroll, ShowDisplay, Text, VideoAck, VideoConfig, VideoRequest,
     },
     peers::{Peer, PeerStore},
+    screens::{Gate, Screens},
     video::{H264, HEVC, Picture, Pictures, VideoSender},
 };
 
@@ -41,6 +43,9 @@ pub trait SessionEvents: Send + Sync {
     fn files_copied(&self, id: u32, count: u32, name: String) -> Result<(), PlatformError>;
     /// Files are on their way, arrived or didn't. For files only, these two run on a thread of their own.
     fn files_moved(&self, progress: FileProgress) -> Result<(), PlatformError>;
+    /// All displays of the other computer, the main one first: at the beginning, and when something changes. A list ends the waiting for
+    /// a display that was asked for. Never called when the other computer knows only its main one.
+    fn displays(&self, displays: Vec<Display>) -> Result<(), PlatformError>;
     /// The other device or the network ended it. Not called when this side left.
     fn ended(&self) -> Result<(), PlatformError>;
 }
@@ -50,6 +55,7 @@ pub struct ViewerSession {
     pub host: Peer,
     sender: Sender,
     pictures: Arc<Pictures>,
+    choice: Arc<Mutex<Choice>>,
     problem: Arc<OnceLock<Error>>,
     files: Option<Arc<FileTransfers>>,
 }
@@ -91,17 +97,19 @@ impl ViewerSession {
             });
             files.ok().map(Arc::new)
         });
+        let choice = Arc::new(Mutex::new(Choice::default()));
         let problem = Arc::new(OnceLock::new());
         let session = Self {
             host: peer,
             sender: channel.sender.clone(),
             pictures: pictures.clone(),
+            choice: choice.clone(),
             problem: problem.clone(),
             files: files.clone(),
         };
         tokio::spawn(async move {
             let why = tokio::select! {
-                why = read(channel.receiver, &channel.sender, &pictures, files.as_deref(), &*events) => why,
+                why = read(channel.receiver, &channel.sender, &pictures, &choice, files.as_deref(), &*events) => why,
                 () = trusted.removal(&key) => Error::HostChanged,
             };
             channel.sender.close();
@@ -125,7 +133,9 @@ impl ViewerSession {
     /// The next picture in order, waiting for it if needed. `None` when the session is over. One caller at a time.
     /// Taking a picture confirms it, so ask for one only when the decoder has room.
     pub async fn next_picture(&self) -> Option<Picture> {
-        self.pictures.next().await
+        let picture = self.pictures.next().await?;
+        self.choice().taken(picture.display, picture.is_alone);
+        Some(picture)
     }
 
     /// Call it when the first picture is on the screen. The session ends when that takes 15 seconds from its arrival.
@@ -151,41 +161,101 @@ impl ViewerSession {
     }
 
     pub fn pointer(&self, x: f64, y: f64) {
-        if let Some(pointer) = (Pointer {
-            x,
-            y,
-            display: None,
-        })
-        .bounded()
-        {
+        let Some(display) = self.choice().place() else {
+            return;
+        };
+        if let Some(pointer) = (Pointer { x, y, display }).bounded() {
             self.post(MessageType::Pointer, &pointer);
         }
     }
 
+    /// `display` is filled in here.
     pub fn button(&self, button: Button) {
-        if let Some(Pointer { x, y, .. }) = (Pointer {
+        let place = Pointer {
             x: button.x,
             y: button.y,
             display: None,
-        })
-        .bounded()
-        {
-            self.post(MessageType::Button, &Button { x, y, ..button });
+        };
+        let Some(Pointer { x, y, .. }) = place.bounded() else {
+            return;
+        };
+        let mut choice = self.choice();
+        // One that is let go always counts.
+        if button.down && choice.place().is_none() {
+            return;
         }
+        if button.down && matches!(button.button, 0 | 1) {
+            choice.click();
+        }
+        let display = choice.display();
+        // Still locked, so that nobody types before it has gone out.
+        self.post(
+            MessageType::Button,
+            &Button {
+                x,
+                y,
+                display,
+                ..button
+            },
+        );
     }
 
     pub fn scroll(&self, scroll: Scroll) {
+        let Some(display) = self.choice().place() else {
+            return;
+        };
         if scroll.dx.is_finite() && scroll.dy.is_finite() {
-            self.post(MessageType::Scroll, &scroll);
+            self.post(MessageType::Scroll, &Scroll { display, ..scroll });
         }
     }
 
+    /// Shows this one of [`SessionEvents::displays`]. `false`: it isn't on the last list. The old picture stays until the new one is there,
+    /// and meanwhile no pointer, scroll or click goes out.
+    pub fn show_display(&self, id: u32) -> bool {
+        let is_there = self.choice().ask(id);
+        if is_there {
+            self.post(MessageType::ShowDisplay, &ShowDisplay { id });
+        }
+        is_there
+    }
+
+    /// Call it when the first picture of another [`display`](Picture::display) is on the screen, and then say where the pointer is.
+    pub fn seen(&self, display: u32) {
+        self.choice().seen(display);
+    }
+
+    /// How long ago the last piece of a picture or of something else that is big arrived. On a slow line a new display may take long: give up
+    /// only when 5 seconds passed since asking and since the last piece.
+    pub fn since_piece(&self) -> Duration {
+        self.sender.since_piece()
+    }
+
+    /// The display in the picture that is on the screen. `None`: the other computer knows only its main one.
+    pub fn shown_display(&self) -> Option<u32> {
+        self.choice().shown()
+    }
+
+    /// After a change of the display keys and text go nowhere until a left or right click. Then a paste shouldn't send the clipboard.
+    pub fn typing_waits(&self) -> bool {
+        self.choice().typing_waits()
+    }
+
+    fn choice(&self) -> MutexGuard<'_, Choice> {
+        self.choice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn key(&self, key: Key) {
+        if key.down && self.typing_waits() {
+            return;
+        }
         self.post(MessageType::Key, &key);
     }
 
     /// What an on-screen keyboard typed. Return, Tab, the space bar and shortcuts go through [`key`](Self::key).
     pub fn type_text(&self, text: &str) {
+        if self.typing_waits() {
+            return;
+        }
         for part in Text::parts(text) {
             self.post(MessageType::Text, &part);
         }
@@ -223,10 +293,11 @@ async fn read(
     mut receiver: Receiver,
     sender: &Sender,
     pictures: &Pictures,
+    choice: &Mutex<Choice>,
     files: Option<&FileTransfers>,
     events: &dyn SessionEvents,
 ) -> Error {
-    let result = keep_reading(&mut receiver, sender, pictures, files, events).await;
+    let result = keep_reading(&mut receiver, sender, pictures, choice, files, events).await;
     result.err().unwrap_or(Error::Closed)
 }
 
@@ -234,6 +305,7 @@ async fn keep_reading(
     receiver: &mut Receiver,
     sender: &Sender,
     pictures: &Pictures,
+    choice: &Mutex<Choice>,
     files: Option<&FileTransfers>,
     events: &dyn SessionEvents,
 ) -> Result<(), Error> {
@@ -300,8 +372,17 @@ async fn keep_reading(
                     Ok(())
                 }
             }
-            // This viewer offers no choice yet.
-            MessageType::Displays => Ok(()),
+            // One that can't be read, or makes no sense, is ignored.
+            MessageType::Displays => match Displays::read(&payload) {
+                Some(Displays { displays }) => {
+                    let mut own = choice.lock().unwrap_or_else(PoisonError::into_inner);
+                    own.listed(displays.clone());
+                    drop(own);
+                    pictures.listed(displays.len() == 1);
+                    events.displays(displays)
+                }
+                None => Ok(()),
+            },
             _ => {
                 about_files(files, kind, payload)?;
                 Ok(())
@@ -335,6 +416,10 @@ pub trait HostInput: Send {
     /// Let go of every held key and button. Also called when the session ends, however it ends.
     fn release_all(&mut self);
     fn clipboard(&mut self, text: String);
+    /// From now on `x` and `y` are parts of this display, in the platform's own places. Only for a computer that gives [`Screens`].
+    fn shows(&mut self, _display: &Display) {}
+    /// Let go of this button where the pointer is. Its message belongs to a picture that isn't shown any more.
+    fn let_go(&mut self, _button: u8) {}
 }
 
 /// Without a first picture for this long, the host says so and ends the session. The viewer would do the same after [`PATIENCE`], but
@@ -350,6 +435,8 @@ pub struct HostSession {
     first_picture: Instant,
     /// Put them here before [`run`](Self::run), to take and give files.
     pub files: Option<Arc<FileTransfers>>,
+    /// Put them here before [`run`](Self::run), so that the viewer can choose between several displays.
+    pub screens: Option<Arc<Screens>>,
 }
 
 impl HostSession {
@@ -367,6 +454,7 @@ impl HostSession {
             receiver: channel.receiver,
             first_picture: Instant::now() + FIRST_PICTURE,
             files: None,
+            screens: None,
         }
     }
 
@@ -400,7 +488,11 @@ impl HostSession {
         let started = Instant::now();
         let mut removal = pin!(self.trusted.removal(&self.viewer.key));
         let mut is_first_due = true;
+        let screens = self.screens.take();
+        let mut gate = screens.map(|screens| Gate::new(screens, self.sender.clone(), video));
         loop {
+            let due = gate.as_mut().and_then(|gate| gate.look(video, input.0));
+            let screens = gate.as_ref().map(Gate::screens);
             let gone = self.receiver.heard().max(started) + SILENCE;
             let message = tokio::select! {
                 biased;
@@ -414,6 +506,14 @@ impl HostSession {
                     self.sender.no_picture();
                     Err(Error::NoPicture { allowed: true })
                 }
+                // A display came, went or has its first picture.
+                () = async {
+                    match &screens {
+                        Some(screens) => screens.news().await,
+                        None => std::future::pending().await,
+                    }
+                } => continue,
+                () = sleep_until(due.unwrap_or(gone)), if due.is_some() => continue,
                 message = self.receiver.receive() => message,
                 () = sleep_until(gone) => {
                     if self.receiver.heard().max(started) + SILENCE > gone {
@@ -424,7 +524,10 @@ impl HostSession {
             };
             if let Err(error) = message.and_then(|(kind, payload)| match kind {
                 kind if kind.is_about_files() => about_files(self.files.as_deref(), kind, payload),
-                kind => apply(kind, &payload, &self.sender, video, input.0),
+                kind => match &mut gate {
+                    Some(gate) => apply_shown(kind, &payload, &self.sender, video, input.0, gate),
+                    None => apply(kind, &payload, &self.sender, video, input.0),
+                },
             }) {
                 self.sender.close();
                 if let Some(files) = &self.files {
@@ -445,6 +548,50 @@ impl Drop for ReleaseWhenDone<'_> {
     }
 }
 
+/// [`apply`] for a computer that sent a list of its displays.
+fn apply_shown<P: Send + Sync + 'static>(
+    kind: MessageType,
+    payload: &[u8],
+    sender: &Sender,
+    video: &VideoSender<P>,
+    input: &mut dyn HostInput,
+    gate: &mut Gate,
+) -> Result<(), Error> {
+    match kind {
+        MessageType::ShowDisplay => gate.show(payload, video),
+        MessageType::Pointer => gate.pointer(pointer(payload)?, video, input),
+        MessageType::Button => gate.button(button(payload)?, video, input),
+        MessageType::Scroll => gate.scroll(decode(payload)?, video, input),
+        MessageType::Key => gate.key(decode(payload)?, input),
+        MessageType::Text => {
+            let text = decode::<Text>(payload)?.plain();
+            if gate.types() {
+                input.text(text);
+            }
+        }
+        MessageType::ReleaseAll => gate.release_all(input),
+        _ => return apply(kind, payload, sender, video, input),
+    }
+    Ok(())
+}
+
+fn pointer(payload: &[u8]) -> Result<Pointer, Error> {
+    let outside = || Error::broken("position outside the screen");
+    (decode::<Pointer>(payload)?.bounded()).ok_or_else(outside)
+}
+
+fn button(payload: &[u8]) -> Result<Button, Error> {
+    let button: Button = decode(payload)?;
+    let place = Pointer {
+        x: button.x,
+        y: button.y,
+        display: None,
+    };
+    let outside = || Error::broken("position outside the screen");
+    let Pointer { x, y, .. } = place.bounded().ok_or_else(outside)?;
+    Ok(Button { x, y, ..button })
+}
+
 fn apply<P: Send + Sync + 'static>(
     kind: MessageType,
     payload: &[u8],
@@ -452,25 +599,12 @@ fn apply<P: Send + Sync + 'static>(
     video: &VideoSender<P>,
     input: &mut dyn HostInput,
 ) -> Result<(), Error> {
-    let outside = || Error::broken("position outside the screen");
     match kind {
         MessageType::VideoAck => video.confirm(decode::<VideoAck>(payload)?.sequence),
         MessageType::KeyframeRequest => video.request_keyframe(),
         MessageType::VideoRequest => video.request(decode::<VideoRequest>(payload)?.codecs),
-        MessageType::Pointer => {
-            input.pointer(decode::<Pointer>(payload)?.bounded().ok_or_else(outside)?)
-        }
-        MessageType::Button => {
-            let button: Button = decode(payload)?;
-            let Pointer { x, y, .. } = (Pointer {
-                x: button.x,
-                y: button.y,
-                display: None,
-            })
-            .bounded()
-            .ok_or_else(outside)?;
-            input.button(Button { x, y, ..button });
-        }
+        MessageType::Pointer => input.pointer(pointer(payload)?),
+        MessageType::Button => input.button(button(payload)?),
         MessageType::Scroll => input.scroll(decode(payload)?),
         MessageType::Key => input.key(decode(payload)?),
         MessageType::Text => input.text(decode::<Text>(payload)?.plain()),
@@ -482,7 +616,7 @@ fn apply<P: Send + Sync + 'static>(
             }
         }
         MessageType::Ping => sender.send(MessageType::Pong, payload)?,
-        // Not on a list, because this host sends none yet.
+        // Not on a list, because this computer sent none.
         MessageType::ShowDisplay => {}
         _ => return Err(Error::unexpected(kind)),
     }

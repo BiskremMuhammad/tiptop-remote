@@ -263,6 +263,8 @@ static partial class Demo
                         Find<Button>(window).First(button => button.IsTabStop && NameOf(button) == value).Focus(FocusState.Keyboard);
                         await Task.Delay(300);
                         break;
+                    // What the Tab key would leave from, with its ring.
+                    case "marked": Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is ButtonBase marked && NameOf(marked) == value && marked.FocusState != FocusState.Pointer, $"the keyboard is on “{value}”"); break;
                     // Whether an update may restart the app now.
                     case "busy": Must(model.IsBusy == (value == "yes"), value == "yes" ? "no update restarts the app now" : "an update may restart the app"); break;
                     // Only what is inside the window, in this size, as the Store wants it.
@@ -817,6 +819,36 @@ static partial class Demo
         await Picture(window, "small-corner-" + look);
         await Click(window, wide - 60, high / 2);
         await Drag(At(), wide / 2);
+
+        // For whoever can't drag.
+        async Task<string> Ways() { FrameworkElementAutomationPeer.CreatePeerForElement(Button()!).ShowContextMenu(); await Task.Delay(700); return string.Join(", ", Find<ButtonBase>(window).Select(NameOf).Where(name => name.StartsWith("Move "))); }
+        var ways = await Ways();
+        await Strike(window, (0x41, 0x1E, true), (0x41, 0x1E, false));
+        Must(ways == "Move left, Move right" && Nothing(), $"without a mouse it has a menu, and its keys stay here ({ways})");
+        Press(window, "Move left");
+        await Task.Delay(700);
+        ways = await Ways();
+        Must(Math.Abs(At() - 28) < 1 && ways == "Move right", $"to the start, and no further ({At():0}, {ways})");
+        Press(window, "Move right");
+        await Task.Delay(700);
+        Must(Math.Abs(At() - wide / 2) < 2 && !IsOpen(), $"and back to the middle ({At():0})");
+        await Strike(window, (0x41, 0x1E, true), (0x41, 0x1E, false));
+        Must(Heard().EndsWith("key 04 down held 0, key 04 up held 0"), "after that the keys go there again");
+
+        // Dragging something up there doesn't mean the bar.
+        await Mouse(window, wide / 4, high / 2, (0x2, 0));
+        await Mouse(window, wide / 4, 3);
+        await Task.Delay(500);
+        Must(!HasBar() && !Heard().Contains("up"), "no bar while a button is held");
+        await Mouse(window, wide / 4, high / 2, (0x4, 0));
+        Must(Heard() == "button 0 up x1 held 0", "which is let go there as ever");
+        // As when Windows takes the mouse away.
+        await Mouse(window, wide / 4, high / 2, (0x2, 0));
+        Find<SwapChainPanel>(window).Single().ReleasePointerCaptures();
+        await Task.Delay(300);
+        Must(Heard().EndsWith("release all"), "a button that Windows takes away doesn't stay pressed there");
+        await Mouse(window, wide / 4, high / 2, (0x4, 0));
+        Heard();
 
         await Mouse(window, wide / 4, 3);
         await Task.Delay(700);

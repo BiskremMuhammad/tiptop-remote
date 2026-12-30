@@ -206,6 +206,9 @@ impl SessionEvents for Quiet {
     fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
         Ok(())
     }
+    fn displays(&self, _: Vec<Display>) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
         Ok(())
     }

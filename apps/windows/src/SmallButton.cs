@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Shapes;
 
@@ -21,8 +22,8 @@ sealed partial class SmallButton : Button
     PressOrDrag? press;
     Windows.Foundation.Point start;
 
-    /// `place`: where it was last. `keep`: it was let go somewhere else.
-    public SmallButton(double place, Action pressed, Action<double> keep)
+    /// `place`: where it was last. `keep`: it was let go somewhere else. `menu`: its menu opens or closes.
+    public SmallButton(double place, Action pressed, Action<double> keep, Action<bool> menu)
     {
         (this.place, this.keep) = (place, keep);
         under = Ui.Lift(new Border(), down: 8, blur: 36);
@@ -30,6 +31,20 @@ sealed partial class SmallButton : Button
         Ui.Bare(this, new Grid { Children = { under, circle, sign, dot } }, () => { if (press is not { IsDrag: true }) pressed(); }, 0);
         (HorizontalContentAlignment, VerticalContentAlignment, HorizontalAlignment, VerticalAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch, HorizontalAlignment.Left, VerticalAlignment.Top);
         ToolTipService.SetToolTip(this, "Controls");
+        // Above it there is only the edge of the window.
+        ToolTipService.SetPlacement(this, PlacementMode.Bottom);
+        // For a screen reader and the keyboard. The mouse and a finger drag it.
+        ContextRequested += (_, e) =>
+        {
+            e.Handled = true;
+            if (e.TryGetPosition(this, out var _)) return;
+            menu(true);
+            (string, Action, bool)[] ways = [.. from way in new (string Name, int By)[] { ("Move left", -1), ("Move right", 1) }
+                let to = TopEdge.Next(this.place, way.By)
+                where to != null
+                select (way.Name, (Action)(() => Go(to.Value)), false)];
+            Ui.Menu(this, ways, closed: () => menu(false));
+        };
         // The button keeps these for itself.
         AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
@@ -62,6 +77,8 @@ sealed partial class SmallButton : Button
     public event Action? Stands;
 
     public void Fit(double width) { this.width = width; Stand(); }
+
+    void Go(double to) { place = to; keep(to); Stand(); }
 
     /// Let go, and it stays there.
     void LetGo()
@@ -109,9 +126,7 @@ sealed partial class SmallButton : Button
         {
             var now = GetBoundingRectangle();
             var scale = button.XamlRoot?.RasterizationScale ?? 1;
-            button.place = TopEdge.Step(TopEdge.Place(button.Middle + (x - now.X) / scale, button.Size, button.width));
-            button.keep(button.place);
-            button.Stand();
+            button.Go(TopEdge.Step(TopEdge.Place(button.Middle + (x - now.X) / scale, button.Size, button.width)));
         }
         public void Resize(double width, double height) { }
         public void Rotate(double degrees) { }

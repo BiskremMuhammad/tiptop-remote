@@ -16,6 +16,7 @@ mod decode;
 #[cfg(feature = "demo")]
 mod demo;
 mod discovery;
+mod displays;
 mod encode;
 pub(crate) mod files;
 mod gpu;
@@ -485,7 +486,7 @@ impl WindowsPc {
 /// Return quickly.
 #[uniffi::export(foreign)]
 pub trait ScreenEvents: Send + Sync {
-    /// The first picture is on the panel, or the first of a new size.
+    /// The first picture is on the panel, or the first of a new size or of another display. Then say where the pointer is.
     fn sized(&self, width: u32, height: u32) -> Result<(), PlatformError>;
     /// This PC can't show the pictures.
     fn failed(&self, why: String) -> Result<(), PlatformError>;
@@ -568,8 +569,11 @@ impl RemoteScreen {
                     || next(&session),
                     || session.restart_video(),
                     || session.show_only_h264(),
-                    |(width, height)| {
+                    |(width, height), display| {
                         session.shown();
+                        if let Some(display) = display {
+                            session.seen(display);
+                        }
                         let _ = events.sized(width, height);
                     },
                 );
@@ -673,13 +677,17 @@ impl RemoteScreen {
 
 fn next(session: &Session) -> Option<Coming> {
     let picture = session.next_picture()?;
-    let mut data = Vec::new();
+    let (display, mut data) = (picture.display, Vec::new());
     let format = picture.format.map(|format| {
         data = format.parameter_sets;
         (format.codec, format.width, format.height)
     });
     data.extend(session.read_picture()?);
-    Some(Coming { format, data })
+    Some(Coming {
+        format,
+        display,
+        data,
+    })
 }
 
 #[cfg(test)]

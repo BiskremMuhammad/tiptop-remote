@@ -89,7 +89,7 @@ sealed partial class SessionControls : Grid
         };
         var leave = Ui.Primary("Leave", session.Leave).With(across: HorizontalAlignment.Stretch);
         SetRow(leave, 1);
-        var inside = new Grid { Children = { above, leave } };
+        var inside = new Grid { Children = { Ui.Fades(above), leave } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
