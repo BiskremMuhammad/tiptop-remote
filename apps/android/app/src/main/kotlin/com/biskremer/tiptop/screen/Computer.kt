@@ -19,6 +19,8 @@ interface Computer {
         fun shown()
         /** All displays over there, the main one first. Never called when that computer knows only its main one. */
         fun displays(now: List<Display>)
+        /** Another display's first picture is ready. Returns once the old one is covered, or it would be seen in the old one's size. Not from the main thread. */
+        fun cover()
         /** The first picture of this display is on the screen. */
         fun sees(display: UInt)
         /** Something was typed and thrown away. See `typingWaits`. */

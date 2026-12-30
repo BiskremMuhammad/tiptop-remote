@@ -8,6 +8,8 @@ import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProgress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +30,8 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     var received: ((String) -> Unit)? = null
     /** Just before the screen goes, whoever or whatever ends it. */
     var closing: (() -> Unit)? = null
+    /** Covers the picture and then says so. */
+    var covering: ((done: () -> Unit) -> Unit)? = null
 
     private val slowness = Slowness()
     /** Of the newest answer, and when that came. */
@@ -78,6 +82,12 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     override fun size(width: Int, height: Int) = main { size = width to height }
     override fun shown() { if (!hasPicture) main { hasPicture = true } }
     override fun displays(now: List<Display>) = main { displays.listed(now) }
+    override fun cover() {
+        val done = CountDownLatch(1)
+        main { covering?.invoke(done::countDown) ?: done.countDown() }
+        // Behind another app nothing is drawn, and nobody sees it either.
+        done.await(300, TimeUnit.MILLISECONDS)
+    }
     override fun sees(display: UInt) = main { displays.sees(display) }
     override fun typedInVain() = main { displays.typedInVain() }
     override fun roundTrip(milliseconds: Double) { roundTrip = milliseconds; answered = SystemClock.elapsedRealtime() }

@@ -23,8 +23,8 @@ interface PictureDecoder : AutoCloseable {
     override fun close()
 }
 
-/** The phone's own video chip, drawing straight onto the screen. It keeps no pictures back: what comes out is shown at once. */
-class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> Unit, private val failed: () -> Unit) : PictureDecoder {
+/** The phone's own video chip, drawing straight onto the screen. It keeps no pictures back: what comes out is shown at once. `coming`: just before that. */
+class Decoder(format: PictureFormat, surface: Surface, private val coming: () -> Unit, private val shown: () -> Unit, private val failed: () -> Unit) : PictureDecoder {
     @Volatile override var hasFailed = false; private set
     private val room = LinkedBlockingQueue<Int>()
     private val thread = HandlerThread("tiptop-decoder", android.os.Process.THREAD_PRIORITY_DISPLAY).apply { start() }
@@ -46,7 +46,7 @@ class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> 
             codec.setCallback(object : MediaCodec.Callback() {
                 override fun onInputBufferAvailable(codec: MediaCodec, index: Int) { room.put(index) }
                 override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-                    try { codec.releaseOutputBuffer(index, true); shown() } catch (_: IllegalStateException) { fail() }
+                    try { coming(); codec.releaseOutputBuffer(index, true); shown() } catch (_: IllegalStateException) { fail() }
                 }
                 override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) { fail() }
                 override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {}

@@ -100,19 +100,32 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         val at = mouseAt
         focus = if (at == null) Point(0.5f, 0.5f) else viewport.fraction(at)
         if (at == null) pointer.toMiddle(viewport) else pointer.put(at, viewport)
+        coveredSince = null
         fadesSince = SystemClock.uptimeMillis()
         invalidate()
         computer.pointer(focus)
     }
     /** The new picture comes out of the dark. A copy of the old one would lie in the window, where screenshots could see it. */
     private var fadesSince: Long? = null
+    /** Dark since then, until the size of the new picture is known here. */
+    private var coveredSince: Long? = null
+    private fun cover(done: () -> Unit) {
+        coveredSince = SystemClock.uptimeMillis()
+        invalidate()
+        // It is drawn in the first frame, and on the screen by the third.
+        after(3, done)
+    }
+    private fun after(frames: Int, work: () -> Unit) { if (frames == 0) work() else postOnAnimation { after(frames - 1, work) } }
     private val dark = Paint().apply { color = 0xFF000000.toInt() }
     private fun drawFade(canvas: Canvas) {
-        val since = fadesSince ?: return
-        val part = (SystemClock.uptimeMillis() - since) / FADE
+        val now = SystemClock.uptimeMillis()
+        // Should the new picture not come after all, the old one is back.
+        coveredSince?.let { if (now - it > COVERED) { coveredSince = null; fadesSince = now } }
+        val part = if (coveredSince != null) 0f else (now - (fadesSince ?: return)) / FADE
         if (part >= 1) { fadesSince = null; return }
         dark.alpha = ((1 - part) * 255).roundToInt()
-        viewport.frame.let { canvas.drawRect(it.left, it.top, it.right, it.bottom, dark) }
+        // All of it, because the picture gets its new place a moment later.
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dark)
         postInvalidateOnAnimation()
     }
 
@@ -126,7 +139,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         viewport.frame.let { video.measure(MeasureSpec.makeMeasureSpec(it.width.roundToInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(it.height.roundToInt(), MeasureSpec.EXACTLY)) }
     }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start(); session.closing = ::hideKeyboard; devices.registerInputDeviceListener(unplugged, null) }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start(); session.closing = ::hideKeyboard; session.covering = ::cover; devices.registerInputDeviceListener(unplugged, null) }
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(holding)
@@ -135,6 +148,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         stopGliding()
         clipboard.stop()
         session.closing = null
+        session.covering = null
         devices.unregisterInputDeviceListener(unplugged)
         shortcuts.forget()
     }
@@ -637,6 +651,8 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         var showsInPictures = false
         /** In milliseconds, `quick`. */
         private const val FADE = 250f
+        /** At most, in milliseconds. */
+        private const val COVERED = 1000L
         /** One notch of a wheel. */
         private const val LINES = 3f
         private val OURS = setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_POWER)

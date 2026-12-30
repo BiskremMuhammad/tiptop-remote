@@ -49,13 +49,14 @@ class EngineComputerTest {
         } as SessionInterface
 
         private val listener = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Computer.Listener::class.java)) { _, method, others ->
+            if (method.name == "cover") told += "cover"
             if (method.name == "size") told += "size ${others[0]}"
             if (method.name.startsWith("sees")) told += "sees"
             if (method.name == "ended") { ends += others[0] as OpeningProblem; end.countDown() }
             null
         } as Computer.Listener
 
-        val computer = EngineComputer(session, EngineEvents {}, listener) { format, _, isShown, failed ->
+        val computer = EngineComputer(session, EngineEvents {}, listener) { format, _, isComing, isShown, failed ->
             made += format.codec
             val can = if (format.codec == "hevc") hevc else h264
             check(can != Can.Nothing) { "refused" }
@@ -63,7 +64,7 @@ class EngineComputerTest {
                 @Volatile override var hasFailed = false
                 override fun awaitRoom(milliseconds: Long) = if (hasFailed) null else 0
                 override fun feed(index: Int, picture: ByteArray): Boolean {
-                    if (can == Can.Show) { isShown(); shown.put(format.codec) } else { hasFailed = true; failed() }
+                    if (can == Can.Show) { isComing(); isShown(); shown.put(format.codec) } else { hasFailed = true; failed() }
                     return true
                 }
                 override fun close() { hasFailed = true }
@@ -135,7 +136,7 @@ class EngineComputerTest {
         pair.made.clear()
         pair.send(true, 2u, 1920u)
         pair.sees("h264")
-        assertEquals(listOf("seen", "size 1920", "sees"), pair.told.toList())
+        assertEquals(listOf("cover", "seen", "size 1920", "sees"), pair.told.toList())
         assertEquals(1, pair.made.size)
         pair.computer.leave()
     }
@@ -150,12 +151,12 @@ class EngineComputerTest {
         pair.made.clear()
         pair.send(true, 1u, saysFormat = false)
         pair.sees("h264")
-        assertEquals(listOf("seen", "size 5120", "sees"), pair.told.toList())
+        assertEquals(listOf("cover", "seen", "size 5120", "sees"), pair.told.toList())
         // The next ones go on in the same decoder, and nothing is asked for twice.
         pair.send(false, 1u)
         pair.sees("h264")
         assertEquals(1, pair.made.size)
-        assertEquals(listOf("seen", "size 5120", "sees"), pair.told.toList())
+        assertEquals(listOf("cover", "seen", "size 5120", "sees"), pair.told.toList())
         pair.computer.leave()
     }
 }

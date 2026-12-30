@@ -62,7 +62,10 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
             if (asked != id) return@thread
             // The last one can't be shown.
             if (id == ALL.last().id) { asked = display; listener.displays(ALL.take(displays)); return@thread }
+            // In the same order as with a real computer: its first picture is there before its size is told.
+            listener.cover()
             display = id
+            Thread.sleep(100)
             tellSize()
             listener.sees(id)
         }

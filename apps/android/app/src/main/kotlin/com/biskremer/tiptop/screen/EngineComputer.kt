@@ -38,7 +38,7 @@ class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
 /** An open computer: the engine's session on one side, the decoder on the other. */
 class EngineComputer(
     private val session: SessionInterface, events: EngineEvents, override val listener: Computer.Listener,
-    private val make: (PictureFormat, Surface, shown: () -> Unit, failed: () -> Unit) -> PictureDecoder = ::Decoder,
+    private val make: (PictureFormat, Surface, coming: () -> Unit, shown: () -> Unit, failed: () -> Unit) -> PictureDecoder = ::Decoder,
 ) : Computer {
     override val key = session.host().key
     override val name = session.host().name
@@ -119,6 +119,7 @@ class EngineComputer(
         val isChange = display != null && seen != null && display != seen
         if (!isChange) listener.size(format.width.toInt(), format.height.toInt())
         val isHevc = isHevc
+        val coming = { if (isChange && display != seen) listener.cover() }
         val shown = {
             if (display != null && display != seen) {
                 seen = display
@@ -132,7 +133,7 @@ class EngineComputer(
             listener.shown()
         }
         // On a still screen no other picture comes by itself, and only with one does the failure count.
-        try { decoder = make(format, surface, shown) { session.restartVideo() } } catch (error: Exception) { if (isHevc) onlyH264() else throw error }
+        try { decoder = make(format, surface, coming, shown) { session.restartVideo() } } catch (error: Exception) { if (isHevc) onlyH264() else throw error }
     }
 
     /** The same rule as in the Windows viewer. Each try takes a whole picture, which can be long on a slow network, and an HEVC that
