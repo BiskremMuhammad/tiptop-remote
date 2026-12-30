@@ -21,6 +21,8 @@ class Settings(context: Context, name: String = "settings") {
     var homeIsList by flag("homeIsList", false)
     /** "Not now" on the first page. */
     var skippedWelcome by flag("skippedWelcome", false)
+    /** How to use fingers on another computer was shown once. */
+    var sawTouchTips by flag("sawTouchTips", false)
     /** Zero is never. That is only about a computer that is open in front: when the app is left, it closes at once. */
     var idleMinutes by number("idleMinutes", 0)
 
