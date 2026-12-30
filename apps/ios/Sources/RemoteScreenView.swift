@@ -46,6 +46,7 @@ final class RemoteScreenView: UIView {
         layer.addSublayer(video)
         layer.addSublayer(arrow)
         typing.keys = keys
+        keys.interrupts = { [weak self] in self?.typing.interrupt() }
         addSubview(typing)
         addMouse()
         isAccessibilityElement = true
@@ -69,13 +70,14 @@ final class RemoteScreenView: UIView {
         stopGliding()
         stopPushing()
         holding?.invalidate()
+        typing.forget()
         buttons.forget()
         keys.releaseAll()
         typing.resignFirstResponder()
         resignFirstResponder()
     }
 
-    @objc private func lookedAway() { buttons.forget(); keys.releaseAll() }
+    @objc private func lookedAway() { typing.forget(); buttons.forget(); keys.releaseAll() }
 
     // MARK: The picture
 
@@ -424,6 +426,7 @@ final class RemoteScreenView: UIView {
     private func press(_ button: Int, down: Bool, at place: CGPoint, clicks: Int) {
         guard buttons.passes(button, down: down, isCovered: cover != .none) else { return }
         focus = viewport.fraction(place)
+        if down { typing.interrupt() }
         try? channel.send(.button, json: Button(x: focus.x, y: focus.y, button: button, down: down, clicks: max(1, clicks), modifiers: keys.modifiers))
         if !down { keys.letGo() }
     }
@@ -475,7 +478,12 @@ final class RemoteScreenView: UIView {
     }
 
     /// Shows or hides the on-screen keyboard.
-    func setTyping(_ on: Bool) { wantsTyping = on; takeKeys() }
+    func setTyping(_ on: Bool) {
+        // What was said is still meant for the other computer.
+        if !on, cover == .none { typing.interrupt() }
+        wantsTyping = on
+        takeKeys()
+    }
 
     // What a connected keyboard calls its keys is what the protocol calls them.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -544,39 +552,6 @@ final class RemoteScreenView: UIView {
         clipboard?.send(text)
         keys.paste()
     }
-}
-
-/// Brings up the on-screen keyboard. Nothing typed is kept, corrected or suggested.
-private final class TypingView: UIView, UIKeyInput, ClosesKeyboard {
-    weak var keys: KeySender?
-    /// The screen gets the keys back, for a connected keyboard.
-    func closeKeyboard() { superview?.becomeFirstResponder() }
-
-    override var canBecomeFirstResponder: Bool { true }
-    let hasText = true   // so the delete key always works
-    func insertText(_ text: String) { keys?.type(text) }
-    func deleteBackward() { keys?.tap(0x2A) }
-
-    var keyboardType = UIKeyboardType.default   // every language
-    var autocorrectionType = UITextAutocorrectionType.no
-    var autocapitalizationType = UITextAutocapitalizationType.none
-    var spellCheckingType = UITextSpellCheckingType.no
-    var smartQuotesType = UITextSmartQuotesType.no
-    var smartDashesType = UITextSmartDashesType.no
-    var smartInsertDeleteType = UITextSmartInsertDeleteType.no
-    var inlinePredictionType = UITextInlinePredictionType.no
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        inputAssistantItem.leadingBarButtonGroups = []
-        inputAssistantItem.trailingBarButtonGroups = []
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    // A connected keyboard sends keys, not text.
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) { next?.pressesBegan(presses, with: event) }
-    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { next?.pressesEnded(presses, with: event) }
-    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { next?.pressesCancelled(presses, with: event) }
 }
 
 struct RemoteScreen: UIViewRepresentable {

@@ -77,6 +77,7 @@ What this doesn't cover is a device of yours that somebody has taken over. If yo
 | Know the phone's own passcode | **Not stopped.** The system accepts it in place of the biometric, as you decided. Remove a lost device from another one |
 | Walk up to a computer you opened from afar, after you left it | A Mac locks again if its screen was locked when you opened it, or at any moment while you were inside. **Not stopped** if it never was locked, while you are inside, for up to 20 seconds after a line broke, when Tiptop is killed there, or when the system doesn't take the lock: after 10 tries the screen stays open, when quitting after 5 seconds. **Not stopped** on Windows: a PC that is unlocked when you leave stays so. A locked one can't be unlocked through Tiptop at all |
 | Turn on hosting, add a device or change the PIN on an unlocked computer | Each asks for the owner |
+| Find out later what was typed or dictated on a phone or tablet | iPhone and iPad: only what is being written right now is kept, in memory. A typed word is gone when it ends, or with the next key or click, and at most 60 characters are kept. Dictated words are gone soon after the dictation ends, or after a minute of silence. Leaving, a card, the lock or another app in front throw away what wasn’t sent, and nothing is logged. **Not stopped:** the keyboard belongs to the system, and depending on language and settings Apple may get what is spoken |
 
 ### A device on your list that was taken over
 | Attack | What stops it |
