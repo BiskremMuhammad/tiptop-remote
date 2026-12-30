@@ -120,6 +120,8 @@ fresh(page=PAGE + '<A HREF="//example.com/x">x</A>'); tries("a link without http
 fresh(page=PAGE + '<a href="/win">x</a>'); tries("a page of ours that leads elsewhere", LINK)
 fresh(page=PAGE + '<a href="https://github.com/we/app.evil/x">x</a>'); tries("somebody else's source", LINK)
 fresh(page=PAGE + '<base href="https://example.com/">'); tries("all links moved elsewhere", LINK)
+fresh(page=PAGE + '<form action="/privacy"><button formaction="https://example.com/x">x</button></form>'); tries("a button that leads elsewhere", LINK)
+fresh(page=PAGE + '<META HTTP-EQUIV="Refresh" CONTENT="0; url=https://example.com/x">'); tries("the page goes on by itself", LINK)
 fresh(down=["/"]); tries("no front page: red, and no issue", red=True)
 fresh(down=["/mac"]); tries("the website doesn't answer: red, and no issue", red=True)
 fresh(mac="https://example.com/x"); look(); world.update(mac=FILE + "mac%2Fv2/New.dmg", down=["/repos/we/app/commits/main"]); tries("while it can't look at all, it closes nothing", MAC, red=True)
