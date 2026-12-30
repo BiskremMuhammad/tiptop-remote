@@ -1,9 +1,11 @@
 name: Release
-# A dry run, started by hand: builds all four apps under one version, looks at them, and prints what a release would do next. Nothing is signed
-# or sent: there is no step that could, and no key. The apps in it are only kept for three days. They know the real server, but Android gets no
-# notifications and Windows no Google sign-in yet.
+# After each push to main: builds all four apps under one version, looks at them, and proves where they come from. Nothing is signed or sent here:
+# there is no step that could, and no key. The Mac app is taken from here and signed on a Mac of the owner's. The other three are a dry
+# run: they are only kept for three days, and Android gets no notifications and Windows no Google sign-in yet. By hand, it is a dry run for all four.
 # No cache anywhere: what goes into a release is made new each time.
-on: workflow_dispatch
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
 permissions: { contents: read }
 # One at a time. While one runs, only the newest waits.
 concurrency: { group: release, cancel-in-progress: false }
@@ -122,7 +124,7 @@ jobs:
             echo "$app=$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")" | tee -a "$GITHUB_OUTPUT"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: dry-run-mac, path: out/mac.zip, if-no-files-found: error, retention-days: 3 }
+        with: { name: mac, path: out/mac.zip, if-no-files-found: error, retention-days: 14 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: dry-run-ios, path: out/ios.zip, if-no-files-found: error, retention-days: 3 }
   apple-2:
@@ -246,7 +248,7 @@ jobs:
       WINDOWS: ${{ needs.windows.outputs.sum }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { pattern: dry-run-*, merge-multiple: true, path: made }
+        with: { merge-multiple: true, path: made }
       - name: The files are the ones that were built
         run: |
           cd made
@@ -256,7 +258,7 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-path: "made/*" }
 
-  # Where signing will be, with only finished files. Nothing from the source is fetched or run here, and what happens stands in this file.
+  # Where signing for the stores will be, with only finished files. Nothing from the source is fetched or run here, and what happens stands in this file.
   next:
     needs: [number, apple, apple-2, apple-3, android, windows, together, proof]
     if: ${{ !cancelled() && needs.proof.result == 'success' }}
@@ -273,22 +275,20 @@ jobs:
       WINDOWS: ${{ needs.windows.outputs.sum }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { pattern: dry-run-*, merge-multiple: true, path: made }
+        with: { merge-multiple: true, path: made }
       - name: The files are the ones that were built
         run: |
           cd made
           for sum in "$MAC" "$IOS" "$ANDROID" "$WINDOWS"; do [[ $sum =~ ^[0-9a-f]{64}$ ]] || { echo "A build job didn't report its file."; exit 1; }; done
           printf '%s  %s\n' "$MAC" mac.zip "$IOS" ios.zip "$ANDROID" android.aab "$WINDOWS" windows.msix | sha256sum --check --strict
           [ "$(find . -type f | wc -l)" -eq 4 ] || { echo "There are other files too."; exit 1; }
-      - name: What a release would do now
+      - name: What happens with them
         run: |
           {
             echo "### $VERSION, build $BUILD: all four are tested, built and have the same version"
-            [ "$RELEASE" = yes ] || echo "Nothing in the apps changed since the last release, so a real run would have stopped at the start."
-            echo "- iPhone: sign it, and send it to TestFlight, only for the group inside the team"
-            echo "- Android: sign it, and send it to the internal test track"
-            echo "- Mac: wait. Signing, Apple's scan and publishing happen outside GitHub, by hand"
-            echo "- Windows: wait. The package is uploaded by hand"
+            [ "$RELEASE" = yes ] || echo "Nothing in the apps changed since the last release, so nobody needs this one."
+            if [ "$GITHUB_EVENT_NAME" = push ]; then echo "- Mac: the signer takes it from here"; else echo "- Mac: nothing, the signer takes only what a push made"; fi
+            echo "- iPhone, Android, Windows: nothing. They go to the stores by hand"
             echo
-            echo "This was a dry run. Nothing was signed or sent."
+            echo "Nothing was signed or sent here."
           } | tee -a "$GITHUB_STEP_SUMMARY"
