@@ -24,6 +24,7 @@
     <Compile Include="../src/Row.cs" />
     <Compile Include="../src/Slowness.cs" />
     <Compile Include="../src/StartingOwn.cs" />
+    <Compile Include="../src/WaitingVersion.cs" />
     <Compile Include="../src/WaysToSignIn.cs" />
     <Compile Include="../src/Zooming.cs" />
     <Compile Include="../src/Fingers.cs" />
