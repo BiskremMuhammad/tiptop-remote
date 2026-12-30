@@ -141,7 +141,7 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | 34 scroll | viewer | `dx`, `dy`, `precise` (pixels, else lines), `modifiers`, and optional `display` as in pointer |
 | 35 key | viewer | `usage` (USB HID page 7), `down`, `isRepeat`, `modifiers` |
 | 36 releaseAll | viewer | empty. Release every held key and button |
-| 37 clipboard | both | `text`, at most 1,000,000 bytes. Never sent for items marked concealed by password managers |
+| 37 clipboard | both | `text`, at most 1,000,000 bytes. Never sent for items marked concealed by password managers. While its screen is locked, the host sends nothing that is newly copied, also not later. That holds for copied files too |
 | 38 text | viewer | `text`, at most 4,096 bytes. The host types exactly these characters, whatever its own keyboard language is. See below |
 | 48 ping, 49 pong | viewer, host | any bytes, echoed |
 | 64 filesCopied | host | `id`, `count`, `name` (of the first). Files were copied on the host. `count` 0: no longer |
