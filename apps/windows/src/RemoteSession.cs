@@ -30,6 +30,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     public double Late;
 #endif
     bool isOver;
+    public bool IsOver => isOver;
 
     public RemoteSession(DispatcherQueue queue, Session session, string name, Settings settings, Viewer.Listener events) : base(queue)
     {
@@ -109,6 +110,9 @@ sealed class RemoteSession : Observable, ScreenEvents
     /// The place on the other computer's screen that is drawn here.
     public (double X, double Y) Spot(double x, double y) => screen != null && !isOver && screen.Spot(x, y) is var spot ? (spot.X, spot.Y) : (0, 0);
 
+    /// The way back: where such a place is drawn.
+    public (double X, double Y) Point(double x, double y) => screen != null && !isOver && screen.Point(x, y) is var point ? (point.X, point.Y) : (0, 0);
+
     /// As they are printed, whatever Alt works as. Windows itself doesn't know, because these keys go to the other computer.
     public bool HoldsZoomKeys => screen?.IsZoomHeld() ?? false;
     public bool HoldsControl => (Modifiers & 2) != 0;
@@ -132,8 +136,17 @@ sealed class RemoteSession : Observable, ScreenEvents
         screen?.TakeKeys(on);
     }
 
-    public bool SawTips => settings.SawZoomTips;
-    public void TipsSeen() { if (settings.SawZoomTips) return; settings.SawZoomTips = true; settings.Save(); }
+    public bool SawTips(TipsKind kind) => kind switch { TipsKind.Touch => settings.SawTouchTips, TipsKind.Mouse => settings.SawMouseTips, _ => settings.SawZoomTips };
+    public void TipsSeen(TipsKind kind)
+    {
+        if (SawTips(kind)) return;
+        if (kind == TipsKind.Touch) settings.SawTouchTips = true;
+        else if (kind == TipsKind.Mouse) settings.SawMouseTips = true;
+        else settings.SawZoomTips = true;
+        settings.Save();
+    }
+
+    public bool TouchIsMouse { get => settings.TouchIsMouse; set { if (settings.TouchIsMouse == value) return; settings.TouchIsMouse = value; settings.Save(); } }
 
     public bool AltIsCommand => settings.AltIsCommand;
     /// The same as in Settings, and at once.

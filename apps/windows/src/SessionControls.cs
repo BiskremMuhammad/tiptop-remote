@@ -15,7 +15,7 @@ namespace Tiptop;
 sealed partial class SessionControls : Grid
 {
     /// 8 below the bar, and the width for a mouse.
-    const double Top = 56, Wide = 300, Around = 16, Step = 32;
+    const double Top = 56, Around = 16;
     readonly RemoteSession session;
     readonly MainWindow window;
     readonly Grid place;
@@ -26,15 +26,17 @@ sealed partial class SessionControls : Grid
 
     /// `chooses`: they want to pick files. Both that and getting files close the panel first. `byKeyboard`: "Leave" has the keyboard and its ring
     /// from the start, so Enter leaves. `zoom` brings the picture that close. `shows`: they want the tips, and those close the panel.
-    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, Action close, Action chooses, Action<double> zoom, Action shows)
+    /// `byFinger`: a finger opened it, and needs more room.
+    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, bool byFinger, Action close, Action chooses, Action<double> zoom, Action shows)
     {
         (this.session, this.window) = (session, window);
         // Side by side, two long words would be cut in large text.
         var isLarge = Theme.TextScale > 1.3;
-        send = new(isLarge, chooses);
-        get = new(isLarge, () => { close(); session.Files.Get(); });
-        full = new(isLarge, window.ToggleFullScreen);
-        tips = new(isLarge, shows);
+        var (wide, line, step) = byFinger ? (320.0, 52.0, 44.0) : (300.0, 44.0, 32.0);
+        send = new(isLarge, wide, chooses);
+        get = new(isLarge, wide, () => { close(); session.Files.Get(); });
+        full = new(isLarge, wide, window.ToggleFullScreen);
+        tips = new(isLarge, wide, shows);
 
         void To(double? to)
         {
@@ -46,7 +48,7 @@ sealed partial class SessionControls : Grid
         Button Small(string glyph, string spoken, Func<double, double?> next)
         {
             var button = Ui.Bare(Ui.Glyph(glyph, 12, Theme.Text), () => To(next(session.Zoom)), Theme.Corner.Field).Named(spoken);
-            (button.Background, button.Width, button.Height) = (Theme.Fill, Step, Step);
+            (button.Background, button.Width, button.Height) = (Theme.Fill, step, step);
             Ui.Sinks(button);
             void Dim() => button.Opacity = button.IsEnabled ? 1 : 0.35;
             button.IsEnabledChanged += (_, _) => Dim();
@@ -56,22 +58,24 @@ sealed partial class SessionControls : Grid
         }
         (further, closer, number) = (Small("\uE738", "Zoom out", ZoomSteps.Further), Small("\uE710", "Zoom in", ZoomSteps.Closer), new ZoomNumber { Set = value => To(value) });
         Ui.Bare(number, Ui.Line("", Theme.Body, null, FontWeights.Medium), () => To(1), Theme.Corner.Field);
-        (number.MinWidth, number.MinHeight) = (66, Step);
+        (number.MinWidth, number.MinHeight) = (66, step);
         var zoomName = Ui.Line("Zoom", Theme.Body, null, FontWeights.Medium);
-        var zoomRow = Ui.Sides(zoomName, Ui.Across(0, further, number, closer).With(down: VerticalAlignment.Center), 8, 44);
+        var zoomRow = Ui.Sides(zoomName, Ui.Across(0, further, number, closer).With(down: VerticalAlignment.Center), 8, line);
 
         const string command = "Alt works as Command";
         var name = Ui.Text(command, Theme.Body, null, FontWeights.Medium);
         (name.TextAlignment, name.HorizontalAlignment, name.VerticalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left, VerticalAlignment.Center);
         name.Margin = new Thickness(0, 8, 0, 8);
-        var row = Ui.Sides(name, Ui.Switch(command, session.AltIsCommand, session.SetAltIsCommand), 8, 44);
+        var row = Ui.Sides(name, Ui.Switch(command, session.AltIsCommand, session.SetAltIsCommand), 8, line);
+
+        var hands = SessionView.HasTouch ? Hands(line - 14) : null;
 
         var tiles = new Grid { RowSpacing = 8, ColumnSpacing = 8, Margin = new Thickness(0, 12, 0, 12) };
         for (var i = 0; i < (isLarge ? 1 : 2); i++) tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         for (var i = 0; i < (isLarge ? 4 : 2); i++) tiles.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        foreach (var (tile, line, column) in ((Tile, int, int)[])[(send, 0, 0), (get, isLarge ? 1 : 0, isLarge ? 0 : 1), (full, isLarge ? 2 : 1, 0), (tips, isLarge ? 3 : 1, isLarge ? 0 : 1)])
+        foreach (var (tile, down, column) in ((Tile, int, int)[])[(send, 0, 0), (get, isLarge ? 1 : 0, isLarge ? 0 : 1), (full, isLarge ? 2 : 1, 0), (tips, isLarge ? 3 : 1, isLarge ? 0 : 1)])
         {
-            SetRow(tile.Button, line);
+            SetRow(tile.Button, down);
             SetColumn(tile.Button, column);
             tiles.Children.Add(tile.Button);
         }
@@ -80,7 +84,7 @@ sealed partial class SessionControls : Grid
         const double ring = 6;
         var above = new ScrollViewer
         {
-            Content = Ui.Column(0, zoomRow, Ui.Rule(), row, Ui.Rule(), tiles).With(new Thickness(ring, 0, ring, 0)), Margin = new Thickness(-ring, -8, -ring, 0),
+            Content = Ui.Column(0, hands, hands == null ? null : Ui.Rule(), zoomRow, Ui.Rule(), row, Ui.Rule(), tiles).With(new Thickness(ring, 0, ring, 0)), Margin = new Thickness(-ring, -8, -ring, 0),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false,
         };
         var leave = Ui.Primary("Leave", session.Leave).With(across: HorizontalAlignment.Stretch);
@@ -95,7 +99,7 @@ sealed partial class SessionControls : Grid
             Padding = new Thickness(Around), Child = inside,
         };
         place = Ui.Lift(panel).With(across: HorizontalAlignment.Right, down: VerticalAlignment.Top);
-        place.Width = Wide;
+        place.Width = wide;
 
         var beside = new Border { Background = Theme.Clear };
         // Not before the button is up again, or its release would be the other computer's.
@@ -116,6 +120,15 @@ sealed partial class SessionControls : Grid
         Unloaded += (_, _) => session.Files.Changed -= Refresh;
         SizeChanged += (_, _) => Fit();
         Refresh();
+    }
+
+    /// What a finger on the picture is.
+    StackPanel Hands(double height)
+    {
+        var note = Ui.Text("", Theme.Small, Theme.Soft);
+        void Say() => note.Text = session.TouchIsMouse ? "Your finger moves the pointer" : "Tap where you want to click";
+        Say();
+        return Ui.Column(8, Ui.Choice("Fingers", [(false, "Touch"), (true, "Mouse")], session.TouchIsMouse, on => { session.TouchIsMouse = on; Say(); }, wide: height), note).With(new Thickness(0, 8, 0, 12));
     }
 
     /// False once it is on its way out, and the keyboard may leave.
@@ -158,10 +171,10 @@ sealed partial class SessionControls : Grid
         readonly TextBlock title = Ui.Text("", Theme.Small, null, FontWeights.Medium), note = Ui.Text("", Theme.Small, Theme.Soft);
         readonly double room;
 
-        public Tile(bool isLarge, Action pressed)
+        public Tile(bool isLarge, double wide, Action pressed)
         {
             const double inside = 8;
-            room = (isLarge ? Wide - 2 * Around - 2 : (Wide - 2 * Around - 2 - 8) / 2) - 2 * inside;
+            room = (isLarge ? wide - 2 * Around - 2 : (wide - 2 * Around - 2 - 8) / 2) - 2 * inside;
             // Names of computers may take two lines in large text.
             (note.TextWrapping, note.MaxLines, note.TextTrimming) = (isLarge ? TextWrapping.Wrap : TextWrapping.NoWrap, isLarge ? 2 : 1, TextTrimming.CharacterEllipsis);
             Button = Ui.Bare(Ui.Column(4, sign, title, note), pressed, Theme.Corner.Field);

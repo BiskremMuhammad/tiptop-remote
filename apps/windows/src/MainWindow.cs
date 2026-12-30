@@ -70,6 +70,9 @@ sealed partial class MainWindow : Window
         root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => Front.Touched()), true);
         // When the window comes up, Windows puts the keyboard on something and may draw the ring there. It belongs to whoever uses the keyboard.
         root.PreviewKeyDown += (_, _) => UsesKeyboard = true;
+        root.PointerEntered += Look;
+        root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(Look), true);
+        void Look(object _, PointerRoutedEventArgs e) => UsesFingers = e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch;
         root.GotFocus += (_, e) => { if (!UsesKeyboard && e.OriginalSource is Control { FocusState: FocusState.Keyboard } marked) marked.Focus(FocusState.Pointer); };
 
         root.Background = Theme.Base;
@@ -137,6 +140,12 @@ sealed partial class MainWindow : Window
 
     /// A key was pressed in this window since the app started.
     public bool UsesKeyboard;
+    /// The last press in this window was a finger's, not that of a mouse or a pen.
+#if DEMO
+    public bool UsesFingers { get => field || Demo.IsOn && Demo.Has("--fingers"); private set; }
+#else
+    public bool UsesFingers { get; private set; }
+#endif
     public bool IsSigningIn => isSigningIn;
     public void SignIn() { isSigningIn = true; Layout(); }
 

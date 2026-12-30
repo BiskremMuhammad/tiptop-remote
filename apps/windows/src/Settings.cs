@@ -14,8 +14,12 @@ sealed class Settings
     public bool HomeIsList { get; set; }
     public bool ShareClipboard { get; set; } = true;
     public bool AltIsCommand { get; set; }
-    /// Closed the tips about zoom once. Until then they come over the first picture.
+    /// A finger on another computer's picture moves a pointer, instead of being on what it means.
+    public bool TouchIsMouse { get; set; }
+    /// Closed these tips once. Until then they come over the first picture, those about fingers with the first finger.
     public bool SawZoomTips { get; set; }
+    public bool SawTouchTips { get; set; }
+    public bool SawMouseTips { get; set; }
     /// Minutes, or 0 for never.
     [JsonPropertyName("CloseAfter")] public int IdleMinutes { get; set; }
     /// The name it had when 15 was the default. That one was saved for everybody, so it isn't anybody's choice. Only read, never written.

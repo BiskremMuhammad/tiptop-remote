@@ -354,10 +354,10 @@ static class Ui
         </Border>
         """));
 
-    /// A few words side by side; one is chosen.
-    public static FrameworkElement Choice<T>(string name, (T Value, string Text)[] options, T chosen, Action<T> set)
+    /// A few words side by side; one is chosen. `wide`: as high as this, and all of the width, in equal parts.
+    public static FrameworkElement Choice<T>(string name, (T Value, string Text)[] options, T chosen, Action<T> set, double? wide = null)
     {
-        var row = Across(0);
+        Panel row = wide == null ? Across(0) : new Grid();
         var group = Guid.NewGuid().ToString();
         foreach (var (value, text) in options)
         {
@@ -371,9 +371,15 @@ static class Ui
             option.Checked += (_, _) => { Show(); set(value); };
             option.Unchecked += (_, _) => Show();
             Show();
+            if (row is Grid grid)
+            {
+                (option.Height, option.HorizontalAlignment) = (wide!.Value, HorizontalAlignment.Stretch);
+                Grid.SetColumn(option, grid.ColumnDefinitions.Count);
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
             row.Children.Add(option);
         }
-        return new Border { Background = Theme.Fill, CornerRadius = new CornerRadius(13), Padding = new Thickness(3), Child = row, VerticalAlignment = VerticalAlignment.Center }.Named(name);
+        return new Border { Background = Theme.Fill, CornerRadius = new CornerRadius(wide == null ? 13 : 14), Padding = new Thickness(wide == null ? 3 : 4), Child = row, VerticalAlignment = VerticalAlignment.Center }.Named(name);
     }
 
     static readonly Lazy<ControlTemplate> tile = new(() => Template("RadioButton", """<ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />"""));
