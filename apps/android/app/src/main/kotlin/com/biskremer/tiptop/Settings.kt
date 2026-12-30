@@ -17,6 +17,8 @@ class Settings(context: Context, name: String = "settings") {
     var appearance by text("appearance", "auto")
     var sharesClipboard by flag("shareClipboard", true)
     var altIsCommand by flag("altIsCommand", false)
+    /** The key that is Tiptop's own over an open computer: "alt", "ctrl" or "off". Empty: nobody chose one. */
+    var ownKey by text("ownKey", "")
     /** The home screen shows the computers as a list. */
     var homeIsList by flag("homeIsList", false)
     /** "Not now" on the first page. */
