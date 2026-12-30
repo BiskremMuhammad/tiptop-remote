@@ -1413,9 +1413,10 @@ async fn a_refusal_that_nobody_knows_changes_nothing() {
     server.network.refuses_looks.store(true, Ordering::SeqCst);
     let before = looks();
     pc.account.look_again();
-    tokio::time::sleep(Duration::from_secs(7)).await;
+    // The second one comes after 4 to 6 seconds. Without the good look it would be 16. One more may be a hint of before.
+    tokio::time::sleep(Duration::from_secs(10)).await;
     let refused = looks() - before;
-    assert_eq!(refused, 2, "the second look comes after 4 seconds");
+    assert!((2..=3).contains(&refused), "it looked {refused} times");
     server.network.refuses_looks.store(false, Ordering::SeqCst);
     // Everything is refused: the new token, the live connection and the relay.
     server.says(Some("403 Forbidden"));
@@ -1426,6 +1427,37 @@ async fn a_refusal_that_nobody_knows_changes_nothing() {
     server.says(None);
     until("it is back", || pc.state().is_connected).await;
     is_as_before("back");
+}
+
+/// The next look by itself is the one that finds out that the server works again. A hint or a tap mustn't push it away.
+#[tokio::test(flavor = "multi_thread")]
+async fn asking_in_between_does_not_make_the_wait_longer() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Mac").await;
+    until("it connects", || mac.state().is_connected).await;
+    let looks = || {
+        let heard = server.network.heard.lock().unwrap();
+        (heard.iter())
+            .filter(|(line, _)| line.starts_with("GET /v1/entries"))
+            .count()
+    };
+    server.network.refuses_looks.store(true, Ordering::SeqCst);
+    let began = Instant::now();
+    for _ in 0..4 {
+        let before = looks();
+        mac.account.look_again();
+        until("it looks at once", || looks() > before).await;
+        // Its answer arrives, so the next one isn't the same look.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let before = looks();
+    until("it looks by itself", || looks() > before).await;
+    // 4 seconds, and up to 2 until it asks itself again. If all of them counted, it would be 32.
+    let waited = began.elapsed();
+    assert!(
+        (4..12).contains(&waited.as_secs()),
+        "it waited for {waited:?}"
+    );
 }
 
 /// The same while a new device waits to be added. The request and its code stay, and it can still be added.

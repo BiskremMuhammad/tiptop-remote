@@ -22,6 +22,13 @@ fn pause_after(refusals: u32) -> Duration {
     }
 }
 
+impl State {
+    /// Whether the wait after the last refused look is over.
+    fn may_look(&self) -> bool {
+        (self.refused_at).is_none_or(|at| at.elapsed() >= pause_after(self.refused_looks))
+    }
+}
+
 impl Inner {
     pub(super) fn connect(self: &Arc<Self>, state: &mut State) {
         if state.is_paused || state.connection.is_some() {
@@ -106,8 +113,7 @@ impl Inner {
                 _ = looks.tick(), if greeted => {
                     let is_due = self.change(era, |state| {
                         let is_waiting = state.is_behind || state.joining.is_some() || !state.held.is_empty() || state.request.is_some();
-                        let may_look = state.refused_at.is_none_or(|at| at.elapsed() >= pause_after(state.refused_looks));
-                        Ok(is_waiting && may_look)
+                        Ok(is_waiting && state.may_look())
                     })?;
                     if is_due || looked.elapsed() > LOOK_ANYWAY {
                         looked = Instant::now();
@@ -211,10 +217,13 @@ impl Inner {
             );
             let _ = self.change(era, |state| {
                 state.is_behind = is_passing;
-                (state.refused_looks, state.refused_at) = match is_refused {
-                    true => (state.refused_looks.saturating_add(1), Some(Instant::now())),
-                    false => (0, None),
-                };
+                if !is_refused {
+                    (state.refused_looks, state.refused_at) = (0, None);
+                } else if state.may_look() {
+                    state.refused_looks = state.refused_looks.saturating_add(1);
+                    state.refused_at = Some(Instant::now());
+                }
+                // Otherwise something asked for this one in between, and the next one comes when it would have come anyway.
                 Ok(())
             });
             match result {
