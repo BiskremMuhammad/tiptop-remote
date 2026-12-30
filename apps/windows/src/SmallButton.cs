@@ -30,8 +30,7 @@ sealed partial class SmallButton : Button
         // Without round corners of its own: those would cut off the dot and the shadow.
         Ui.Bare(this, new Grid { Children = { under, circle, sign, dot } }, () => { if (press is not { IsDrag: true }) pressed(); }, 0);
         (HorizontalContentAlignment, VerticalContentAlignment, HorizontalAlignment, VerticalAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch, HorizontalAlignment.Left, VerticalAlignment.Top);
-        ToolTipService.SetToolTip(this, "Controls");
-        // Above it there is only the edge of the window.
+        // Its tooltip. Above it there is only the edge of the window.
         ToolTipService.SetPlacement(this, PlacementMode.Bottom);
         // For a screen reader and the keyboard. The mouse and a finger drag it.
         ContextRequested += (_, e) =>

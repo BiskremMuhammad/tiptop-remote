@@ -60,7 +60,7 @@ use crate::{
     },
 };
 use discovery::Browser;
-use keyboard::{KeyboardHook, Pressed};
+use keyboard::{KeyboardHook, OwnKey, Pressed};
 use keys::{CHIP, DeviceKey, SealedFiles, ViewerKey};
 use screen::{Coming, Glass, Shape};
 
@@ -483,6 +483,13 @@ impl WindowsPc {
     }
 }
 
+/// The key for shortcuts as long as nobody chose one: the right Alt, or the right Ctrl if the keyboard that types into `window` now writes
+/// characters with the right Alt.
+#[uniffi::export]
+pub fn shortcut_key_without_choice(window: i64) -> OwnKey {
+    KeyboardHook::own_key_without_choice(window as isize)
+}
+
 /// Return quickly.
 #[uniffi::export(foreign)]
 pub trait ScreenEvents: Send + Sync {
@@ -492,6 +499,11 @@ pub trait ScreenEvents: Send + Sync {
     fn failed(&self, why: String) -> Result<(), PlatformError>;
     /// Somebody pressed Ctrl+Alt+Shift+T. Nothing is held at the other computer any more. All typing on this PC waits for the answer.
     fn controls(&self) -> Result<(), PlatformError>;
+    /// The key for shortcuts is held, and this one was pressed: one of 1 to 9, or D, S, G, F, M, C, L. While the list shows, it stays until
+    /// `close_list`.
+    fn shortcut(&self, key: u8) -> Result<(), PlatformError>;
+    /// That key is held alone for half a second: the list shows. Or it was let go, and the list goes. Nothing is held at the other computer.
+    fn shortcuts(&self, shows: bool) -> Result<(), PlatformError>;
 }
 
 /// On the other computer's screen from 0 to 1, as `Session.pointer` and `Session.button` take it, or in the panel in the app's own pixels.
@@ -547,6 +559,12 @@ impl RemoteScreen {
                 Pressed::LostTrack => typed.release_all(),
                 Pressed::Controls => {
                     let _ = asked.controls();
+                }
+                Pressed::Shortcut(key) => {
+                    let _ = asked.shortcut(key);
+                }
+                Pressed::List(shows) => {
+                    let _ = asked.shortcuts(shows);
                 }
             },
         )
@@ -642,6 +660,38 @@ impl RemoteScreen {
         let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
         if hook.is_some() {
             KeyboardHook::set_alt_is_command(on);
+        }
+    }
+
+    /// The key for shortcuts. Nothing: as the keyboard in use needs it, see `shortcut_key_without_choice`.
+    pub fn choose_shortcut_key(&self, chosen: Option<OwnKey>) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::choose_own_key(chosen);
+        }
+    }
+
+    /// Off while the app asks something. Unlike other keys this one also works while `take_keys` is off, such as over an open panel.
+    pub fn take_shortcuts(&self, on: bool) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::take_own_key(on);
+        }
+    }
+
+    /// The list was closed, or something in it was picked. It comes again once the key was let go and is held anew.
+    pub fn close_list(&self) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::close_list();
+        }
+    }
+
+    /// Right before a click or a turn of the wheel goes to the other computer. If the key for shortcuts is held, it is one with that key.
+    pub fn before_click(&self) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::go_through();
         }
     }
 
