@@ -80,10 +80,19 @@ sealed partial class SmallButton : Grid
         AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) =>
         {
             var act = isBeside && press is { IsDrag: false } ? hasNext && startsLeft ? further : pressed : null;
+#if DEMO
+            Demo.Note($"button let go: beside {isBeside}, left {startsLeft}, held {press != null}, drag {press?.IsDrag}");
+#endif
             LetGo();
             act?.Invoke();
         }), true);
-        AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => LetGo()), true);
+        AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) =>
+        {
+#if DEMO
+            Demo.Note($"button lost the finger or mouse: held {press != null}");
+#endif
+            LetGo();
+        }), true);
         // Taken away by Windows: back to where it was.
         AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => { (press, dragged, wasDrag) = (null, 0, false); Stand(); }), true);
         Look(byFinger: false, onTips: false, hasFiles: false);
@@ -126,6 +135,9 @@ sealed partial class SmallButton : Grid
     {
         var at = e.GetCurrentPoint(this).Position;
         var more = (ForFinger - Size) / 2;
+#if DEMO
+        Demo.Note($"finger near the button: {at.X:0.0}, {at.Y:0.0} of {Wide} x {Size}, {Visibility}, held {press != null}");
+#endif
         if (Visibility != Visibility.Visible || press != null || at.X < -more || at.X > Wide + more || at.Y < -more || at.Y > Size + more || !CapturePointer(e.Pointer)) return false;
         (isBeside, startsLeft, press, start) = (true, at.X < Wide / 2, new(TopEdge.StillToTouch), e.GetCurrentPoint(null).Position);
         return true;

@@ -229,7 +229,7 @@ static partial class Demo
                     case "clicked": model.Notices!.Clicked(); break;
                     case "windowspage": Must(SystemNotices.Asked == "ms-settings:notifications", "the button opens Windows' page about notifications"); break;
                     case "waiting":
-                        // Asked again at once, Windows sometimes finds nothing while it still puts the new one aside. The app asks once a minute.
+                        // Asked twice, Windows may fail the second time.
                         var isWaiting = Updates.IsWaiting;
                         for (var i = 0; !isWaiting && i < 120; i++) { await Task.Delay(1000); isWaiting = Updates.IsWaiting; }
                         Must(isWaiting && model.Viewer.Session != null, "a new version waits while a computer is open");
