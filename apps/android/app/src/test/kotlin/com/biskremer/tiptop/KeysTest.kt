@@ -140,6 +140,8 @@ class KeysTest {
         sent("e1+1", "e1-0", "50+0", "e1+1")
         keys.release(Usages.LEFT); keys.release(Usages.SHIFT)
         sent("50-1", "e1-0")
+        keys.press(Usages.SHIFT, false, false); keys.tap(Usages.RETURN, withoutShift = true); keys.release(Usages.SHIFT); keys.tap(Usages.RETURN, withoutShift = true)
+        sent("e1+1", "e1-0", "28+0", "28-0", "e1+1", "e1-0", "28+0", "28-0")
     }
 
     @Test fun `an accent is put on its own letter, and nothing before it is touched`() {

@@ -41,7 +41,9 @@ class KeySender(private val computer: Computer, val altIsCommand: () -> Boolean)
 
     // MARK: On screen
 
-    fun tap(usage: Int, shift: Boolean = false) {
+    /** `shift`: with it, also if it is up. `withoutShift`: without it, also if it is down. */
+    fun tap(usage: Int, shift: Boolean = false, withoutShift: Boolean = false) {
+        if (withoutShift) return aroundShift { tap(usage) }
         if (shift && modifiers and 1 == 0) { held += Usages.SHIFT; send(Usages.SHIFT, true) }
         send(usage, true)
         send(usage, false)

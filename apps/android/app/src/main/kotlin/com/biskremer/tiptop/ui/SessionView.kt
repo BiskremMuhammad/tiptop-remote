@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.union
@@ -118,7 +119,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
             val saved = if (onSide) settings.smallPlaceOnSide else settings.smallPlace
             SmallPlace(
                 if (saved >= 0) saved else if (!onSide) 0.5f else if (direction == LayoutDirection.Rtl) 1f else 0f,
-                sides.getTop(this).toDp().value + if (onSide) 8 else 4, maxWidth.value, sides.getLeft(this, direction).toDp().value, sides.getRight(this, direction).toDp().value,
+                WindowInsets.displayCutout.union(WindowInsets.statusBars).getTop(this).toDp().value + if (onSide) 8 else 4, maxWidth.value, sides.getLeft(this, direction).toDp().value, sides.getRight(this, direction).toDp().value,
             ) { if (onSide) settings.smallPlaceOnSide = it else settings.smallPlace = it }
         }
         AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable && !covered; it.isMouse = isMouse; it.isUnderTips = tips }

@@ -103,9 +103,11 @@ class BehindTest {
     }
     private fun choose(name: String) {
         until("Not there: $name") { name in read() }
-        assertTrue(name, generateSequence(read().getValue(name)) { it.parent }.first { it.isClickable }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        assertTrue(name, button(name).performAction(AccessibilityNodeInfo.ACTION_CLICK))
         settle()
     }
+    /** The name may be on something inside it. */
+    private fun button(name: String) = generateSequence(read().getValue(name)) { it.parent }.first { it.isClickable }
 
     @Test fun aScreenReaderFindsNothingBehindACard() {
         choose("Settings")
@@ -237,7 +239,7 @@ class BehindTest {
             assertTrue(view.isInFront)
             // Without dragging.
             for ((name, place) in listOf("Move right" to 1f, "Move left" to 0.5f, "Move left" to 0f)) {
-                val node = read().getValue("Controls")
+                val node = button("Controls")
                 assertTrue(name, node.performAction(node.actionList.first { it.label == name }.id)); settle()
                 assertTrue(name, places().any { it == place })
             }
