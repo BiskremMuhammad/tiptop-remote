@@ -8,11 +8,22 @@ concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
 # Actions are pinned to exact commits: a tag can be moved, a commit can't.
 jobs:
   # GitHub has few Macs. A pull request goes without one only when every file it changes is Android's, Windows's or a text. Whatever else there is, or when
-  # this can't tell, the job runs, and on main always. To GitHub a skipped job is a passed one.
+  # this can't tell, the job runs. To GitHub a skipped job is a passed one.
+  # On main each platform is left out that was green with the very same files a short time ago: see once.sh.
   look:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs: { mac: "${{ steps.look.outputs.mac }}" }
+    permissions: { contents: read, actions: read, pull-requests: read }
+    outputs:
+      mac: ${{ steps.look.outputs.mac }}
+      apple-key: ${{ steps.once.outputs.apple-key }}
+      apple-was: ${{ steps.once.outputs.apple-was }}
+      rust-key: ${{ steps.once.outputs.rust-key }}
+      rust-was: ${{ steps.once.outputs.rust-was }}
+      android-key: ${{ steps.once.outputs.android-key }}
+      android-was: ${{ steps.once.outputs.android-was }}
+      container-key: ${{ steps.once.outputs.container-key }}
+      container-was: ${{ steps.server.outputs.made && steps.once.outputs.container-was }}
     steps:
       # A pull request is checked out as it would be merged. The commit before that is main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,14 +37,28 @@ jobs:
             [ -n "$others" ] || mac=no
           fi
           echo "mac=$mac" | tee -a "$GITHUB_OUTPUT"
+      - run: .github/once-test.sh
+      - id: once
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: .github/once.sh look ci.yml apple rust android container | tee -a "$GITHUB_OUTPUT"
+      # That job also makes the server's image. So it is left out only when main at GitHub's store already is this build. Else, and when in doubt, it runs.
+      - id: server
+        if: github.event_name == 'push'
+        run: |
+          build=$(git rev-parse HEAD:server/src HEAD:server/Cargo.toml HEAD:server/Dockerfile HEAD:packages/account HEAD:Cargo.toml HEAD:Cargo.lock | sha256sum | cut -c1-16)
+          image=ghcr.io/biskremmuhammad/tiptop-server
+          if this=$(docker buildx imagetools inspect --raw "$image:$build") && main=$(docker buildx imagetools inspect --raw "$image:main") && [ -n "$this" ] && [ "$this" = "$main" ]; then
+            echo "made=$build" | tee -a "$GITHUB_OUTPUT"
+          fi
 
   apple:
     needs: look
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.look.outputs.mac != 'no') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.look.outputs.mac != 'no') && !needs.look.outputs.apple-was }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: .github/once.sh clean apple
       - run: brew install xcodegen
       - run: rustup toolchain install --no-self-update
       - run: make chip-guard test-looks
@@ -70,6 +95,8 @@ jobs:
           xcodebuild -project Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO -quiet build
 
   rust:
+    needs: look
+    if: ${{ !cancelled() && !needs.look.outputs.rust-was }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -85,10 +112,13 @@ jobs:
         run: python3 licences/test_licences.py && python3 licences/licences.py apple "$RUNNER_TEMP/licences"
 
   android:
+    needs: look
+    if: ${{ !cancelled() && !needs.look.outputs.android-was }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: .github/once.sh clean android
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "~/.cargo/registry\n~/.gradle/caches\n~/.gradle/wrapper", key: "android-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/android/**/*.kts', 'apps/android/gradle/**') }}" }
       - run: rustup toolchain install --no-self-update
@@ -109,6 +139,8 @@ jobs:
         run: cd apps/android && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:testDebugUnitTest :app:assembleDebug -Ptiptop.apple=YES -Ptiptop.server=https://example.com
 
   container:
+    needs: look
+    if: ${{ !cancelled() && !needs.look.outputs.container-was }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs: { build: "${{ steps.build.outputs.build }}" }
@@ -187,10 +219,25 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: server, path: server.tar.zst, retention-days: 7 }
 
+  # Says what was green, for main and for a release. It is only a name: no other job can write one.
+  tested:
+    name: "Tested: apple ${{ needs.look.outputs.apple-was || needs.apple.result == 'success' && needs.look.outputs.apple-key || 'no' }}, rust ${{ needs.look.outputs.rust-was || needs.rust.result == 'success' && needs.look.outputs.rust-key || 'no' }}, android ${{ needs.look.outputs.android-was || needs.android.result == 'success' && needs.look.outputs.android-key || 'no' }}, container ${{ needs.look.outputs.container-was || needs.container.result == 'success' && needs.look.outputs.container-key || 'no' }}"
+    needs: [look, apple, rust, android, container]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: "true"
+
   # The image that was just tested. Our machine fetches it by itself, and takes only what is signed here: see server/deploy.
   publish:
-    if: github.event_name == 'push'
-    needs: [apple, rust, android, container]
+    # Only with an image from this run, and when each of the others was green here or, with the same files, a short time ago.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && needs.look.result == 'success' && needs.container.result == 'success'
+      && (needs.apple.result == 'success' || needs.look.outputs.apple-was) && (needs.rust.result == 'success' || needs.look.outputs.rust-was)
+      && (needs.android.result == 'success' || needs.look.outputs.android-was) }}
+    needs: [look, apple, rust, android, container]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { contents: read, packages: write, id-token: write, attestations: write }
@@ -233,6 +280,7 @@ jobs:
 
   # Fails, and so emails the owner, when our machine went back to the old version.
   deployed:
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     needs: [publish, container]
     runs-on: ubuntu-latest
     timeout-minutes: 20
