@@ -248,15 +248,36 @@ fun Panel(title: String = "", content: @Composable ColumnScope.() -> Unit) = Col
 fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.colors.line))
 
 @Composable
-fun SettingRow(title: String, note: String = "", noteColor: Color = Theme.colors.soft, isSaid: Boolean = false, control: @Composable () -> Unit = {}) = Row(
+fun SettingRow(title: String, note: String = "", control: @Composable () -> Unit = {}) = Row(
     Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 4.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
 ) {
-    // 12 from the lines, also when the words need more room. The control may come nearer: what one can press there is larger than what one sees.
-    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-        Text(title, weight = FontWeight.Medium)
-        if (note.isNotEmpty()) Text(note, if (isSaid) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier, size = Theme.small, color = noteColor)
-    }
+    SettingWords(title, note, Modifier.weight(1f))
     control()
+}
+
+/** 12 from the lines, also when the words need more room. The control may come nearer: what one can press there is larger than what one sees. */
+@Composable
+fun SettingWords(title: String, note: String, modifier: Modifier = Modifier, noteColor: Color = Theme.colors.soft, isSaid: Boolean = false) = Column(modifier.padding(vertical = 8.dp)) {
+    Text(title, weight = FontWeight.Medium)
+    if (note.isNotEmpty()) Text(note, if (isSaid) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier, size = Theme.small, color = noteColor)
+}
+
+/**
+ * What a row says, and what stands at its end, which takes half the room at most. When a word or a number would have to break in the middle, the end goes below, at the start.
+ * `inside`: the room a button has around its words, so that below they begin where the others do.
+ */
+@Composable
+fun WordsAndEnd(gap: Dp, modifier: Modifier = Modifier, inside: Dp = 0.dp, words: @Composable () -> Unit, end: @Composable () -> Unit) = Layout({ Box { words() }; Box { end() } }, modifier) { (first, second), room ->
+    val all = room.maxWidth
+    val atEnd = minOf(second.maxIntrinsicWidth(Constraints.Infinity), maxOf(second.minIntrinsicWidth(Constraints.Infinity), all / 2))
+    val between = if (atEnd == 0) 0 else gap.roundToPx()
+    val isBeside = first.minIntrinsicWidth(Constraints.Infinity) + between + atEnd <= all
+    val said = first.measure(Constraints.fixedWidth(if (isBeside) all - between - atEnd else all))
+    val last = second.measure(Constraints(maxWidth = if (isBeside) atEnd else all))
+    if (isBeside) {
+        val height = maxOf(said.height, last.height, room.minHeight)
+        layout(all, height) { said.placeRelative(0, (height - said.height) / 2); last.placeRelative(all - last.width, (height - last.height) / 2) }
+    } else layout(all, said.height + last.height) { said.placeRelative(0, 0); last.placeRelative(-inside.roundToPx(), said.height) }
 }
 
 @Composable
