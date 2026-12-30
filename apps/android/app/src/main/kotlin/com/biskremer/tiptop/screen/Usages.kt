@@ -9,6 +9,7 @@ object Usages {
     const val BACKSPACE = 0x2A
     const val TAB = 0x2B
     const val CAPS_LOCK = 0x39
+    const val INSERT = 0x49
     const val RIGHT = 0x4F
     const val LEFT = 0x50
     const val DOWN = 0x51
