@@ -36,8 +36,9 @@ sealed partial class SessionView
         CloseTips(seen: true);
         pressed.Clear();
         ForgetFingers();
-        list = new(Lines(), session.Displays, window.UsesFingers, HideList, ByKey) { Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0) };
+        list = new(Lines(), session.Displays, session.Pictures, window.UsesFingers, HideList, ByKey) { Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0) };
         Children.Add(list);
+        ShowPictures();
         Motion.To(list, "Opacity", 1, Motion.Quick, start: 0);
         PlaceArrow();
     }
@@ -47,6 +48,7 @@ sealed partial class SessionView
         if (list == null) return;
         Children.Remove(list);
         list = null;
+        ShowPictures();
         session.CloseList();
         session.HasList = false;
         PlaceArrow();
@@ -109,7 +111,7 @@ sealed partial class ShortcutList : Grid
     const double Around = 16;
 
     /// Above the lines are the displays, as in Controls: their numbers are keys too.
-    public ShortcutList(IEnumerable<(char Key, string Words)> lines, SeenDisplays displays, bool byFinger, Action close, Action<char> pressed)
+    public ShortcutList(IEnumerable<(char Key, string Words)> lines, SeenDisplays displays, SmallPictures pictures, bool byFinger, Action close, Action<char> pressed)
     {
         var all = lines.ToArray();
         var wide = byFinger ? 320.0 : 300.0;
@@ -134,7 +136,7 @@ sealed partial class ShortcutList : Grid
             Ui.Sinks(row);
             rows.Children.Add(row);
         }
-        var picker = new DisplayPicker(displays, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 8));
+        var picker = new DisplayPicker(displays, pictures, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 8));
         var scroll = new ScrollViewer { Content = Ui.Column(0, picker, rows), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
         var card = new Border
         {

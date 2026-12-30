@@ -91,6 +91,7 @@ sealed partial class SessionView : Grid
             window.DragBy(drag);
             window.AppWindow.Changed += WindowChanged;
             window.Activated += Activated;
+            window.Front.Changed += ShowPictures;
             session.Changed += ShowStatus;
             session.Files.Changed += ShowFiles;
             session.ControlsAsked += ByShortcut;
@@ -107,12 +108,14 @@ sealed partial class SessionView : Grid
         {
             window.AppWindow.Changed -= WindowChanged;
             window.Activated -= Activated;
+            window.Front.Changed -= ShowPictures;
             // What is said about files goes away by itself, also after they left.
             session.Changed -= ShowStatus;
             session.Files.Changed -= ShowFiles;
             session.ControlsAsked -= ByShortcut;
             session.ShortcutPressed -= ByKey;
             session.ListAsked -= ShowList;
+            session.Pictures.Show(false);
             StopGliding();
             ForgetFingers();
             window.DragBy(null);
@@ -165,9 +168,13 @@ sealed partial class SessionView : Grid
         controls.Place(captions.Width.Value);
         ShowBar();
         Children.Add(controls);
+        ShowPictures();
         Motion.To(controls, "Opacity", 1, Motion.Soon, start: 0);
         ShowIcon();
     }
+
+    /// The small ones of the displays are there only while somebody may look at them.
+    void ShowPictures() => session.Pictures.Show(window.Front.Is && (controls != null || list != null));
 
     void CloseControls()
     {
@@ -175,6 +182,7 @@ sealed partial class SessionView : Grid
         controls.IsOpen = false;
         Children.Remove(controls);
         controls = null;
+        ShowPictures();
         ShowIcon();
         isPushed = false;
         // Back to where it came from, for a screen reader. Without the ring: the keys are the other computer's again.

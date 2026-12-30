@@ -19,12 +19,13 @@ use super::{
 };
 use crate::{
     Error, FileTransfers, HostAuthenticator, HostPrompts, HostSession, HostSystem, OPEN_TIMEOUT,
-    Opened, PairingAnswer, PeerStore, PinStore, PlatformError, Screens, Seen, SignReason,
+    Opened, PairingAnswer, PeerStore, PinStore, PlatformError, Previews, Screens, Seen, SignReason,
     SigningKey, VideoSender,
     bindings::{Tiptop, runtime},
     message::{Button, Key, Pointer, Scroll, modifier},
     peers::Storage,
     session::HostInput,
+    wallpaper::Pixels,
 };
 
 pub struct Demo(Vec<Nearby>);
@@ -124,6 +125,7 @@ async fn show_bands(opened: Opened) -> windows::core::Result<()> {
     let (mut now, _) = desk().clone();
     let screens = Screens::begin(&session.sender(), seen(&now), "1");
     session.screens = Some(screens.clone());
+    session.previews = Some(Previews::new(small));
     let encoder = ScreenEncoder::new(gpu.clone(), "h264");
     let Ok(video) = VideoSender::start(encoder, session.sender()) else {
         return Ok(());
@@ -228,6 +230,37 @@ fn seen(on: &[u32]) -> Vec<Seen> {
         }
     };
     on.iter().map(one).collect()
+}
+
+/// A window on each display, in its colour and somewhere else each time.
+fn small(handle: &str) -> Option<Pixels> {
+    let number: u32 = handle.parse().ok()?;
+    if desk().1.contains(&number) {
+        return None;
+    }
+    let (_, _, width, height) = place(number);
+    let (width, height) = (
+        width * 480 / width.max(height),
+        height * 480 / width.max(height),
+    );
+    let (left, top) = (width / (number + 2), height / 6);
+    let rgb = (0..height).flat_map(|y| {
+        (0..width).flat_map(move |x| {
+            let (x, y) = (x.wrapping_sub(left), y.wrapping_sub(top));
+            let is_window = x < width / 2 && y < height / 2;
+            let [red, green, blue] = match (is_window, y < height / 14) {
+                (true, true) => [214, 200, 188],
+                (true, false) => [250, 246, 240],
+                (false, _) => [140, 78, 48],
+            };
+            match (is_window, number) {
+                (true, _) | (_, 1) => [red, green, blue],
+                (_, 2) => [blue, green, red],
+                _ => [blue, red, green],
+            }
+        })
+    });
+    Pixels::new(width, height, rgb.collect())
 }
 
 /// The pretend computers have these displays from now on: 1 in the middle, 2 on its left, and 3 stands upright on its right. The first is

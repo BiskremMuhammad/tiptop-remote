@@ -50,12 +50,13 @@ pub use discovery::Nearby;
 pub use host::{Host, HostEvents, HostState, PairingRequest};
 
 use crate::{
-    Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,
+    Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, SmallPicture,
+    ViewerPrompts,
     bindings::{Session, Tiptop, blocking},
     drawing::{BarPicture, ScreenPicture},
     peers::Storage,
     wallpaper::{
-        Pixels,
+        PREVIEW_SIDE, Pixels,
         lit::{Bar, ScreenPlace, light, lit_or_dark},
     },
 };
@@ -646,6 +647,12 @@ impl RemoteScreen {
     pub fn spot(&self, x: f64, y: f64) -> PicturePoint {
         let (x, y) = self.glass.spot((x, y));
         PicturePoint { x, y }
+    }
+
+    /// A small still of the whole picture on the screen, for the choice between displays: nobody asks the other computer for that one. It
+    /// takes a moment, so not on the window's thread. `None`: there is no picture yet.
+    pub fn still(&self) -> Option<SmallPicture> {
+        self.glass.still(PREVIEW_SIDE)
     }
 
     /// The window lost the keyboard: nothing may stay pressed there.
