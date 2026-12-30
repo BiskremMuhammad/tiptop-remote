@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.util.Log
 import android.view.Surface
+import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProblem
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
@@ -25,7 +26,11 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
         surface = null
         painter?.join()
         surface = on ?: return
-        listener.size(still?.width ?: WIDTH, still?.height ?: HEIGHT)
+        if (displays > 1) {
+            listener.displays(ALL.take(displays))
+            listener.sees(display)
+        }
+        tellSize()
         if (copiesFiles) listener.filesCopied(SharedFiles.Copied(2u, 1, COPIED))
         painter = thread(name = "demo") {
             var time = 0f
@@ -41,6 +46,29 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
         }
     }
 
+    private fun tellSize() = ALL.first { it.id == display }.let { if (displays > 1) listener.size(it.width.toInt(), it.height.toInt()) else listener.size(still?.width ?: WIDTH, still?.height ?: HEIGHT) }
+    /** In the picture, and where the last click went. */
+    @Volatile private var display = 1u
+    @Volatile private var clicked = 1u
+    @Volatile private var asked = 1u
+    override val typingWaits get() = clicked != display
+    override fun showDisplay(id: UInt): Boolean {
+        log("show display $id")
+        asked = id
+        if (id == display) return true
+        thread(name = "demo display") {
+            Thread.sleep(displayDelay)
+            if (asked != id) return@thread
+            // The last one can't be shown.
+            if (id == ALL.last().id) { asked = display; listener.displays(ALL.take(displays)); return@thread }
+            display = id
+            tellSize()
+            listener.sees(id)
+        }
+        return true
+    }
+    private fun vain(): Boolean { if (typingWaits) listener.typedInVain(); return typingWaits }
+
     private val brush = Paint()
     private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
     private fun paint(canvas: Canvas, time: Float) {
@@ -48,7 +76,8 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
         val lines = 100
         for (line in 0 until lines) {
             val wave = 0.5f + 0.5f * sin(line * 10 / 160f + time)
-            brush.color = Color.rgb((40 + 130 * wave).toInt(), (24 + 70 * wave).toInt(), (18 + 40 * wave).toInt())
+            val (red, green, blue) = BANDS[(display.toInt() - 1) % BANDS.size]
+            brush.color = Color.rgb((40 + red * wave).toInt(), (24 + green * wave).toInt(), (18 + blue * wave).toInt())
             canvas.drawRect(0f, canvas.height * line / lines.toFloat(), canvas.width.toFloat(), canvas.height * (line + 1) / lines.toFloat(), brush)
         }
         val size = canvas.width / 60f
@@ -58,10 +87,10 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
     }
 
     override fun pointer(at: Point) { pointer = at }
-    override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) { pointer = at; isDown = down; log("button $button ${if (down) "down" else "up"} at ${at.x},${at.y} clicks $clicks modifiers $modifiers") }
+    override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) { pointer = at; isDown = down; if (down && button < 2) clicked = display; log("button $button ${if (down) "down" else "up"} at ${at.x},${at.y} clicks $clicks modifiers $modifiers") }
     override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) = log("scroll $dx,$dy precise $precise modifiers $modifiers")
-    override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) = log("key ${usage.toString(16)} ${if (isRepeat) "repeat" else if (down) "down" else "up"} modifiers $modifiers")
-    override fun text(typed: String) = log("text $typed")
+    override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) = if (down && Usages.modifier(usage) == 0 && vain()) log("key thrown away") else log("key ${usage.toString(16)} ${if (isRepeat) "repeat" else if (down) "down" else "up"} modifiers $modifiers")
+    override fun text(typed: String) = if (vain()) log("text thrown away") else log("text $typed")
     override fun releaseAll() = log("release all")
     override fun sendClipboard(text: String) = log("clipboard of ${text.length}")
     override fun leave() { surface = null }
@@ -87,6 +116,12 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
     companion object {
         /** As if a file was copied over there. */
         var copiesFiles = false
+        /** How many displays it has. The fourth can't be shown. */
+        @Volatile var displays = 1
+        /** Until another one is there, in milliseconds. */
+        @Volatile var displayDelay = 400L
+        private val ALL = listOf(Display(1u, 0, 0, 1600u, 1000u), Display(2u, -1920, -80, 1920u, 1080u), Display(3u, 1600, -300, 1080u, 1920u), Display(4u, 2680, 0, 1920u, 1080u))
+        private val BANDS = listOf(Triple(130, 70, 40), Triple(40, 70, 110), Triple(60, 100, 60), Triple(130, 70, 40))
         /** As if the connection was. */
         var isSlow = false
         /** Shown instead of the bands. */

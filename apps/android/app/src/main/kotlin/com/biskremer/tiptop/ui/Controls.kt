@@ -55,8 +55,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.isolated
+import com.biskremer.tiptop.engine.Display
+import com.biskremer.tiptop.screen.OwnKey
 import com.biskremer.tiptop.screen.RemoteSession
 import com.biskremer.tiptop.screen.SharedFiles
+import com.biskremer.tiptop.screen.Usages
 import com.biskremer.tiptop.screen.Viewport
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -67,7 +70,7 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun Controls(
-    session: RemoteSession, settings: Settings, zoom: Float, step: (Boolean?) -> Unit, isLow: Boolean, saysName: Boolean, modifier: Modifier, send: () -> Unit, save: (SharedFiles.Copied) -> Unit,
+    session: RemoteSession, settings: Settings, displays: List<Display>, shown: UInt?, choose: (Display) -> Unit, zoom: Float, step: (Boolean?) -> Unit, isLow: Boolean, saysName: Boolean, modifier: Modifier, send: () -> Unit, save: (SharedFiles.Copied) -> Unit,
     type: () -> Unit, tips: () -> Unit, close: () -> Unit,
 ) {
     val shape = RoundedCornerShape(26.dp)
@@ -75,7 +78,12 @@ fun Controls(
     Column(
         modifier.widthIn(max = if (isLow) 580.dp else 320.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).border(1.dp, Theme.colors.line, shape)
             // A press between the buttons isn't one outside.
-            .pointerInput(Unit) {}.takesKeys { if (it.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_ESCAPE) false else { if (it.isDown) close(); true } }
+            .pointerInput(Unit) {}.takesKeys {
+                val number = Usages.of(it.nativeKeyEvent)?.let { key -> OwnKey.letter(key, 0, true) }?.digitToIntOrNull()
+                if (it.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) { if (it.isDown) close(); true }
+                else if (number != null && displays.isNotEmpty()) { if (it.isDown) displays.getOrNull(number - 1)?.let(choose); true }
+                else false
+            }
             .semantics { paneTitle = "Controls"; dismiss { close(); true } }.padding(16.dp),
     ) {
         Column(Modifier.weight(1f, fill = false).scrolls(rememberScrollState())) {
@@ -83,14 +91,19 @@ fun Controls(
                 Text(session.computer.name, Modifier.semantics { heading() }, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = if (hasLargeText) 2 else 1)
                 if (session.isSlow) Text("Slow connection", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, size = Theme.small, color = Theme.colors.soft)
             }
-            if (LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH) {
+            val hasTouch = LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
+            // A phone on its side has no height to spare: the displays stand beside the choice.
+            val isBeside = isLow && hasTouch && !hasLargeText
+            if (displays.isNotEmpty() && !isBeside) DisplayPicker(displays, shown, Modifier.padding(bottom = 16.dp), choose = choose)
+            if (hasTouch) Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.spacedBy(12.dp)) {
                 val isMouse = settings.fingerIsMouse
-                Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                if (displays.isNotEmpty() && isBeside) DisplayPicker(displays, shown, inRow = true, choose = choose)
+                Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
                     Choice(listOf(false to "Touch", true to "Mouse"), isMouse, Modifier.fillMaxWidth(), isWide = true) { settings.fingerIsMouse = it }
                     Text(if (isMouse) "Your finger moves the pointer" else "Tap where you want to click", size = Theme.small, color = Theme.colors.soft, align = TextAlign.Center)
                 }
-                Line()
             }
+            if (hasTouch || displays.isNotEmpty()) Line()
             ZoomRow(zoom, step)
             Line()
             if (hasKeyboard()) {

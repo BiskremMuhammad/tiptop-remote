@@ -23,6 +23,8 @@ class KeysTest {
         override val name = ""
         override val listener get() = error("unused")
         override fun draw(on: Surface?) {}
+        override fun showDisplay(id: UInt) = false
+        override val typingWaits get() = false
         override fun pointer(at: Point) {}
         override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) {}
         override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) {}

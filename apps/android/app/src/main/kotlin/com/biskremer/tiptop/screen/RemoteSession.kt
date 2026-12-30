@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.Settings
+import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     var size by mutableStateOf<Pair<Int, Int>?>(null); private set
     var isSlow by mutableStateOf(false); private set
     val files = SharedFiles(this, scope)
+    val displays = SeenDisplays(scope, { keys.releaseAll() }) { computer.showDisplay(it) }
     /** Set while the clipboard is shared. */
     var received: ((String) -> Unit)? = null
     /** Just before the screen goes, whoever or whatever ends it. */
@@ -64,6 +66,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
         if (isOver) return
         isOver = true
         clock?.cancel()
+        displays.stop()
         if (::keys.isInitialized) { keys.releaseAll(); computer.leave() }
         reason = why
         closing?.invoke()
@@ -74,6 +77,9 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
 
     override fun size(width: Int, height: Int) = main { size = width to height }
     override fun shown() { if (!hasPicture) main { hasPicture = true } }
+    override fun displays(now: List<Display>) = main { displays.listed(now) }
+    override fun sees(display: UInt) = main { displays.sees(display) }
+    override fun typedInVain() = main { displays.typedInVain() }
     override fun roundTrip(milliseconds: Double) { roundTrip = milliseconds; answered = SystemClock.elapsedRealtime() }
     override fun clipboard(text: String) = main { received?.invoke(text) }
     override fun filesCopied(now: SharedFiles.Copied) = main { files.copied(now) }

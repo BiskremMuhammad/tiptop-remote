@@ -90,6 +90,29 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         place()
     }
 
+    /** Another display is on the screen now: all of it, and the pointer in the middle. Over there it is still on the old one. */
+    fun displayChanged() {
+        letGoOfAll()
+        focus = Point(0.5f, 0.5f)
+        step(null)
+        pointer.toMiddle(viewport)
+        fadesSince = SystemClock.uptimeMillis()
+        invalidate()
+        computer.pointer(focus)
+    }
+    /** The new picture comes out of the dark. A copy of the old one would lie in the window, where screenshots could see it. */
+    private var fadesSince: Long? = null
+    private val dark = Paint().apply { color = 0xFF000000.toInt() }
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        val since = fadesSince ?: return
+        val part = (SystemClock.uptimeMillis() - since) / FADE
+        if (part >= 1) { fadesSince = null; return }
+        dark.alpha = ((1 - part) * 255).roundToInt()
+        viewport.frame.let { canvas.drawRect(it.left, it.top, it.right, it.bottom, dark) }
+        postInvalidateOnAnimation()
+    }
+
     private fun place() {
         viewport.frame.let { video.layout(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) }
         if (isMouse) { pointer.stay(viewport); invalidate() }
@@ -441,7 +464,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         if (down) own.clicked()
         focus = viewport.fraction(at)
         computer.button(focus, button, down, clicks, keys.modifiers)
-        if (!down) keys.letGo()
+        if (down) session.displays.clicked() else keys.letGo()
     }
 
     private fun click(button: Int, at: Point, clicks: Int) {
@@ -546,7 +569,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         if (usage == null) { if (event.action == KeyEvent.ACTION_DOWN && event.unicodeChar != 0) keys.type(event.unicodeChar.toChar().toString()); return true }
         if (event.action == KeyEvent.ACTION_DOWN) {
             // So that copy here, then paste there, works.
-            if (usage == Usages.V && event.repeatCount == 0) clipboard.send()
+            if (usage == Usages.V && event.repeatCount == 0 && !computer.typingWaits) clipboard.send()
             // Shift goes past the on-screen keyboard and this key didn't: typed fast, Shift is up again before this one arrives, or down already though it came later.
             val hadShift = hadShift(event)
             val isDown = keys.modifiers and Usages.modifier(Usages.SHIFT) != 0
@@ -594,6 +617,8 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
         /** Only the demo turns this on, to take pictures of it. */
         var showsInPictures = false
+        /** In milliseconds, `quick`. */
+        private const val FADE = 250f
         /** One notch of a wheel. */
         private const val LINES = 3f
         private val OURS = setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_POWER)

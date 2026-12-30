@@ -2,6 +2,7 @@ package com.biskremer.tiptop.screen
 
 import android.view.Surface
 import com.biskremer.tiptop.OpeningProblem
+import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
 import com.biskremer.tiptop.engine.PickedFile
@@ -15,9 +16,11 @@ import kotlin.concurrent.withLock
 /** Hears from the engine before there is a session to hear about, because opening needs it. `saved`: these files and folders are new here. */
 class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
     private var copied: SharedFiles.Copied? = null
+    private var list: List<Display>? = null
     var listener: Computer.Listener? = null
         @Synchronized get
-        @Synchronized set(value) { field = value; copied?.let { value?.filesCopied(it) } }
+        @Synchronized set(value) { field = value; copied?.let { value?.filesCopied(it) }; list?.let { value?.displays(it) } }
+    @Synchronized override fun displays(displays: List<Display>) { list = displays; listener?.displays(displays) }
     @Synchronized override fun filesCopied(id: UInt, count: UInt, name: String) { SharedFiles.Copied(id, count.toInt(), name).let { copied = it; listener?.filesCopied(it) } }
     override fun filesMoved(progress: FileProgress) {
         val state = progress.state
@@ -46,6 +49,10 @@ class EngineComputer(
     private var decoder: PictureDecoder? = null
     /** What comes at the moment. A computer may change it in the middle. */
     private var isHevc = false
+    private var format: PictureFormat? = null
+    /** Which display the decoder gets. Each has a decoder of its own, so that what comes out surely belongs to it. */
+    private var display: UInt? = null
+    @Volatile private var seen: UInt? = null
     /** Since when HEVC isn't wanted any more, because this device can't cope with it. */
     private var gaveUp: Long? = null
     /** In a row, with nothing on the screen in between. */
@@ -70,7 +77,9 @@ class EngineComputer(
                 val picture = session.nextPicture() ?: return
                 lock.withLock {
                     if (decoder?.hasFailed == true) failed()
-                    picture.format?.let { format -> index = null; restart(format) }
+                    val isOther = picture.isKeyframe && picture.display != display
+                    if (picture.isKeyframe) display = picture.display
+                    (picture.format ?: format.takeIf { isOther })?.let { format -> index = null; restart(format) }
                     if (isHevc) gaveUp?.let { since ->
                         // Still the old kind: the other computer doesn't know another.
                         check(System.nanoTime() - since < PATIENCE) { "nothing but HEVC" }
@@ -97,12 +106,22 @@ class EngineComputer(
     private fun restart(format: PictureFormat) {
         decoder?.close()
         decoder = null
+        this.format = format
         isHevc = format.codec == "hevc"
         if (isHevc && gaveUp != null) return
         val surface = surface ?: return
-        listener.size(format.width.toInt(), format.height.toInt())
+        val display = display
+        // The old picture keeps its size until the new one is there.
+        val isChange = display != null && seen != null && display != seen
+        if (!isChange) listener.size(format.width.toInt(), format.height.toInt())
         val isHevc = isHevc
         val shown = {
+            if (display != null && display != seen) {
+                seen = display
+                session.seen(display)
+                if (isChange) listener.size(format.width.toInt(), format.height.toInt())
+                listener.sees(display)
+            }
             failures = 0
             if (isHevc) hasShownHevc = true
             if (!hasShown) { hasShown = true; session.shown() }
@@ -145,8 +164,11 @@ class EngineComputer(
     override fun pointer(at: Point) = session.pointer(at.x.toDouble(), at.y.toDouble())
     override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) = session.button(at.x.toDouble(), at.y.toDouble(), button.toUByte(), down, clicks.toUInt(), modifiers.toUByte())
     override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) = session.scroll(dx.toDouble(), dy.toDouble(), precise, modifiers.toUByte())
-    override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) = session.key(usage.toUShort(), down, isRepeat, modifiers.toUByte())
-    override fun text(typed: String) = session.typeText(typed)
+    override fun showDisplay(id: UInt) = session.showDisplay(id)
+    override val typingWaits get() = session.typingWaits()
+    private fun inVain() { if (typingWaits) listener.typedInVain() }
+    override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) { if (down && Usages.modifier(usage) == 0) inVain(); session.key(usage.toUShort(), down, isRepeat, modifiers.toUByte()) }
+    override fun text(typed: String) { inVain(); session.typeText(typed) }
     override fun releaseAll() = session.releaseAll()
     override fun sendClipboard(text: String) { session.sendClipboard(text) }
     override fun send(files: List<PickedFile>) = session.sendFiles(files)

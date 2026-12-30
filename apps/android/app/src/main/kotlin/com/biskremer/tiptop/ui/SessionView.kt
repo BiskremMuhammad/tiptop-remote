@@ -48,21 +48,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import com.biskremer.tiptop.Settings
+import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.screen.Box as Area
 import com.biskremer.tiptop.screen.ClipboardSync
 import com.biskremer.tiptop.screen.RemoteScreenView
@@ -103,10 +107,20 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     BackHandler(isReachable && covered, ::uncover)
     BackHandler(isReachable && shortcuts) { view?.closeList() }
     val hasTouch = LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
+    /** Two or more, or none: then nothing about displays is there. */
+    val displays = session.displays.list
+    val shown = session.displays.shown
+    val next = if (displays.isEmpty()) null else ({ session.displays.next() })
+    fun go(display: Display) { uncover(); session.displays.choose(display.id) }
+    // The size of the new picture comes in the same moment.
+    var before by remember { mutableStateOf(shown) }
+    LaunchedEffect(view, shown) { if (before != null && before != shown) view?.displayChanged(); before = shown }
     /** The letters that do something now, each the same as its button. */
-    fun can(letter: Char) = when (letter) { 'S', 'G' -> session.files.isFree; 'M' -> hasTouch; 'C', 'L' -> true; else -> false }
+    fun can(letter: Char) = when (letter) { 'D' -> displays.isNotEmpty(); in '1'..'9' -> displays.size >= letter.digitToInt(); 'S', 'G' -> session.files.isFree; 'M' -> hasTouch; 'C', 'L' -> true; else -> false }
     fun act(letter: Char) {
         when (letter) {
+            'D' -> { uncover(); session.displays.next() }
+            in '1'..'9' -> go(displays[letter.digitToInt() - 1])
             'S' -> { uncover(); send() }
             'G' -> { uncover(); session.files.copied?.let(save) ?: session.files.ask() }
             'M' -> settings.fingerIsMouse = !settings.fingerIsMouse
@@ -139,6 +153,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
             SmallPlace(
                 if (saved >= 0) saved else if (!onSide) 0.5f else if (direction == LayoutDirection.Rtl) 1f else 0f,
                 WindowInsets.displayCutout.union(WindowInsets.statusBars).getTop(this).toDp().value + if (onSide) 8 else 4, maxWidth.value, sides.getLeft(this, direction).toDp().value, sides.getRight(this, direction).toDp().value,
+                wide = if (next != null && !onSide) PILL else ROUND, high = if (next != null && onSide) PILL else ROUND,
             ) { if (onSide) settings.smallPlaceOnSide = it else settings.smallPlace = it }
         }
         AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)) { settings.ownKey }.also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) {
@@ -154,19 +169,19 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
             if (isTyping || isUp) KeyRow(session, if (onSide) ({ type(false) }) else null)
         }
         val low = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp().value }
-        if (isSmall) Hanging(at, dragged::floatValue, isBeside = false, gap = 8f, bottom = low) { FileLine(session.files, isMouse, Modifier, saysSlow, save) }
-        else FileLine(session.files, isMouse, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save = save)
+        if (isSmall) Hanging(at, dragged::floatValue, isBeside = false, gap = 8f, bottom = low) { FileLine(session.files, session.displays, isMouse, Modifier, saysSlow, save) }
+        else FileLine(session.files, session.displays, isMouse, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save = save)
         // Below the bar, whose buttons do their own work.
         if (covered) Box(Modifier.fillMaxSize().closes(::uncover))
         Column(Modifier.fillMaxSize().then(buttons)) {
-            if (!onSide && !isSmall) Bar(session, isTyping, controls, ::control) { type(!isTyping) }
+            if (!onSide && !isSmall) Bar(session, isTyping, controls, next, ::control) { type(!isTyping) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // Without the bar the camera still needs its room.
                 Box((if (isSmall && !onSide) Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top)) else Modifier).fillMaxSize().onGloballyPositioned { full = it.area() })
-                androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { Tips(if (isMouse) "Mouse" else "Touch", if (isMouse) MOUSE else TOUCH, onSide, if (isSmall) maxOf(at.top + ROUND, below) else 0f, ::uncover) }
+                androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { Tips(if (isMouse) "Mouse" else "Touch", if (isMouse) MOUSE else TOUCH, onSide, if (isSmall) maxOf(at.top + at.high, below) else 0f, ::uncover) }
                 // Beside its round button, else below the icon in the bar.
                 androidx.compose.animation.AnimatedVisibility(controls && !isSmall, Modifier.align(if (onSide) Alignment.CenterEnd else Alignment.TopEnd).padding(end = if (onSide) 54.dp else 4.dp), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
-                    Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, false, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 12.dp), send, save, { type(true) }, ::explain, ::uncover)
+                    Controls(session, settings, displays, shown, ::go, view?.zoom ?: 1f, { view?.step(it) }, onSide, false, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 12.dp), send, save, { type(true) }, ::explain, ::uncover)
                 }
             }
         }
@@ -174,23 +189,27 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
             val density = LocalDensity.current.density
             androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { SmallName(at, dragged::floatValue, onSide) { below = it / density } }
             androidx.compose.animation.AnimatedVisibility(controls, Modifier.zIndex(if (isUnderPanel) 1f else 0f), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
-                Hanging(at, dragged::floatValue, onSide, 8f, least = 480f, isPanel = true, bottom = low, covers = { isUnderPanel = it }) { Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, !onSide, Modifier, send, save, { type(true) }, ::explain, ::uncover) }
+                Hanging(at, dragged::floatValue, onSide, 8f, least = 480f, isPanel = true, bottom = low, covers = { isUnderPanel = it }) { Controls(session, settings, displays, shown, ::go, view?.zoom ?: 1f, { view?.step(it) }, onSide, !onSide, Modifier, send, save, { type(true) }, ::explain, ::uncover) }
             }
             // Where the panel covers it, it is gone until the panel closes. A corner of it would look out from behind.
-            if (!(controls && isUnderPanel)) SmallButton(at, Modifier.align(AbsoluteAlignment.TopLeft), dragged::floatValue, { dragged.floatValue = it; session.touch() }, controlsName(session.files), session.files.isNew, tips, ::control)
+            if (!(controls && isUnderPanel)) SmallButton(at, Modifier.align(AbsoluteAlignment.TopLeft), dragged::floatValue, { dragged.floatValue = it; session.touch() }, controlsName(session.files), session.files.isNew, tips, next, ::control)
         } else if (onSide && !isUp) {
             val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
             // Over the tips like their card.
             val ground = if (tips) Theme.colors.panel else Theme.colors.raised
             RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart), ground) { session.leave() }
+            if (next != null) RoundButton("Next display", Icon.NextDisplay, edges.align(Alignment.BottomEnd).padding(bottom = 104.dp), ground, action = next)
             RoundButton(controlsName(session.files), Icon.Controls, edges.align(Alignment.BottomEnd).padding(bottom = 52.dp), ground, session.files.isNew, ::control)
             RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd), ground) { type(true) }
         }
+        session.displays.slowNumber?.let { Box(Modifier.align(Alignment.Center)) { DisplayWait(it) } }
+        // Said once it is there.
+        if (displays.isNotEmpty()) Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "Display ${displays.indexOfFirst { it.id == shown } + 1}" })
         // Over everything, in the middle of the picture. A press outside closes it and goes nowhere.
         if (shortcuts) Box(Modifier.fillMaxSize().closes { view?.closeList() })
         Box(Modifier.fillMaxSize().padding(top = if (!onSide && !isSmall) BAR.dp else 0.dp).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), Alignment.Center) {
             androidx.compose.animation.AnimatedVisibility(shortcuts, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
-                ShortcutList(::can, onSide, Modifier, { view?.closeList(); if (can(it)) act(it) }) { view?.closeList() }
+                ShortcutList(displays, shown, ::can, onSide, Modifier, { view?.closeList(); if (can(it)) act(it) }, { view?.closeList(); go(it) }) { view?.closeList() }
             }
         }
     }
@@ -199,13 +218,22 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
 private val NOWHERE = Area(0f, 0f, 0f, 0f)
 private fun LayoutCoordinates.area() = positionInRoot().let { Area(it.x, it.y, size.width.toFloat(), size.height.toFloat()) }
 
+/** In the middle, or if it doesn't fit there in the middle of the room between `start` and `end`. */
+private fun Modifier.between(start: Dp, end: Dp) = fillMaxWidth().layout { part, room ->
+    val (first, last) = start.roundToPx() to room.maxWidth - end.roundToPx()
+    val placed = part.measure(room.copy(minWidth = 0, maxWidth = (last - first).coerceAtLeast(0)))
+    val middle = (room.maxWidth - placed.width) / 2
+    layout(room.maxWidth, placed.height) { placed.placeRelative(if (middle >= first && middle + placed.width <= last) middle else first + (last - first - placed.width) / 2, 0) }
+}
+
 @Composable
-private fun Bar(session: RemoteSession, isTyping: Boolean, isOpen: Boolean, control: () -> Unit, type: () -> Unit) = Box(
+private fun Bar(session: RemoteSession, isTyping: Boolean, isOpen: Boolean, next: (() -> Unit)?, control: () -> Unit, type: () -> Unit) = Box(
     Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout).height(BAR.dp).padding(horizontal = 6.dp), Alignment.Center,
 ) {
     // Below the name. With large letters there isn't room for both.
     val hasRoom = LocalDensity.current.fontScale <= 1.3f
-    Column(Modifier.padding(horizontal = 108.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    // Beside three icons, the name stands in the middle of what is left when it has no room in the middle.
+    Column(if (next == null) Modifier.padding(horizontal = 108.dp) else Modifier.between(94.dp, 152.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (hasRoom || !session.isSlow) Text(session.computer.name, size = Theme.small, weight = FontWeight.SemiBold, lines = 1)
         AnimatedVisibility(session.isSlow, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
             Text("Slow connection", size = Theme.small, color = Theme.colors.soft, lines = 1)
@@ -214,6 +242,7 @@ private fun Bar(session: RemoteSession, isTyping: Boolean, isOpen: Boolean, cont
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         QuietButton("Leave") { session.leave() }
         Box(Modifier.weight(1f))
+        if (next != null) Box(Modifier.size(48.dp).tap(label = "Next display", action = next), Alignment.Center) { Icon(Icon.NextDisplay, 22.dp, Theme.colors.soft) }
         val shape = RoundedCornerShape(14.dp)
         Box(Modifier.size(48.dp).tap(shape, label = controlsName(session.files), action = control).background(if (isOpen) Theme.colors.fill else Color.Transparent, shape), Alignment.Center) {
             Icon(Icon.Controls, 22.dp, if (isOpen) Theme.colors.text else Theme.colors.soft)
