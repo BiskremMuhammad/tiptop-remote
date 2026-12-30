@@ -130,17 +130,19 @@ import Testing
 
     /// A fake computer on the network answers "accepted" with its own PIN before anyone compared codes.
     @Test func aFakeComputerCannotPlantAPIN() async throws {
-        let (near, far) = try await connectedPair(), own = try temporaryPINs(), fake = SoftwareKey(), viewerKey = viewerKey
+        let (near, far) = try await connectedPair(), own = try temporaryPINs(), fake = SoftwareKey(), viewerKey = viewerKey, planted = Counter()
         let attacker = Task {
             let channel = try await SecureChannel.accept(over: far)
             try channel.send(.hostAuth, json: HostAuth(name: "Air", key: fake.publicKey, signature: await fake.sign(Proof.host(channel), reason: "")))
             _ = try await channel.receive()
             try channel.send(.accepted, json: Accepted(pin: .pretend("666666", by: viewerKey.key)))
+            planted.increment()
             _ = try await channel.receive()
         }
         let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: own, wallpapers: nil, timeout: .seconds(5),
                                          askPIN: { _, _ in .cancel }, confirmCode: { _, _ in try? await Task.sleep(for: .seconds(4)); return false })
         await #expect(throws: (any Error).self) { _ = try await viewer.authenticate(near, picked: .new(id: Peer.id(of: fake.publicKey))) }
+        #expect(planted.value == 1, "It tried")
         #expect(!own.isSet && hosts.peer(withKey: fake.publicKey) == nil && viewerKey.used.value == 0)
         attacker.cancel()
     }

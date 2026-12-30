@@ -311,7 +311,8 @@ mod tests {
     use crate::windows::{
         capture::{Capture, copy, main_screen},
         decode::can_show,
-        encode::{ScreenEncoder, can_make},
+        encode::{ScreenEncoder, Screenshot, can_make},
+        gpu::Turn,
         start_media,
     };
     use crate::{
@@ -399,6 +400,75 @@ mod tests {
                     }
                 })
                 .unwrap();
+            }
+        }
+    }
+
+    /// How bright it is at these places of what the encoder gets, each from 0 to 1.
+    fn luma_at<const N: usize>(gpu: &Gpu, picture: &Screenshot, at: [(f64, f64); N]) -> [u8; N] {
+        let (width, height) = picture.size;
+        let plane = |format, size| gpu.texture(size, format, D3D11_BIND_RENDER_TARGET).unwrap();
+        let luma = plane(DXGI_FORMAT_R8_UNORM, picture.size);
+        let chroma = plane(DXGI_FORMAT_R8G8_UNORM, (width / 2, height / 2));
+        gpu.split(
+            &(gpu.source(&picture.texture, DXGI_FORMAT_B8G8R8A8_UNORM)).unwrap(),
+            picture.turn,
+            &gpu.target(&luma, DXGI_FORMAT_R8_UNORM).unwrap(),
+            &gpu.target(&chroma, DXGI_FORMAT_R8G8_UNORM).unwrap(),
+            picture.size,
+        );
+        let pixel = |part: f64, side: u32| (part * f64::from(side)) as usize;
+        let mut found = [0; N];
+        gpu.read(&luma, &gpu.readable(&luma).unwrap(), |y, row| {
+            for (found, at) in found.iter_mut().zip(at) {
+                if y == pixel(at.1, height) {
+                    *found = row[pixel(at.0, width)];
+                }
+            }
+        })
+        .unwrap();
+        found
+    }
+
+    /// Windows hands the picture of a turned screen over unturned. Where each of its pixels belongs is from `SetDirtyVert` in
+    /// Microsoft's sample "DXGIDesktopDuplication".
+    #[test]
+    fn a_turned_screen_comes_out_upright() {
+        let gpu = Gpu::new(None).unwrap();
+        let (width, height) = (160, 100);
+        for turn in [Turn::None, Turn::Quarter, Turn::Half, Turn::ThreeQuarters] {
+            let size = turn.size((width, height));
+            assert_eq!(size.0 < size.1, turn as u8 % 2 == 1);
+            // Each quarter of the upright picture has its own brightness.
+            let bright = |x: u32, y: u32| match (x < size.0 / 2, y < size.1 / 2) {
+                (true, true) => 0,
+                (false, true) => 80,
+                (true, false) => 160,
+                (false, false) => 240,
+            };
+            let mut bytes = Vec::<u8>::new();
+            for y in 0..height {
+                for x in 0..width {
+                    let (x, y) = match turn {
+                        Turn::None => (x, y),
+                        Turn::Quarter => (size.0 - 1 - y, x),
+                        Turn::Half => (size.0 - 1 - x, size.1 - 1 - y),
+                        Turn::ThreeQuarters => (y, size.1 - 1 - x),
+                    };
+                    bytes.extend([bright(x, y), bright(x, y), bright(x, y), 255]);
+                }
+            }
+            let kind = DXGI_FORMAT_B8G8R8A8_UNORM;
+            let screen = (gpu.texture((width, height), kind, D3D11_BIND_SHADER_RESOURCE)).unwrap();
+            let data = bytes.as_ptr().cast();
+            unsafe { (gpu.context).UpdateSubresource(&screen, 0, None, data, width * 4, 0) };
+            let picture = copy(&gpu, &screen, &Arc::default()).unwrap().turned(turn);
+            assert_eq!(picture.size, size);
+            let places = [(0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)];
+            let seen = luma_at(&gpu, &picture, places);
+            for (seen, wanted) in seen.into_iter().zip([0.0, 80.0, 160.0, 240.0]) {
+                let wanted = 16.0 + wanted * 219.0 / 255.0;
+                assert!((f64::from(seen) - wanted).abs() < 2.0, "{turn:?}: {seen}");
             }
         }
     }

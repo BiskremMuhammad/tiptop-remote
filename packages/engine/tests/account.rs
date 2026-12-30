@@ -193,7 +193,8 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
                     let named = says.find(|(name, _)| name.eq_ignore_ascii_case("tiptop-app"));
                     let version = named.map(|(_, value)| value.to_owned());
                     network.heard.lock().unwrap().push((line.into(), version));
-                    if line.starts_with("GET /v1/entries") && network.refuses_looks.load(Ordering::SeqCst) {
+                    let is_look = ["GET /v1/entries", "GET /v1/joins"].iter().any(|look| line.starts_with(look));
+                    if is_look && network.refuses_looks.load(Ordering::SeqCst) {
                         let page = "HTTP/1.1 403 Forbidden\r\ncontent-length: 19\r\nconnection: close\r\n\r\n{\"error\":\"blocked\"}";
                         let _ = app.write_all(page.as_bytes()).await;
                         return;
@@ -1425,6 +1426,41 @@ async fn a_refusal_that_nobody_knows_changes_nothing() {
     server.says(None);
     until("it is back", || pc.state().is_connected).await;
     is_as_before("back");
+}
+
+/// The same while a new device waits to be added. The request and its code stay, and it can still be added.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_that_nobody_knows_does_not_end_a_request() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Mac").await;
+    let (url, network) = Server::way_to(server.address).await;
+    let keys = (SoftwareKey::new(), SoftwareKey::new());
+    let pc = Machine::at(&url, "PC", DevicePlatform::Windows, keys, Arc::default());
+    compare(&pc, &mac).await;
+    let before = pc.state();
+    assert!(matches!(
+        before.phase,
+        AccountPhase::Waiting { code: Some(_) }
+    ));
+    let looks = || {
+        let heard = network.heard.lock().unwrap();
+        (heard.iter())
+            .filter(|(line, _)| line.starts_with("GET /v1/joins"))
+            .count()
+    };
+    network.refuses_looks.store(true, Ordering::SeqCst);
+    let looked = looks();
+    pc.account.look_again();
+    until("a look is refused", || looks() > looked).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let state = pc.state();
+    assert_eq!(state.phase, before.phase);
+    assert_eq!((state.problem, state.end_reason), (None, None));
+    assert!(!state.request_ended && pc.hosts.all().is_empty());
+    network.refuses_looks.store(false, Ordering::SeqCst);
+    mac.account.approve().await;
+    assert!(pc.account.codes_match().await);
+    until("it is added", || pc.phase() == AccountPhase::Active).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

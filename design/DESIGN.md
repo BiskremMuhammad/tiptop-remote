@@ -102,13 +102,19 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **Choice.** `fill`, corner 14, 4 inside; the chosen one `raised`, corner 10. If the words don't fit side by side, the choices stand one below the other, as wide as the row. Words are never made smaller or cut.
 
-**Controls.** One panel for everything while a computer is open, behind one icon: two sliders. Width 300 with a mouse, 320 to touch, 580 in one row of tiles on a phone sideways. `panel`, corner 26, `lift`, 16 inside, 8 below its icon, at least 12 from the edge of the screen. From top to bottom: the name where no bar shows it, choices and rows, tiles, "Leave" as the main button. Only what is above "Leave" scrolls. The picture behind it is not dimmed. A press outside, Esc or Back closes it, and never reaches the other computer.
+**Controls.** One panel for everything while a computer is open, behind one icon: two sliders. Width 300 with a mouse, 320 to touch, 580 in one row of tiles on a phone sideways. `panel`, corner 26, `lift`, 16 inside, 8 below its icon, at least 12 from the edge of the screen. From top to bottom: the name where no bar shows it, displays, choices and rows, tiles, "Leave" as the main button. Only what is above "Leave" scrolls. The picture behind it is not dimmed. A press outside, Esc or Back closes it, and never reaches the other computer.
+
+**Displays.** Only while the other computer has two or more. The label "Displays", like the name of a group, in one line of 20 at the start edge; 8 below it one shape for each display, in their real places and sizes, together at most 96 high, 4 apart, in the middle. A shape is `fill`, corner 10, with a small still picture of that display, which fades in with `quick`; until then, or without one, the shape alone. The number in a round spot of 20, 5 from the lower left edges: `panel`, a `line` around it, `small`, semibold. The one that is shown has a line of 2 in `accent` inside its edge, then 1 in `panel`. If a shape would be too small to press, all stand in one row, equally big. On a phone sideways too: 76 wide, from four on 52, in a column before the choice, the label 4 above them. The shapes never turn round from right to left, because they show the real desk.
 
 **Tile.** `fill`, corner 14, 8 apart, two side by side. Icon, then its name in `small`, medium, `text`; if needed a second line in `small`, `soft`. When something waits there, icon and words are `accent`. At 35 % while it can't be pressed.
 
-**Round button.** Only over the picture of another computer. `raised`, solid, never faded, the sign in `text`, a `line` around it, `float`. 32 with a mouse, 36 to touch, with the usual room to press. It can be dragged along the top edge and stays there.
+**Round button.** Only over the picture of another computer. `raised`, solid, never faded, the sign in `text`, a `line` around it, `float`. 32 with a mouse, 36 to touch, with the usual room to press. It can be dragged along the top edge and stays there. With two or more displays it is a short pill with two signs, next display and Controls: 72 x 32 with a mouse, 88 x 36 to touch, upright on a phone sideways. It stays one thing and is dragged as one.
 
-**Tips.** What the fingers or the mouse do, over the picture, see-through but not transparent: `base` at 76 % over a blur of 3, or 80 % where the picture can't be blurred. Title, lines and main button on a card in the middle: `panel` at 80 % (90 % without blur), corner 26, `float`, 24 inside. With less transparency or more contrast switched on: 94 %, and the card solid. Any press closes them. "Tips" in Controls shows them again.
+**Next display.** Two screens, one in front of the other, directly before the Controls icon, only with two or more displays. If the computer's name has no room in the middle of the bar then, it stands in the middle of what is left.
+
+**Shortcuts.** The list that shows while the shortcut key is held. The panel of Controls in the middle of the picture, 300 wide with a mouse, 320 to touch, 500 with two columns on a phone sideways. Displays first, there at most 64 high on a phone sideways. Then one row for each key, 44 with a mouse, 52 to touch, a `line` between them: the key in a cap of 30, `fill`, corner 10, `small`, semibold; 14 beside it its words in `body`. Rows can be pressed. No title.
+
+**Tips.** What the fingers or the mouse do, over the picture, see-through but not transparent: `base` at 76 % over a blur of 3, or 80 % where the picture can't be blurred. Title, lines and main button on a card in the middle: `panel` at 80 % (90 % without blur), corner 26, `float`, 24 inside. With less transparency or more contrast switched on: 94 %, and the card solid. Any press closes them. "Tips" in Controls shows them again. What scrolls there fades out itself, nothing is painted over the card.
 
 **Field.** `fill`, corner 14, as high as the main button. With the keyboard in it: a 1.5 `accent` ring.
 
@@ -168,7 +174,8 @@ The top row is the same everywhere, from start to end: Change look, list or caro
 | Text, corners, space | `Theme.title`, `Theme.corner.card` | `Theme.title`, `Theme.corner.card` | `Theme.Title`, `Theme.Corner.Card` |
 | Movement | `Theme.settle` | `Theme.settle()` | `Motion.Settle` |
 | Buttons | `MainButton`, `LinkButton`, `QuietButton` | the same | `Ui.Primary`, `Ui.Link`, `Ui.Quiet` |
-| Controls, tile, round button, tips | `Controls`, `Tile`, `RoundButton`, `Tips` | the same | `Ui.Controls`, `Ui.Tile`, `Ui.Round`, `Ui.Tips` |
+| Controls, tile, round button, tips | `Controls`, `Tile`, `RoundSign`, `Tips` | the same | `SessionControls`, tips in `SessionTips` |
+| Displays, next display, shortcuts | `Displays`, `NextDisplay`, `Shortcuts` | the same | in `SessionControls` |
 | Card, group, row, choice | `Card`, `Panel`, `Row`, `Choice` | `Card`, `Panel`, `SettingRow`, `Choice` | `Ui.Card`, `Ui.Panel`, `Ui.Row`, `Ui.Choice` |
 
 Corners are called `inner` 10, `field` 14, `group` 20, `card` 26. Space is `s4` to `s48`. A bare number for a text size, corner or shadow in a screen is a mistake. The measures of the stage, the list and the pictures of the devices belong to those views.
