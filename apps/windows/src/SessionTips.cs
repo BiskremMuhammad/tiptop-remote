@@ -36,7 +36,8 @@ sealed partial class SessionTips : Grid
     }
 
     /// `isWide`: there is room for two beside each other.
-    public SessionTips(TipsKind kind, bool isWide, Action close)
+    /// `own`: the key for shortcuts, if there is one.
+    public SessionTips(TipsKind kind, bool isWide, string? own, Action close)
     {
         Kind = kind;
         var isZoom = kind == TipsKind.Zoom;
@@ -44,7 +45,8 @@ sealed partial class SessionTips : Grid
         var (columns, gap) = (isWide && !isZoom ? 2 : 1, isZoom ? Around : 28);
         Theme.SeeThrough();
         Background = Theme.Cover;
-        var title = Ui.Text(kind.ToString(), Theme.Title, null, FontWeights.SemiBold);
+        var name = isZoom && own != null ? "Tips" : kind.ToString();
+        var title = Ui.Text(name, Theme.Title, null, FontWeights.SemiBold);
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         List<(FrameworkElement Sign, string Does, string What)> tips = kind switch
         {
@@ -67,6 +69,7 @@ sealed partial class SessionTips : Grid
         };
         // Unless Windows is sure, it stays.
         if (isZoom && HasTouchpad == false) tips.RemoveAt(0);
+        if (isZoom && own != null) tips.Add((TipSigns.Key(own), "Hold", "Shortcuts"));
 
         var rows = new Grid { RowSpacing = isZoom ? 20 : 14, ColumnSpacing = 16, HorizontalAlignment = HorizontalAlignment.Center };
         for (var i = 0; i < columns; i++)
@@ -113,7 +116,7 @@ sealed partial class SessionTips : Grid
         Loaded += (_, _) =>
         {
             Focus(FocusState.Programmatic);
-            Ui.Say(title, $"{kind}. {string.Join(" ", tips.Select(tip => $"{(tip.Does == "Hold and scroll" ? "Hold Ctrl and Alt and scroll" : tip.Does)}: {tip.What}."))} {start.Content}");
+            Ui.Say(title, $"{name}. {string.Join(" ", tips.Select(tip => $"{(!isZoom ? tip.Does : tip.Does switch { "Hold and scroll" => "Hold Ctrl and Alt and scroll", "Hold" => $"Hold {own}", _ => tip.Does })}: {tip.What}."))} {start.Content}");
         };
     }
 

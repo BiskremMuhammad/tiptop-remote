@@ -25,7 +25,7 @@ sealed partial class SessionView : Grid
     readonly Grid bar = new() { Height = BarHeight, VerticalAlignment = VerticalAlignment.Top, Background = Theme.Base };
     /// Nothing while all is well.
     readonly TextBlock status = Ui.Line("", 13, Theme.Soft);
-    readonly Button full, tune;
+    readonly Button full, tune, leave;
     /// On the icon of Controls: files wait there. In the design it is 8 wide, with a ring of 2 around it.
     readonly Ellipse dot = new() { Width = 12, Height = 12, Fill = Theme.Accent, Stroke = Theme.Base, StrokeThickness = 2, Margin = new Thickness(0, 1, 3, 0), Opacity = 0, IsHitTestVisible = false };
     bool hasDot;
@@ -60,12 +60,11 @@ sealed partial class SessionView : Grid
         full = Ui.Quiet("Full screen", () => { CloseTips(seen: true); window.ToggleFullScreen(); });
         tune = Ui.Quiet("", () => OpenControls(byKeyboard: false)).Named("Controls");
         (tune.Content, tune.Width, tune.Padding) = (new FontIcon { Glyph = "\uE9E9", FontSize = 18 }, 38, new Thickness(0));
-        ToolTipService.SetToolTip(tune, "Controls");
         // Like something pressed, as long as its panel is open.
         tune.PointerExited += (_, _) => ShowIcon();
         dot.With(across: HorizontalAlignment.Right, down: VerticalAlignment.Top);
         name = Ui.Line(session.Name, 13, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
-        right = Ui.Across(4, status.With(new Thickness(0, 0, 6, 0)), new Grid { Children = { tune, dot } }, full, Ui.Quiet("Leave", () => { CloseTips(seen: true); session.Leave(); })).With(down: VerticalAlignment.Center);
+        right = Ui.Across(4, status.With(new Thickness(0, 0, 6, 0)), new Grid { Children = { tune, dot } }, full, leave = Ui.Quiet("Leave", () => { CloseTips(seen: true); session.Leave(); })).With(down: VerticalAlignment.Center);
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -90,6 +89,9 @@ sealed partial class SessionView : Grid
             session.Changed += ShowStatus;
             session.Files.Changed += ShowFiles;
             session.ControlsAsked += ByShortcut;
+            session.ShortcutPressed += ByKey;
+            session.ListAsked += ShowList;
+            ShowHints();
             panel.CompositionScaleChanged += (_, _) => Fit();
             Place();
             Fit();
@@ -104,6 +106,8 @@ sealed partial class SessionView : Grid
             session.Changed -= ShowStatus;
             session.Files.Changed -= ShowFiles;
             session.ControlsAsked -= ByShortcut;
+            session.ShortcutPressed -= ByKey;
+            session.ListAsked -= ShowList;
             StopGliding();
             ForgetFingers();
             window.DragBy(null);
@@ -142,6 +146,7 @@ sealed partial class SessionView : Grid
     {
         // Before the picture is there, nobody sees what it belongs to. A question goes first.
         if (controls != null || !IsHitTestVisible || Ui.InFront != null) return;
+        HideList();
         session.HasControls = true;
         CloseTips(seen: true);
         pressed.Clear();
@@ -150,7 +155,7 @@ sealed partial class SessionView : Grid
         if (byKeyboard) window.UsesKeyboard = true;
         // Of the round button, unless the bar was there already.
         double? middle = HasBar ? null : round?.Middle;
-        controls = new(session, window, byKeyboard, window.UsesFingers && !byKeyboard, CloseControls, Choose, ZoomTo, () => ShowTips(Kind)) { Below = middle };
+        controls = new(session, window, byKeyboard, window.UsesFingers && !byKeyboard, OwnKeyName, CloseControls, Choose, ZoomTo, () => ShowTips(Kind)) { Below = middle };
         controls.Place(captions.Width.Value);
         ShowBar();
         Children.Add(controls);
@@ -197,13 +202,13 @@ sealed partial class SessionView : Grid
 
     void ShowTips(TipsKind kind)
     {
-        if (tips != null || !IsHitTestVisible || Ui.InFront != null) return;
+        if (tips != null || list != null || !IsHitTestVisible || Ui.InFront != null) return;
         // First, so that no key gets there in between.
         session.HasTips = true;
         CloseControls();
         pressed.Clear();
         ForgetFingers();
-        tips = new(kind, ActualWidth > 600 && Theme.TextScale <= 1.3, () => CloseTips(seen: true)) { Margin = new Thickness(0, IsSmall ? 0 : BarHeight, 0, 0) };
+        tips = new(kind, ActualWidth > 600 && Theme.TextScale <= 1.3, OwnKeyName, () => CloseTips(seen: true)) { Margin = new Thickness(0, IsSmall ? 0 : BarHeight, 0, 0) };
         isPushed = false;
         Children.Add(tips);
         ShowBar();
@@ -225,7 +230,7 @@ sealed partial class SessionView : Grid
     }
 
     /// Something else comes in front of the picture.
-    public void Uncover() { ForgetFingers(); CloseControls(); CloseTips(seen: false); ShowCaptions(); }
+    public void Uncover() { ForgetFingers(); HideList(); CloseControls(); CloseTips(seen: false); ShowCaptions(); }
 
     void ShowIcon() => (tune.Foreground, tune.Background) = controls != null ? (Theme.Text, Theme.Fill) : (Theme.Soft, Theme.Clear);
 
@@ -313,13 +318,14 @@ sealed partial class SessionView : Grid
 
     void WindowChanged(AppWindow sender, AppWindowChangedEventArgs change) { if (change.DidPresenterChange) Place(); }
     /// Nothing may stay pressed there when this PC's keyboard goes elsewhere.
-    void Activated(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState == WindowActivationState.Deactivated) { pressed.Clear(); ForgetFingers(); session.ReleaseAll(); } }
+    void Activated(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState == WindowActivationState.Deactivated) { pressed.Clear(); ForgetFingers(); session.ReleaseAll(); HideList(); } else ShowHints(); }
 
     void Place()
     {
         var isFull = window.IsFull;
         arrow.Margin = panel.Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0);
         full.Content = isFull ? "Exit full screen" : "Full screen";
+        ShowHints();
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
         controls?.Place(captions.Width.Value);
         isPushed = false;
@@ -478,7 +484,7 @@ sealed partial class SessionView : Grid
         var seconds = Stopwatch.GetElapsedTime(glided).TotalSeconds;
         if (seconds < 0.001) return;
         glided = Stopwatch.GetTimestamp();
-        if (mouse is not { } at || session.Zoom <= 1 || controls != null || tips != null || Ui.InFront != null) { StopGliding(); return; }
+        if (mouse is not { } at || session.Zoom <= 1 || controls != null || tips != null || list != null || Ui.InFront != null) { StopGliding(); return; }
         // After a pause it goes on where it was, without a jump.
         seconds = Math.Min(seconds, 0.05);
         var moved = session.Move(Zooming.Push(at.X, panel.ActualWidth) * seconds, Zooming.Push(at.Y, panel.ActualHeight) * seconds);

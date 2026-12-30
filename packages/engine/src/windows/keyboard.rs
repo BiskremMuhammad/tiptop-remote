@@ -1,7 +1,10 @@
 //! While another computer is in front, every key goes there: also Alt+Tab and the Windows key, which Windows would keep for
 //! itself. Only a low-level hook sees those first. Windows allows no program to take Ctrl+Alt+Del.
 
+mod own_key;
+
 use std::{
+    cell::Cell,
     collections::BTreeSet,
     sync::{Mutex, PoisonError, mpsc},
     thread::{self, JoinHandle},
@@ -20,14 +23,20 @@ use windows::Win32::{
 
 use super::scancodes::{swap, usage};
 use crate::message::{Key, modifier};
+pub use own_key::OwnKey;
+use own_key::{Own, Phase};
 
 /// What the hook tells its owner.
 pub enum Pressed {
     Key(Key),
     /// Windows showed something of its own, such as the lock screen, and may have kept the release of a key.
     LostTrack,
-    /// Ctrl+Alt+Shift+T, the only shortcut that stays here: for whoever has no mouse. `LostTrack` came right before.
+    /// Ctrl+Alt+Shift+T, which works on every keyboard, also for whoever has no mouse. `LostTrack` came right before.
     Controls,
+    /// Our own key with one of our letters, or with 1 to 9.
+    Shortcut(u8),
+    /// The list of them shows, or goes. `LostTrack` came right before it shows.
+    List(bool),
 }
 
 const CAPS_LOCK: u16 = 0x39;
@@ -49,6 +58,7 @@ struct Target {
     dropped: BTreeSet<u16>,
     last: Instant,
     alt_is_command: bool,
+    own: Own,
     send: Box<dyn Fn(Pressed) + Send>,
 }
 
@@ -76,6 +86,7 @@ impl KeyboardHook {
             dropped: BTreeSet::new(),
             last: Instant::now(),
             alt_is_command,
+            own: Own::new(),
             send: Box::new(send),
         });
         let (tell, started) = mpsc::channel();
@@ -151,7 +162,41 @@ impl KeyboardHook {
     /// The window lost the keyboard: nothing is held any more.
     pub fn forget_held() {
         if let Some(target) = &mut *target() {
+            target.forget_own_key();
             target.held.clear();
+        }
+    }
+
+    /// The key for our shortcuts. Nothing: as the keyboard in use needs it.
+    pub fn choose_own_key(chosen: Option<OwnKey>) {
+        if let Some(target) = &mut *target() {
+            target.choose_own_key(chosen);
+        }
+    }
+
+    /// Whether our own key works. It also does while keys are Windows' own, but not while the app asks something.
+    pub fn take_own_key(on: bool) {
+        if let Some(target) = &mut *target() {
+            target.take_own_key(on);
+        }
+    }
+
+    /// What it is as long as nobody chose.
+    pub fn own_key_without_choice(window: isize) -> OwnKey {
+        own_key::without_choice(HWND(window as *mut _))
+    }
+
+    /// The list was closed here.
+    pub fn close_list() {
+        if let Some(target) = &mut *target() {
+            target.close_list();
+        }
+    }
+
+    /// Before a click or the wheel goes to the other computer: with our own key held it is one with that key.
+    pub fn go_through() {
+        if let Some(target) = &mut *target() {
+            target.go_through(is_caps_lock_on());
         }
     }
 }
@@ -184,12 +229,47 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         if let Some(target) = &mut *target() {
             if front != HWND(target.window as *mut _) {
                 target.pass_by(code, extended, down);
-            } else if target.take(code, extended, down, is_caps_lock_on()) {
-                return LRESULT(1);
+            } else {
+                if down && target.own.phase == Phase::Up {
+                    target.own.look_at_keyboard(front);
+                }
+                let caps_lock = is_caps_lock_on();
+                let is_ours = target
+                    .own_key(code, extended, down, event.vkCode, caps_lock)
+                    .unwrap_or_else(|| target.take(code, extended, down, caps_lock));
+                if let Phase::Waiting(_) = target.own.phase {
+                    start_waiting();
+                }
+                if is_ours {
+                    return LRESULT(1);
+                }
             }
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+thread_local! {
+    /// While our own key is held alone. Windows runs it on the thread that asked, which is the hook's.
+    static CLOCK: Cell<usize> = const { Cell::new(0) };
+}
+
+fn start_waiting() {
+    if CLOCK.get() == 0 {
+        CLOCK.set(unsafe { SetTimer(None, 0, 25, Some(on_time)) });
+    }
+}
+
+unsafe extern "system" fn on_time(_: HWND, _: u32, id: usize, _: u32) {
+    let mut target = target();
+    if let Some(target) = &mut *target {
+        target.wait();
+        if let Phase::Waiting(_) = target.own.phase {
+            return;
+        }
+    }
+    let _ = unsafe { KillTimer(None, id) };
+    CLOCK.set(0);
 }
 
 unsafe extern "system" fn on_switch(
@@ -202,6 +282,7 @@ unsafe extern "system" fn on_switch(
     _: u32,
 ) {
     if let Some(target) = &mut *target() {
+        target.forget_own_key();
         target.held.clear();
         target.windows.clear();
         target.dropped.clear();
@@ -285,6 +366,7 @@ impl Target {
     /// Lets go of everything there. What is still down here does nothing more until it is pressed anew.
     fn release(&mut self) {
         self.dropped.append(&mut self.held);
+        self.own_key_released();
         (self.send)(Pressed::LostTrack);
     }
 
@@ -345,10 +427,13 @@ mod tests {
     use super::*;
 
     const ENTER: u32 = 0x1C;
-    const A: u32 = 0x1E;
+    pub const A: u32 = 0x1E;
+
+    /// Not for the other computer: one of our letters, or alone the list.
+    pub const OURS: u16 = 0x1000;
 
     /// What the other computer gets: usage, and whether it is down. `None`: everything is released.
-    fn listening() -> (Target, mpsc::Receiver<Option<(u16, bool)>>) {
+    pub fn listening() -> (Target, mpsc::Receiver<Option<(u16, bool)>>) {
         let (send, sent) = mpsc::channel();
         let target = Target {
             window: 0,
@@ -358,11 +443,14 @@ mod tests {
             dropped: BTreeSet::new(),
             last: Instant::now(),
             alt_is_command: false,
+            own: Own::new(),
             send: Box::new(move |pressed| {
                 let _ = send.send(match pressed {
                     Pressed::Key(key) => Some((key.usage, key.down)),
                     Pressed::LostTrack => None,
                     Pressed::Controls => Some((0, true)),
+                    Pressed::Shortcut(letter) => Some((OURS + u16::from(letter), true)),
+                    Pressed::List(shows) => Some((OURS, shows)),
                 });
             }),
         };
@@ -406,9 +494,9 @@ mod tests {
         assert_eq!(sent.try_iter().collect::<Vec<_>>(), all);
     }
 
-    const CONTROL: u32 = 0x1D;
+    pub const CONTROL: u32 = 0x1D;
     const ALT: u32 = 0x38;
-    const SHIFT: u32 = 0x2A;
+    pub const SHIFT: u32 = 0x2A;
     const LETTER_T: u32 = 0x14;
 
     #[test]
@@ -541,6 +629,7 @@ mod tests {
             dropped: BTreeSet::new(),
             last: Instant::now(),
             alt_is_command: true,
+            own: Own::new(),
             send: Box::new(move |pressed| {
                 if let Pressed::Key(key) = pressed {
                     let _ = send.send((key.usage, key.down, key.is_repeat, key.modifiers));
