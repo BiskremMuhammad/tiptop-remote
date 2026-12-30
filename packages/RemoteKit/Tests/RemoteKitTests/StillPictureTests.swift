@@ -117,7 +117,7 @@ import VideoToolbox
         }
         print("SHARP a page that moved: \(moving) bytes each, then still: \(sharp.map { String(format: "%.1f dB", $0) })")
         #expect(moving[1] < moving[0] * 2 / 3, "less while it moves")
-        #expect(sharp[1] > 45 && sharp[1] > sharp[0] - 2, "\(sharp)")
+        #expect(sharp[0] > 45 && sharp[1] > 45 && sharp[1] > sharp[0] - 2, "\(sharp)")
     }
 
     /// Text is there to be read once it stands still, on every line.

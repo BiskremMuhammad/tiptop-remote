@@ -190,7 +190,7 @@ public final class AccountService {
     @ObservationIgnored private var syncAgain = false
     /// The last look at the server didn't succeed.
     @ObservationIgnored private var isBehind = false
-    /// How many looks in a row the server has refused, and when it last did.
+    /// How many looks in a row the server has refused, and when it last did. One that something asked for before the next was due doesn't count.
     @ObservationIgnored private var refusedLooks = 0
     @ObservationIgnored private var refusedAt: ContinuousClock.Instant?
     /// For the waiting after a no. A test moves its own.
@@ -1100,7 +1100,6 @@ public final class AccountService {
                 try await Task.sleep(for: .seconds(2))
                 guard let self else { return }
                 // The one every minute comes whatever was refused, so that a removal is never heard of later.
-                let mayLook = refusedAt.map { $0.duration(to: self.now()) >= Self.pause(after: refusedLooks) } ?? true
                 // Not while a slow one still runs: that would ask again at once, also after a no.
                 if tick % 30 == 0 || mayLook && !isSyncing && (isBehind || joining != nil || request != nil) { await sync() }
             }
@@ -1127,6 +1126,9 @@ public final class AccountService {
         refusals < 1 ? .zero : min(.seconds(2 << min(refusals, 5)), .seconds(60))
     }
 
+    /// Whether the wait after the last refused look is over.
+    private var mayLook: Bool { refusedAt.map { $0.duration(to: now()) >= Self.pause(after: refusedLooks) } ?? true }
+
     /// One at a time; asking while it runs makes it go round once more.
     private func sync() async {
         guard !isSyncing else { syncAgain = true; return }
@@ -1137,7 +1139,12 @@ public final class AccountService {
             syncAgain = false
             let era = era, began = Date.now
             var isRefused = false
-            defer { if era == self.era { (refusedLooks, refusedAt) = isRefused ? (refusedLooks + 1, self.now()) : (0, nil) } }
+            defer {
+                if era == self.era {
+                    // Something may have asked for this one in between. Then the next one comes when it would have come anyway.
+                    if !isRefused { (refusedLooks, refusedAt) = (0, nil) } else if mayLook { (refusedLooks, refusedAt) = (refusedLooks + 1, self.now()) }
+                }
+            }
             do {
                 switch phase {
                 case .waiting:
