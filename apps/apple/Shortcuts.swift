@@ -178,23 +178,25 @@ struct ShortcutList<Shapes: View>: View {
 
 /// The list over the picture, while it shows.
 struct ShortcutLayer: View {
-    let controls: SessionControls
+    let session: RemoteSession
+    private var controls: SessionControls { session.controls }
     var isLow = false
     var body: some View {
-        ZStack { if controls.isListing { ShortcutList(all: controls.shortcuts?() ?? [], isLow: isLow) { controls.closeList() } shapes: {}.transition(.opacity) } }
+        ZStack { if controls.isListing { ShortcutList(all: controls.shortcuts?() ?? [], isLow: isLow) { controls.closeList() } shapes: { DisplayShapes(session: session, high: isLow ? 64 : 96) }.transition(.opacity) } }
             .animation(Theme.quick, value: controls.isListing)
     }
 }
 
 extension View {
     /// The mouse rests on a button: its shortcut too. Only a Mac shows that.
-    func says(_ name: String, _ letter: Character) -> some View { modifier(Says(name: name, letter: letter)) }
+    /// `always`: its name also without one.
+    func says(_ name: String, _ letter: Character, always: Bool = false) -> some View { modifier(Says(name: name, letter: letter, always: always)) }
 }
 private struct Says: ViewModifier {
-    let name: String, letter: Character
+    let name: String, letter: Character, always: Bool
     func body(content: Content) -> some View {
         #if os(macOS)
-        WithShortcutKey { key in content.help(key.wrappedValue.name.map { "\(name), \($0) + \(String(letter))" } ?? "") }
+        WithShortcutKey { key in content.help(key.wrappedValue.name.map { "\(name), \($0) + \(String(letter))" } ?? (always ? name : "")) }
         #else
         content
         #endif

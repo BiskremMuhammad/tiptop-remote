@@ -13,6 +13,8 @@ final class KeySender {
     @ObservationIgnored var isCovered = false
     /// Before a key that doesn't come from the on-screen keyboard's text.
     @ObservationIgnored var interrupts: (() -> Void)?
+    /// Whether what is typed may go out now. It may wait for a click after a change of the display, and then it is gone. `isRepeat`: of a held key.
+    @ObservationIgnored var mayType: ((_ isRepeat: Bool) -> Bool)?
     @ObservationIgnored private let channel: SecureChannel
     /// What is down on a connected keyboard.
     @ObservationIgnored private var down: [UInt16] = []
@@ -39,6 +41,8 @@ final class KeySender {
         if key == Self.capsLock { send(key, down: true); send(key, down: false); return }
         let usage = KeySwap.isOn ? KeySwap.swap(key) : key
         guard !down.contains(usage) else { return }
+        // Shift and the like alone are no typing.
+        guard Self.meaning[usage] != nil || mayType?(false) != false else { return }
         down.append(usage)
         send(usage, down: true)
         stopRepeating()
@@ -46,7 +50,7 @@ final class KeySender {
         // iOS says when a key goes down and up, not that it repeats.
         repeating = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.repeating = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.send(usage, down: true, isRepeat: true) } }
+                self?.repeating = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { if self?.mayType?(true) != false { self?.send(usage, down: true, isRepeat: true) } } }
             }
         }
     }
@@ -72,6 +76,7 @@ final class KeySender {
         guard !isCovered else { return }
         IdleClose.touched()
         interrupts?()
+        guard mayType?(false) != false else { return letGo() }
         if shift { held.append(Self.shift); send(Self.shift, down: true) }
         send(usage, down: true)
         send(usage, down: false)
@@ -82,6 +87,7 @@ final class KeySender {
     func type(_ text: String) {
         guard !isCovered else { return }
         IdleClose.touched()
+        guard mayType?(false) != false else { return letGo() }
         let isShortcut = !modifiers.isDisjoint(with: [.control, .option, .command])
         var plain = ""
         func send() { for part in Typed.parts(plain) { try? channel.send(.text, json: part) }; plain = "" }
@@ -94,6 +100,7 @@ final class KeySender {
 
     /// ⌘V, after the text itself was sent.
     func paste() {
+        guard mayType?(false) != false else { return letGo() }
         if !modifiers.contains(.command) { toggle(Self.command) }
         tap(Self.v)
     }
