@@ -213,6 +213,8 @@ static class Ui
         {
             var item = Bare(Line(name, 14, isAlert ? Theme.Accent : null), () => { chosen = act; menu.Hide(); }, 9).Named(name);
             (item.Height, item.Padding, item.HorizontalAlignment, item.HorizontalContentAlignment) = (36, new Thickness(12, 0, 12, 1), HorizontalAlignment.Stretch, HorizontalAlignment.Left);
+            // Close to the edge of the menu, which would cut off a wider ring.
+            item.FocusVisualMargin = new Thickness(-3);
             item.PointerEntered += (_, _) => item.Background = Theme.Fill;
             item.PointerExited += (_, _) => item.Background = Theme.Clear;
             list.Children.Add(item);
