@@ -73,7 +73,8 @@ async fn opened_over(
 #[derive(Debug, PartialEq)]
 enum Event {
     Clipboard(String),
-    RoundTrip,
+    /// In milliseconds. Checked by the test itself: a panic in here would only end the session's task, unseen.
+    RoundTrip(f64),
     Ended,
 }
 
@@ -84,6 +85,11 @@ impl Events {
         let (sender, receiver) = mpsc::unbounded_channel();
         (Arc::new(Self(sender)), receiver)
     }
+}
+
+/// Between two ends in the same process, also on a busy machine.
+fn is_quick(milliseconds: f64) -> bool {
+    (0.0..5000.0).contains(&milliseconds)
 }
 
 impl SessionEvents for Events {
@@ -98,8 +104,7 @@ impl SessionEvents for Events {
         Ok(())
     }
     fn round_trip(&self, milliseconds: f64) -> Result<(), PlatformError> {
-        assert!((0.0..5000.0).contains(&milliseconds));
-        let _ = self.0.send(Event::RoundTrip);
+        let _ = self.0.send(Event::RoundTrip(milliseconds));
         // What an app's exception looks like. It must not end the session.
         Err(PlatformError::Failed { why: "oops".into() })
     }
@@ -304,17 +309,16 @@ async fn a_whole_session() {
         ]
     );
     assert!(sender.send_clipboard("from the host".into()));
-    let mut seen = Vec::new();
-    while seen.len() < 2 {
-        let event = soon(heard.recv()).await.unwrap();
-        if !seen.contains(&event) {
-            seen.push(event);
+    let (mut round_trip, mut copied) = (None, None);
+    while round_trip.is_none() || copied.is_none() {
+        match soon(heard.recv()).await.unwrap() {
+            Event::RoundTrip(milliseconds) => round_trip = Some(milliseconds),
+            Event::Clipboard(text) => copied = Some(text),
+            Event::Ended => panic!("the session ended"),
         }
     }
-    assert!(
-        seen.contains(&Event::RoundTrip)
-            && seen.contains(&Event::Clipboard("from the host".into()))
-    );
+    assert!(round_trip.is_some_and(is_quick), "{round_trip:?}");
+    assert_eq!(copied.as_deref(), Some("from the host"));
 
     // The host ends it: everything held is released, and the viewer hears about it once.
     sender.close();
@@ -343,7 +347,10 @@ async fn leaving_is_not_reported_as_a_lost_connection() {
     assert_eq!(*typed.lock().unwrap(), ["release all"]);
     // The sender of events is gone, and "ended" was never sent.
     while let Some(event) = soon(heard.recv()).await {
-        assert_eq!(event, Event::RoundTrip);
+        assert!(
+            matches!(event, Event::RoundTrip(milliseconds) if is_quick(milliseconds)),
+            "{event:?}"
+        );
     }
 }
 
@@ -586,7 +593,8 @@ async fn a_first_picture_that_is_still_arriving_is_waited_for() {
 async fn a_second_picture_that_is_still_arriving_is_waited_for() {
     let (viewer, host) = opened_slowly().await;
     let mut host = host.into_channel();
-    let session = ViewerSession::start(viewer, Events::new().0);
+    let (events, mut heard) = Events::new();
+    let session = ViewerSession::start(viewer, events);
     let sending = async {
         host.sender
             .send_json(MessageType::VideoConfig, &config())
@@ -617,6 +625,22 @@ async fn a_second_picture_that_is_still_arriving_is_waited_for() {
         session.shown();
         tokio::time::sleep(Duration::from_secs(150)).await;
         assert_eq!(session.problem(), None);
+        // Some answers waited behind the picture, and behind the two that this simple host sends when the viewer asks again after 10
+        // seconds. Afterwards they are quick, and still come.
+        let mut slowest = 0.0_f64;
+        while let Ok(event) = heard.try_recv() {
+            match event {
+                Event::RoundTrip(milliseconds) => slowest = slowest.max(milliseconds),
+                event => panic!("{event:?}"),
+            }
+        }
+        assert!((20_000.0..100_000.0).contains(&slowest), "{slowest}");
+        let next = timeout(Duration::from_secs(5), heard.recv()).await;
+        let next = next.expect("it no longer reads");
+        assert!(
+            matches!(next, Some(Event::RoundTrip(milliseconds)) if is_quick(milliseconds)),
+            "{next:?}"
+        );
         session.leave();
     };
     let both = async { tokio::join!(sending, taking) };
