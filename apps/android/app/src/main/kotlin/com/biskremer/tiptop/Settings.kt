@@ -11,7 +11,7 @@ import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
 /** What the person chose. Nothing secret is in here. */
-class Settings(context: Context, name: String = "settings") {
+class Settings(context: Context, name: String = "settings") : Updates.Memory {
     private val saved: SharedPreferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     var appearance by text("appearance", "auto")
@@ -36,6 +36,9 @@ class Settings(context: Context, name: String = "settings") {
     /** Zero is never. That is only about a computer that is open in front: when the app is left, it closes at once. */
     var idleMinutes by number("idleMinutes", 0)
 
+    override var lookedAt by long("lookedAt", 0)
+    override var isTester by flag("isTester", false)
+
     /** The style the person chose for a computer. */
     fun look(id: String) = DeviceLook.from(saved.getString("look.$id", null))
     fun setLook(id: String, look: DeviceLook?) = saved.edit { if (look == null) remove("look.$id") else putString("look.$id", look.id) }
@@ -43,6 +46,7 @@ class Settings(context: Context, name: String = "settings") {
     private fun text(key: String, usual: String) = Saved(saved.getString(key, usual)!!) { putString(key, it) }
     private fun flag(key: String, usual: Boolean) = Saved(saved.getBoolean(key, usual)) { putBoolean(key, it) }
     private fun number(key: String, usual: Int) = Saved(saved.getInt(key, usual)) { putInt(key, it) }
+    private fun long(key: String, usual: Long) = Saved(saved.getLong(key, usual)) { putLong(key, it) }
     private fun part(key: String, usual: Float) = Saved(saved.getFloat(key, usual)) { putFloat(key, it) }
 
     private inner class Saved<T>(first: T, private val write: SharedPreferences.Editor.(T) -> Unit) : ReadWriteProperty<Settings, T> {
