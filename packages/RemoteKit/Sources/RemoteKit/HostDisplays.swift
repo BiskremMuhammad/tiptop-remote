@@ -45,6 +45,8 @@ public struct HostDisplays: Sendable {
     private var home: DisplayID
     private var isTypingOpen = true
     private var opensWhenConfirmed = false
+    /// The viewer has that picture, and still thinks that there is one display.
+    private var isAloneThere = false
     /// The host changed by itself: a viewer that doesn't say which display it means may still see the old one.
     private var isUnconfirmed = false
 
@@ -76,6 +78,7 @@ public struct HostDisplays: Sendable {
             acts.append(.list(Displays(displays: sent)))
             if sent.count == 1, isThere, stoppedAt == nil { opensWhenConfirmed = true; acts.append(.whole) }
         }
+        openWhenAlone()
         guard starting == nil else { return acts }
         // The new list is out before the new picture.
         if let awaySince, time - awaySince >= Self.away, !mustSend, let main = list.first { return acts + start(main.id, isWish: false, time) }
@@ -85,7 +88,8 @@ public struct HostDisplays: Sendable {
 
     /// The pictures of the one that is shown stopped. With no other display that is the end, as ever.
     public mutating func stopped(at time: Double) -> [Act] {
-        guard desk.count > 1 else { return [.giveUp] }
+        // It may be off the desk already, and then the one that is left comes next.
+        guard desk.count > 1 || key(of: shown) == nil else { return [.giveUp] }
         stoppedAt = stoppedAt ?? time
         return []
     }
@@ -143,8 +147,16 @@ public struct HostDisplays: Sendable {
     /// The viewer has the picture that was asked for with `whole`, or the first one of a new display.
     public mutating func confirmed() {
         isUnconfirmed = false
-        if opensWhenConfirmed { isTypingOpen = true }
+        if opensWhenConfirmed { isAloneThere = true }
         opensWhenConfirmed = false
+        openWhenAlone()
+    }
+
+    /// With one display all windows are on it, so typing needs no click. Not while another one is back that the viewer hasn't heard of.
+    private mutating func openWhenAlone() {
+        if sent.count != 1 { isAloneThere = false }
+        guard isAloneThere, desk.count == 1, key(of: shown) != nil else { return }
+        (home, isTypingOpen, isAloneThere) = (shown, true, false)
     }
 
     // MARK: Clicking and typing
