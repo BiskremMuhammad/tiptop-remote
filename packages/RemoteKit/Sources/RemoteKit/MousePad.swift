@@ -30,10 +30,11 @@ public struct MousePad: Sendable {
     /// Two taps this close together are a double click, and two fingers this quickly up again a right click.
     static let twice = 0.35, pairTime = 0.5
 
-    /// How much further than the finger the pointer goes. `speed` is the finger's, in points a second.
+    /// How much further than the finger the pointer goes: up to a slow finger's speed, and from a fast one's, in points a second. Evenly in between.
+    static let slow = (speed: 300.0, gain: 1.5), fast = (speed: 1500.0, gain: 3.0)
     public static func gain(_ speed: Double) -> Double {
-        guard speed.isFinite else { return 1.5 }
-        return 1.5 + 1.5 * max(0, min(1, (speed - 300) / 1200))
+        guard speed.isFinite else { return slow.gain }
+        return slow.gain + (fast.gain - slow.gain) * max(0, min(1, (speed - slow.speed) / (fast.speed - slow.speed)))
     }
 
     private enum State: Equatable {
