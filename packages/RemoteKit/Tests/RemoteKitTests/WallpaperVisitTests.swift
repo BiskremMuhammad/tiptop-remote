@@ -563,13 +563,14 @@ import Testing
         let silent = Task { [hostKey] in
             let channel = try await SecureChannel.accept(over: far)
             if saysWho { try await channel.send(.hostAuth, json: HostAuth(name: "Studio", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: ""), wallpaper: true)) }
-            while true { _ = try await channel.receive() }
+            while (try? await channel.receive()) != nil {}
         }
         let visitor = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey, patience: .milliseconds(300))
         let error = await #expect(throws: (any Error).self) { _ = try await visitor.visit(near, host: me, have: nil) }
         #expect({ if case AuthError.timedOut? = error { true } else { false } }(), "\(String(describing: error))")
         #expect(ContinuousClock.now - started < .seconds(10) && WallpaperVisitor(viewerKey: Data(), deviceKey: deviceKey).patience == .seconds(15))
-        _ = await silent.result
+        // It got as far as it should, and was silent only then.
+        try await silent.value
         far.close()
     }
 

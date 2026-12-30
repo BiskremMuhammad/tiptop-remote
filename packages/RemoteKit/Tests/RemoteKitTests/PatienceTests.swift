@@ -38,11 +38,12 @@ import Testing
             let channel = try await SecureChannel.accept(over: far)
             guard steps > 1 else { return }
             try await channel.send(.hostAuth, json: HostAuth(name: "Air", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: "")))
-            _ = try await channel.receive()
+            _ = try? await channel.receive()
         }
         let error = await #expect(throws: (any Error).self) { try await viewer(hosts: trusted()).authenticate(near, picked: .known(hostKey.publicKey, name: "Air")) }
         #expect(error.map(isTimedOut) == true && ContinuousClock.now - started < .seconds(10), "\(String(describing: error))")
-        _ = try? await host.value
+        // It got as far as it should, and was silent only then.
+        try await host.value
         far.close()
     }
 
