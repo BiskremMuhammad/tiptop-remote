@@ -208,6 +208,8 @@ static partial class Demo
                     case "leaves": await Leaves(window, model, value); break;
                     case "closer": await Closer(window, model, value); break;
                     case "tips": await Tips(window, model); break;
+                    case "pan": await Pan(window); break;
+                    case "fingers": await Hands(window, model, value); break;
                     case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;
                     case "moving": await Moving(window, model, isSending: value == "there"); break;
                     case "say": model.Viewer.Session!.Files.Say("That can’t be sent."); await Task.Delay(300); break;
@@ -342,6 +344,58 @@ static partial class Demo
     }
 
     static async Task Click(MainWindow window, double x, double y) { await Mouse(window, x, y, (0x2, 0), (0x4, 0)); await Task.Delay(700); }
+
+    /// Real fingers, as far as Windows can tell. Each is where it is at which second: down at the first, along a straight way to the next, and up after
+    /// the last.
+    static async Task Touch(MainWindow window, params (double At, double X, double Y)[][] fingers)
+    {
+        const uint down = 0x10006, on = 0x20006, up = 0x40000;
+        if (!hasFingers) { hasFingers = InitializeTouchInjection(4, 3); if (!hasFingers) throw new InvalidOperationException($"No fingers: {Marshal.GetLastPInvokeError()}"); }
+        var scale = window.Content.XamlRoot.RasterizationScale;
+        var corner = new Corner();
+        ClientToScreen(window.Handle, ref corner);
+        var isDown = new bool[fingers.Length];
+        var isUp = new bool[fingers.Length];
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (isUp.Contains(false))
+        {
+            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+            var now = clock.Elapsed.TotalSeconds;
+            var told = new List<Contact>();
+            for (var i = 0; i < fingers.Length; i++)
+            {
+                var way = fingers[i];
+                if (isUp[i] || now < way[0].At) continue;
+                var to = Array.FindIndex(way, place => place.At > now);
+                // Not up before it was seen at its last place.
+                var isOver = to < 0 && isDown[i];
+                if (!isDown[i]) to = 0; else if (to < 0) to = way.Length - 1;
+                var (a, b) = (way[Math.Max(to - 1, 0)], way[to]);
+                var part = b.At > a.At ? Math.Clamp((now - a.At) / (b.At - a.At), 0, 1) : 1;
+                var contact = new Contact { Type = 2, Id = (uint)i, Flags = !isDown[i] ? down : isOver ? up : on, X = corner.X + (int)Math.Round((a.X + (b.X - a.X) * part) * scale), Y = corner.Y + (int)Math.Round((a.Y + (b.Y - a.Y) * part) * scale) };
+                if (isOver && !rested.Remove(i)) { contact.Flags = on; rested.Add(i); isOver = false; }
+                (isDown[i], isUp[i]) = (true, isOver);
+                told.Add(contact);
+            }
+            if (told.Count > 0 && !InjectTouchInput((uint)told.Count, [.. told])) throw new InvalidOperationException($"Windows takes no fingers: {Marshal.GetLastPInvokeError()}");
+            await Task.Delay(10);
+        }
+        await Task.Delay(100);
+    }
+    static bool hasFingers;
+    static readonly HashSet<int> rested = [];
+    /// Windows' POINTER_TOUCH_INFO. What isn't named stays empty.
+    [StructLayout(LayoutKind.Explicit, Size = 144)]
+    struct Contact
+    {
+        [FieldOffset(0)] public uint Type;
+        [FieldOffset(4)] public uint Id;
+        [FieldOffset(12)] public uint Flags;
+        [FieldOffset(32)] public int X;
+        [FieldOffset(36)] public int Y;
+    }
+    [LibraryImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool InitializeTouchInjection(uint most, uint shows);
+    [LibraryImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool InjectTouchInput(uint count, [In] Contact[] contacts);
 
     /// Ctrl+Alt+Shift+T.
     static Task Shortcut(MainWindow window) => Strike(window, (0x11, 0x1D, true), (0x12, 0x38, true), (0x10, 0x2A, true), (0x54, 0x14, true), (0x54, 0x14, false), (0x10, 0x2A, false), (0x12, 0x38, false), (0x11, 0x1D, false));
@@ -673,7 +727,7 @@ static partial class Demo
         const byte letter = 0x41, space = 0x20;
         window.ComeForward();
         await Task.Delay(700);
-        Must(Shows() && !model.Viewer.Session!.SawTips, "they come over the first picture");
+        Must(Shows() && !model.Viewer.Session!.SawTips(TipsKind.Zoom), "they come over the first picture");
         window.Confirm("One question", "", "Yes", () => { });
         await Task.Delay(700);
         Must(!Shows(), "never while Tiptop asks something");
@@ -712,6 +766,134 @@ static partial class Demo
         Press(window, "Leave");
         await Task.Delay(1500);
         Must(model.Viewer.Session == null, "“Leave” leaves");
+    }
+
+    /// Tips that don't fit are scrolled by a finger, and that doesn't close them.
+    static async Task Pan(MainWindow window)
+    {
+        var list = Find<ScrollViewer>(Find<SessionTips>(window).Single()).First();
+        var at = list.TransformToVisual(window.Content).TransformPoint(new(list.ActualWidth / 2, list.ActualHeight - 40));
+        Must(list.ScrollableHeight > 0 && list.VerticalOffset == 0, "there is more below");
+        window.ComeForward();
+        await Task.Delay(700);
+        await Touch(window, [(0, at.X, at.Y), (0.05, at.X, at.Y), (0.5, at.X, at.Y - 160), (0.6, at.X, at.Y - 160)]);
+        await Task.Delay(700);
+        Must(Find<SessionTips>(window).Any() && list.VerticalOffset > 50, "a finger scrolls them, and they stay");
+    }
+
+    /// Fingers on the picture in both ways, with real touches. Started with `--touch --tips`.
+    static async Task Hands(MainWindow window, AppModel model, string look)
+    {
+        const string click = "button 0 down x1 held 0, button 0 up x1 held 0", right = "button 1 down x1 held 0, button 1 up x1 held 0";
+        var session = model.Viewer.Session!;
+        var view = Find<SessionView>(window).Single();
+        const double bar = 48;
+        var (x, y) = (view.ActualWidth / 2, bar + (view.ActualHeight - bar) / 2);
+        bool Shows(TipsKind kind) => Find<SessionTips>(window).Any(tips => tips.Kind == kind);
+        bool Has() => Find<SessionTips>(window).Any();
+        // Whatever comes over the picture lets go of everything there first.
+        bool Nothing() => Heard().Replace("release all", "").Trim(',', ' ') == "";
+        bool IsOpen() => Find<SessionControls>(window).Any();
+        async Task Tap(double x, double y) { await Touch(window, [(0, x, y), (0.06, x, y)]); await Task.Delay(700); }
+        async Task On(string name)
+        {
+            var button = Find<ButtonBase>(window).Single(one => NameOf(one) == name);
+            var at = button.TransformToVisual(window.Content).TransformPoint(new(button.ActualWidth / 2, button.ActualHeight / 2));
+            await Tap(at.X, at.Y);
+        }
+        async Task Pinch(double from, double to) { await Touch(window, [(0, x - from, y), (0.4, x - to, y), (0.6, x - to, y)], [(0, x + from, y), (0.4, x + to, y), (0.6, x + to, y)]); await Task.Delay(400); }
+        (double X, double Y) Tip() { var at = session.Point(view.Arrow.There.X, view.Arrow.There.Y); return (at.X, at.Y); }
+
+        window.ComeForward();
+        await Task.Delay(700);
+        Heard();
+        Must(Shows(TipsKind.Zoom), "opened without a finger, the tips are about zoom");
+        await Tap(60, 200);
+        Must(!Has() && Heard() == "", "a tap closes them and doesn't go there");
+        await Tap(x, y);
+        Must(Shows(TipsKind.Touch) && Nothing(), "the first finger shows its own, and does nothing there");
+        await Picture(window, "tips-touch-" + look);
+        await Tap(60, 200);
+        Must(!Has() && Heard() == "", "the next tap closes them");
+        await Tap(x, y);
+        Must(!Has() && Heard() == click, "then a tap is a click");
+        await Touch(window, [(0, x, y), (0.05, x, y)]);
+        await Touch(window, [(0, x, y), (0.05, x, y)]);
+        await Task.Delay(700);
+        Must(Heard() == click + ", button 0 down x2 held 0, button 0 up x2 held 0", "two are a double click");
+        await Touch(window, [(0, x, y), (0.9, x, y)]);
+        Must(Heard() == right, "holding is a right click, and nothing more when it goes up");
+        await Touch(window, [(0, x, y), (0.1, x, y), (0.4, x + 100, y), (0.5, x + 100, y)]);
+        Must(Heard() == click, "sliding drags");
+        await Touch(window, [(0, x - 30, y), (0.4, x - 30, y + 100), (0.7, x - 30, y + 100)], [(0, x + 30, y), (0.4, x + 30, y + 100), (0.7, x + 30, y + 100)]);
+        var rested = Heard();
+        await Task.Delay(500);
+        Must(rested.StartsWith("scroll 0 ") && !rested.Contains("button") && Heard() == "", "two fingers scroll, and after a rest nothing runs on");
+        await Touch(window, [(0, x - 30, y), (0.2, x - 30, y + 150)], [(0, x + 30, y), (0.2, x + 30, y + 150)]);
+        Heard();
+        await Task.Delay(400);
+        Must(Heard().StartsWith("scroll 0 "), "without one it does");
+        await Task.Delay(2500);
+        Heard();
+        await Pinch(50, 125);
+        Must(session.Zoom is > 1.5 and < 3 && Heard() == "", $"a pinch zooms, and none of it goes there ({session.Zoom:0.00})");
+        await Pinch(200, 50);
+        Must(session.Zoom == 1 && Heard() == "", "and back to all of it");
+
+        await On("Controls");
+        Must(IsOpen() && Nothing() && Says(window, "Tap where you want to click"), "a finger opens Controls");
+        await Picture(window, "controls-touch-" + look);
+        await On("Mouse");
+        Must(session.TouchIsMouse && Says(window, "Your finger moves the pointer") && !view.Arrow.IsShown, "Mouse is chosen");
+        await Picture(window, "controls-mouse-" + look);
+        await Tap(60, 200);
+        Must(!IsOpen() && Heard() == "", "a tap beside it closes it and doesn't go there");
+        await Tap(x, y);
+        Must(Shows(TipsKind.Mouse) && !view.Arrow.IsShown && Nothing(), "the first finger shows the tips for this way, without the pointer");
+        await Picture(window, "tips-mouse-" + look);
+        await Tap(60, 200);
+        Must(!Has() && view.Arrow.IsShown && view.Arrow.There == new Place(0.5, 0.5) && Heard() == "", "then the pointer is in the middle");
+
+        var before = Tip();
+        await Touch(window, [(0, 100, y), (0.1, 100, y), (1.1, 200, y), (1.2, 200, y)]);
+        Must(Tip().X - before.X is > 140 and < 165 && Tip().Y == before.Y && Heard() == "", $"it goes 1.5 times as far as a slow finger, wherever that is ({Tip().X - before.X:0.0})");
+        before = Tip();
+        await Tap(100, y + 60);
+        Must(Heard() == click && Tip() == before, "a tap clicks where the pointer is");
+        await Touch(window, [(0, 100, y), (0.1, 100, y)], [(0, 160, y), (0.1, 160, y)]);
+        await Task.Delay(300);
+        Must(Heard() == right, "with two it is the right button");
+        await Touch(window, [(0, 100, y), (0.8, 100, y), (1.2, 160, y), (1.3, 160, y)]);
+        Must(Heard() == click && Tip().X > before.X + 60, "held and then slid, it drags");
+        await Touch(window, [(0, 100, y), (0.4, 100, y + 80), (0.7, 100, y + 80)], [(0, 160, y), (0.4, 160, y + 80), (0.7, 160, y + 80)]);
+        Must(Heard() is var scrolled && scrolled.StartsWith("scroll 0 ") && !scrolled.Contains("button"), "two fingers scroll");
+        await Picture(window, "pointer-" + look);
+
+        await Pinch(50, 150);
+        Must(session.Zoom > 2, "it zooms");
+        await Picture(window, "pointer-zoomed-" + look);
+        var start = session.Spot(0, 0);
+        // To the right edge, and rest there.
+        await Touch(window, [(0, 100, y), (0.5, 600, y), (1.0, 600, y)]);
+        var pushed = session.Spot(0, 0);
+        Must(pushed.X > start.X + 0.02 && Heard() == "", $"at the edge the picture comes, while the finger is down ({start.X:0.000}, {pushed.X:0.000})");
+        await Task.Delay(500);
+        Must(session.Spot(0, 0) == pushed && view.Arrow.IsShown, "and stands still without one");
+
+        await Click(window, x, y);
+        Must(!view.Arrow.IsShown && Heard() == click, "a real mouse works as ever, with its own pointer");
+        await Touch(window, [(0, 100, y), (0.1, 100, y), (0.4, 140, y)]);
+        Must(view.Arrow.IsShown && Heard() == "", "a finger brings ours back");
+        // Something comes in between: what was held is let go, and the finger means nothing more.
+        var drag = Touch(window, [(0, 100, y), (0.8, 100, y), (1.0, 140, y), (2.2, 140, y), (2.5, 200, y)]);
+        await Task.Delay(1500);
+        window.Confirm("One question", "", "Yes", () => { });
+        await drag;
+        Press(window, "Cancel");
+        await Task.Delay(700);
+        Must(Heard() is var let && let.StartsWith("button 0 down x1 held 0, release all") && !let.Contains("up") && !Has(), "a question lets go of what a finger held, once");
+        await Tap(100, y);
+        Must(Heard() == click, "and after it a tap clicks again");
     }
 
     /// A new device asks while the window is closed to the icon near the clock. Windows' own notification is on the real screen, and is really clicked.

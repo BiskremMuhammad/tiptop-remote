@@ -222,7 +222,9 @@ struct RustInteropTests {
                 case .ping: try channel.send(.pong, payload)
                 case .videoFrame: try channel.send(.videoAck, json: VideoAck(sequence: try #require(VideoFrame(payload: payload)).sequence))
                 case .videoConfig, .videoAck, .keyframeRequest: break
-                default: #expect(try files.receive(type, payload), "unexpected \(type)")
+                default:
+                    // Nobody reads what this task throws.
+                    do { #expect(try files.receive(type, payload), "unexpected \(type)") } catch { Issue.record(error); throw error }
                 }
             }
         }

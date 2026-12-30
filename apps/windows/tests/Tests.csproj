@@ -26,5 +26,6 @@
     <Compile Include="../src/StartingOwn.cs" />
     <Compile Include="../src/WaysToSignIn.cs" />
     <Compile Include="../src/Zooming.cs" />
+    <Compile Include="../src/Fingers.cs" />
   </ItemGroup>
 </Project>

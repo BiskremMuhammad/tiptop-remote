@@ -6,8 +6,20 @@ import ServiceManagement
 
 /// A Mac that restarted can only be opened if Tiptop is running.
 enum LoginItem {
-    static var isOn: Bool { SMAppService.mainApp.status == .enabled }
-    static func set(_ on: Bool) {
+    #if DEBUG
+    /// The demo only looks switched.
+    @MainActor private static var looksOn = false
+    #endif
+    @MainActor static var isOn: Bool {
+        #if DEBUG
+        if Demo.folder != nil { return looksOn }
+        #endif
+        return SMAppService.mainApp.status == .enabled
+    }
+    @MainActor static func set(_ on: Bool) {
+        #if DEBUG
+        if Demo.folder != nil { looksOn = on; return }
+        #endif
         do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
         catch { log.error("Login item: \(error.localizedDescription, privacy: .public)") }
     }

@@ -181,6 +181,9 @@ foreach ($look in 'light', 'dark') {
     # The hint about files with a name from right to left.
     See "hint-arabic-$look" @('--look', $look) "press:Rename_MacBook_Air wait:700 write:حاسوب_غرفة_المكتب over wait:700 press:Open open press:Controls wait:700 press:Get_files_from_حاسوب_غرفة_المكتب wait:700 shot:hint-arabic-$look press:Leave wait:1500"
 }
+# Fingers, with real touches: the picture itself, a pointer to move, their tips and the wider panel.
+foreach ($look in 'light', 'dark') { See "fingers-$look" @('--look', $look, '--tips', '--touch') "over press:Open open fingers:$look press:Leave wait:1500" }
+See 'fingers-small' @('--look', 'light', '--touch', '--fingers') 'over small wait:700 press:Open open press:Controls wait:700 shot:controls-touch-small press:Mouse press:Tips wait:700 shot:tips-mouse-small press:Leave wait:1500'
 See 'tips-no-touchpad' @('--look', 'light', '--tips') 'over press:Open open shot:tips-no-touchpad press:Leave wait:1500'
 See 'controls-small' @('--look', 'light') 'over small wait:700 press:Open open report:1 press:Controls,_files_to_save wait:700 shot:controls-small press:Leave wait:1500'
 # Whoever leaves while something about files is on the screen or under way: all of it goes away later, on a page that is gone.
@@ -247,6 +250,7 @@ try {
         See "controls-large-$look" @('--look', $look) "over small wait:700 press:Open open report:3 press:Controls,_files_to_save wait:700 shot:controls-large-$look press:Leave wait:1500"
         See "hint-large-$look" @('--look', $look) "over small wait:700 press:Open open press:Controls wait:700 press:Get_files_from_MacBook_Air wait:700 shot:hint-large-$look press:Leave wait:1500"
         See "tips-large-$look" @('--look', $look, '--tips', '--touchpad') "over small wait:700 press:Open open shot:tips-large-$look press:Leave wait:1500"
+        See "fingers-large-$look" @('--look', $look, '--touch', '--fingers') "over small wait:700 press:Open open press:Controls wait:700 shot:controls-touch-large-$look press:Tips wait:700 shot:tips-touch-large-$look pan press:Tap_anywhere_to_start wait:700 press:Controls wait:700 press:Mouse press:Tips wait:700 shot:tips-mouse-large-$look press:Leave wait:1500"
         See "help-large-$look" @('--look', $look) "small wait:700 shot:home-large-$look press:Help wait:900 shot:help-large-$look scroll:9000 wait:700 shot:help-large-end-$look"
     }
 }

@@ -487,6 +487,150 @@ await Test("Zoom: its steps and words, what the wheel does, and how fast an edge
     Same(0.0, Zooming.Push(0, 40));
     return Task.CompletedTask;
 });
+static string Acts(IEnumerable<Act> acts) => string.Join(", ", acts.Select(act => act.Does switch
+{
+    Does.Move or Does.Scroll => $"{act.Does} {act.X:0.#} {act.Y:0.#}",
+    Does.Click => $"Click x{act.Count}",
+    Does.Pinch => $"Pinch {act.Factor:0.#}",
+    _ => $"{act.Does}",
+} + (act.At is { } at ? $" at {at.X:0} {at.Y:0}" : "")));
+await Test("Fingers on what they mean: click, right click, drag, scroll and zoom", () =>
+{
+    Place here = new(100, 100), other = new(160, 100);
+    var pad = new TouchPad();
+    string Tap(double time, Place place) => Acts([.. pad.Began([place], time), .. pad.Ended(true, 0, time + 0.1)]);
+    Same("Click x1 at 100 100", Tap(0, here));
+    Same("Click x2 at 105 100", Tap(0.3, new(105, 100)));
+    Same("Click x1 at 160 100", Tap(0.6, other));
+    Same("Click x1 at 160 100", Tap(3, other));
+    pad.Began([here], 5);
+    Same("RightClick at 100 100", Acts(pad.Held()));
+    Same("", Acts([.. pad.Moved([other], 6), .. pad.Ended(true, 0, 7)]));
+    pad.Began([here], 8);
+    Same("", Acts(pad.Moved([new(106, 100)], 8.1)));
+    Same("Hold at 100 100, Point at 120 100", Acts(pad.Moved([new(120, 100)], 8.2)));
+    Same("", Acts([.. pad.Began([new(120, 100), other], 8.3), .. pad.Ended(false, 1, 8.4)]));
+    Same("LetGo at 120 100", Acts(pad.Ended(true, 0, 8.5, isCancelled: true)));
+    // Beside the picture nothing begins, but two fingers may.
+    Same("", Acts([.. pad.Began([here], 10, isOnPicture: false), .. pad.Held(), .. pad.Moved([other], 10.1), .. pad.Ended(true, 0, 10.2)]));
+    pad.Began([here], 12);
+    pad.Began([here, other], 12.05);
+    Same("StartScroll at 130 100", Acts(pad.Moved([new(100, 110), new(160, 110)], 12.1)));
+    Same("Scroll 0 5", Acts(pad.Moved([new(100, 115), new(160, 115)], 12.2)));
+    Same("EndScroll", Acts([.. pad.Ended(false, 1, 12.3), .. pad.Ended(true, 0, 12.4)]));
+    return Task.CompletedTask;
+});
+await Test("Fingers that move a pointer: the same numbers as on the iPhone", () =>
+{
+    Same("1.5 1.5 2.25 3 3 1.5", string.Join(' ', ((double[])[0, 300, 900, 1500, 9000, double.NaN]).Select(MousePad.Gain)));
+    Place here = new(100, 100);
+    Place[] two = [here, new(160, 100)];
+    var pad = new MousePad();
+    string Tap(double time, double length = 0.1) => Acts([.. pad.Began([here], time), .. pad.Ended(true, 0, time + length)]);
+    var way = 0.0;
+    pad.Began([here], 0);
+    for (var step = 1; step <= 50; step++) way += pad.Moved([new(100 + step, 100)], step * 0.02).Sum(act => act.X);
+    Same(75.0, Math.Round(way, 6));
+    Same("", Acts(pad.Ended(true, 0, 2)));
+    Same("Click x1", Tap(3));
+    Same("Click x2", Tap(3.3));
+    Same("Click x3", Tap(3.6));
+    Same("Click x1", Tap(4.2));
+    Same("", Tap(6, 0.6));
+    // A thumb rolls a little. The click is where the pointer was.
+    Same("Move 7.5 4.5, Back, Click x1", Acts([.. pad.Began([here], 8), .. pad.Moved([new(105, 103)], 8.05), .. pad.Ended(true, 0, 8.1)]));
+    Same("Hold", Acts([.. pad.Began([here], 9), .. pad.Held()]));
+    Same("Move 15 0", Acts(pad.Moved([new(110, 100)], 10)));
+    Same("LetGo", Acts([.. pad.Began([new(110, 100), here], 10.1), .. pad.Ended(false, 1, 10.2), .. pad.Ended(true, 0, 10.3)]));
+    pad.Began([here], 12);
+    pad.Moved([new(108, 100)], 12.3);
+    Same("", Acts(pad.Held()));
+    pad.Ended(true, 0, 12.4);
+
+    void Down(double time) { pad.Began([here], time); pad.Began(two, time + 0.05); }
+    Down(14);
+    Same("RightClick", Acts([.. pad.Held(), .. pad.Ended(false, 1, 14.2), .. pad.Ended(true, 0, 14.25)]));
+    Down(15);
+    Same("", Acts(pad.Ended(true, 0, 16)));
+    Down(17);
+    Same("StartScroll, Scroll 0 5, EndScroll", Acts([.. pad.Moved([new(100, 110), new(160, 110)], 17.1), .. pad.Moved([new(100, 115), new(160, 115)], 17.2), .. pad.Ended(false, 1, 17.3)]));
+    Same("", Acts([.. pad.Moved([new(180, 180)], 17.4), .. pad.Began([new(180, 180), here], 17.5), .. pad.Ended(true, 0, 17.6)]));
+    Down(19);
+    Same("Pinch 2 at 130 100", Acts([.. pad.Moved([new(80, 100), new(180, 100)], 19.1), .. pad.Moved([new(30, 100), new(230, 100)], 19.2), .. pad.Ended(true, 0, 19.3)]));
+    // The finger that closed something stays down, and another one comes.
+    pad.Forget();
+    Same("", Acts([.. pad.Began(two, 21), .. pad.Moved([new(100, 150), new(160, 150)], 21.1), .. pad.Ended(true, 1, 21.2), .. pad.Ended(true, 0, 21.3)]));
+    Same("Click x1", Tap(22));
+    return Task.CompletedTask;
+});
+await Test("Fingers: whatever they do in whatever order, nothing stays pressed over there", () =>
+{
+    var random = new Random(1);
+    for (var i = 0; i < 6000; i++)
+    {
+        Fingers pad = i % 2 == 0 ? new TouchPad() : new MousePad();
+        var (fingers, time, isDown) = (new List<Place>(), 0.0, false);
+        void Check(List<Act> acts)
+        {
+            foreach (var act in acts)
+            {
+                if (act.Does is Does.Hold or Does.Click or Does.RightClick) Same(false, isDown);
+                if (act.Does == Does.LetGo) Same(true, isDown);
+                if (act.Does is Does.Hold or Does.LetGo) isDown = act.Does == Does.Hold;
+            }
+            Same(pad.IsDragging, isDown);
+        }
+        for (var step = 0; step < 40; step++)
+        {
+            time += 0.005 + random.NextDouble() * 0.5;
+            switch (random.Next(12))
+            {
+                case < 4: fingers.Add(new(random.Next(400), 100)); Check(pad.Began(fingers, time, random.Next(5) > 0)); break;
+                case < 7 when fingers.Count > 0: fingers[0] = new(fingers[0].X + random.Next(-20, 20), 100); Check(pad.Moved(fingers, time)); break;
+                case 7: Check(pad.Held()); break;
+                case 8: pad.Forget(); isDown = false; Check([]); break;
+                default:
+                    if (fingers.Count == 0) break;
+                    var one = random.Next(fingers.Count);
+                    fingers.RemoveAt(one);
+                    Check(pad.Ended(one == 0, fingers.Count, time, random.Next(2) == 0));
+                    break;
+            }
+            if (fingers.Count == 0) Same(false, isDown);
+        }
+    }
+    return Task.CompletedTask;
+});
+await Test("The pointer of a finger: always in sight, and it reaches every place", () =>
+{
+    Same((0.0, 384.0), Glass.Along(400, -300, 900, 16));
+    Same((0.0, 376.0), Glass.Along(400, -300, 900, 24));
+    Same((0.0, 400.0), Glass.Along(400, -800, 400.4, 16));
+    Same((100.0, 300.0), Glass.Along(400, 100, 300, 16));
+    Same((0.0, 0.0), Glass.Along(10, -50, 90, 16));
+    // The picture three times as large as its room, in the middle.
+    var glass = new Glass(800, 500, -800, -500, 1600, 1000);
+    var pointer = new GlassPointer();
+    pointer.ToMiddle(glass);
+    Same(new Place(0.5, 0.5), pointer.There);
+    pointer.Move(5000, 5000, glass);
+    Same(true, glass.Tip(pointer.There).To(new(784, 476)) < 1e-6);
+    var (pushX, pushY) = glass.Push(glass.Tip(pointer.There));
+    Same((-1200.0, -1200.0), (Math.Round(pushX, 6), Math.Round(pushY, 6)));
+    // Pushed until its end: then the tip gets to the very last point.
+    var end = new Glass(800, 500, -1600, -1000, 800, 500);
+    pointer.Put(new(784, 476), end);
+    pointer.Move(50, 50, end);
+    Same(true, pointer.There.To(new(1, 1)) < 1e-9);
+    // A finger that rolled and was a tap after all.
+    pointer.Put(new(400, 250), glass);
+    var was = pointer.There;
+    pointer.Began();
+    pointer.Move(7, -3, glass);
+    pointer.Back(glass);
+    Same(true, pointer.There.To(was) < 1e-9);
+    return Task.CompletedTask;
+});
 await Test("Files: what waits on the other computer, and long names cut in the middle", () =>
 {
     static bool All(string words) => true;
