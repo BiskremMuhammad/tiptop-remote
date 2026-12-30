@@ -1101,7 +1101,8 @@ public final class AccountService {
                 guard let self else { return }
                 // The one every minute comes whatever was refused, so that a removal is never heard of later.
                 let mayLook = refusedAt.map { $0.duration(to: self.now()) >= Self.pause(after: refusedLooks) } ?? true
-                if tick % 30 == 0 || mayLook && (isBehind || joining != nil || request != nil) { await sync() }
+                // Not while a slow one still runs: that would ask again at once, also after a no.
+                if tick % 30 == 0 || mayLook && !isSyncing && (isBehind || joining != nil || request != nil) { await sync() }
             }
         }
         defer { pulse.cancel(); backup.cancel() }
