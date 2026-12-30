@@ -39,7 +39,8 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         if m := re.fullmatch(r"/repos/(we/\w+)/issues/(\d+)/comments", path): return self.give(200, world["comments"].get(int(m[2]), []))
         if m := re.fullmatch(r"/repos/(we/\w+)/releases/tags/(.+)", path): return self.give(200, world["releases"][m[2]]) if m[2] in world["releases"] else self.give(404, {})
         if path == "/repos/we/app/commits/main": return self.give(200, {"sha": "a" * 40, "commit": {"committer": {"date": stamp(world["merged"])}}})
-        if path == "/repos/we/app/actions/workflows/release.yml/runs": return self.give(200, {"total_count": world["runs"]})
+        if path == "/repos/we/app/actions/workflows/release.yml/runs": return self.give(200, {"total_count": world["runs"], "workflow_runs": [{"id": 5}] * world["runs"]})
+        if path == "/repos/we/app/actions/runs/5/jobs": return self.give(200, {"jobs": [{"name": "apple", "conclusion": "cancelled"}, {"name": "proof", "conclusion": world["proof"]}]})
         self.give(404, {})
 
     do_GET = do_POST = do_PATCH = do_HEAD = do
@@ -52,13 +53,13 @@ home = f"http://127.0.0.1:{server.server_port}"
 (work / "watch.json").write_text(json.dumps({"mac": str(work / "sums"), "builds": "release.yml", "signer": {
     "repo": "we/updates", "login": "signer[bot]", "lists": [f"http://localhost:{server.server_port}/{name}.xml" for name in ("mac", "early")],
     "stoppers": [{"repo": "we/updates", "login": "owner"}, {"repo": "we/app", "login": "agents[bot]"}]}}))
-MAC, FILE, SILENT, BUILD = "The download for the Mac isn't the expected one", "https://github.com/we/app/releases/download/", "The signer is silent", "No version is being built"
+MAC, FILE, SILENT, BUILD = "The download for the Mac isn't the expected one", "https://github.com/we/app/releases/download/", "The signer is silent", "No version was built"
 
 
 def fresh(**more):
     """All is well."""
     world.clear()
-    world.update(mac=FILE + "mac%2Fv2/New.dmg", list=f'<enclosure url="{FILE}mac%2Fv2/New.zip"', merged=1, runs=1, comments={}, issues=[], releases={"mac/v2": {"published_at": stamp(48), "assets": [{"name": "New.dmg", "digest": "sha256:b2"}]}})
+    world.update(mac=FILE + "mac%2Fv2/New.dmg", list=f'<enclosure url="{FILE}mac%2Fv2/New.zip"', merged=1, runs=1, proof="success", comments={}, issues=[], releases={"mac/v2": {"published_at": stamp(48), "assets": [{"name": "New.dmg", "digest": "sha256:b2"}]}})
     alive()
     world.update(more)
 
@@ -105,7 +106,9 @@ fresh(down=["/mac"]); tries("the website doesn't answer: red, and no issue", red
 fresh(mac="https://example.com/x"); look(); world.update(mac=FILE + "mac%2Fv2/New.dmg", down=["/repos/we/app/commits/main"]); tries("while it can't look at all, it closes nothing", MAC, red=True)
 fresh(runs=0); tries("just merged, not built yet")
 fresh(runs=0, merged=4); alive(); tries("four hours and no build", BUILD)
-fresh(merged=30); alive(25); world["merged"] = 30; tries("nothing to do, and silent for 25 hours")
+fresh(merged=4); tries("the first try found no Mac, and the second did")
+fresh(merged=4, proof="skipped"); tries("four hours, and the build broke off", BUILD)
+fresh(merged=30); alive(25); tries("nothing to do, and silent for 25 hours")
 alive(27); tries("for 27", SILENT)
 fresh(merged=2); alive(11); tries("something was merged, and silent for 11 hours")
 alive(13); tries("for 13", SILENT)

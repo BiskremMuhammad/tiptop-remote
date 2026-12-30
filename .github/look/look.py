@@ -76,8 +76,13 @@ def the_mac_file():
 def the_builds(head):
     if now - at(head["commit"]["committer"]["date"]) < 3 * HOUR: return
     runs = github(f"repos/{REPO}/actions/workflows/{watch['builds']}/runs?head_sha={head['sha']}&event=push&branch=main&per_page=1")
-    if runs["total_count"] == 0:
-        wrong["No version is being built"] = f"The newest commit on main is older than three hours and `{watch['builds']}` never ran for it. Look under Actions whether that workflow is switched off."
+    if runs["total_count"] == 0: why = "never ran for it. Look under Actions whether that workflow is switched off."
+    else:
+        # What GitHub calls the whole run says little: it is a failure too when only a second try found a Mac. The proof is made after everything else.
+        jobs = github(f"repos/{REPO}/actions/runs/{runs['workflow_runs'][0]['id']}/jobs?filter=latest&per_page=100")["jobs"]
+        if any(job["name"] == "proof" and job["conclusion"] == "success" for job in jobs): return
+        why = "didn't finish it. An agent has to look at that run, and start it again if GitHub only had no machine."
+    wrong["No version was built"] = f"The newest commit on main is older than three hours and `{watch['builds']}` {why}"
 
 
 def is_lifted(stop, repo):
