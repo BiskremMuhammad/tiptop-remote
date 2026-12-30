@@ -1,10 +1,12 @@
 package com.biskremer.tiptop.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -71,11 +73,22 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     var free by remember { mutableStateOf(NOWHERE) }
     var isTyping by remember { mutableStateOf(false) }
     val isReachable = LocalReachable.current
-    fun type(on: Boolean) { isTyping = on; view?.setTyping(on) }
+    var controls by remember { mutableStateOf(false) }
+    var tips by remember { mutableStateOf(false) }
+    /** Every key and press is for that one. */
+    val covered = controls || tips
+    fun uncover() { controls = false; tips = false; if (isReachable) view?.isInFront = true }
+    fun type(on: Boolean) { uncover(); isTyping = on; view?.setTyping(on) }
+    fun control() { if (controls) return uncover(); tips = false; isTyping = false; controls = true }
+    // Once, over the first picture, and never in pictures of the demo.
+    LaunchedEffect(session.hasPicture, isReachable) {
+        if (session.hasPicture && isReachable && !settings.sawTouchTips && !RemoteScreenView.showsInPictures) { settings.sawTouchTips = true; isTyping = false; controls = false; tips = true }
+    }
+    BackHandler(isReachable && covered, ::uncover)
 
-    // The person can also put the keyboard away with the phone's own button.
+    // It also comes and goes by itself: with the phone's own button, or with a connected keyboard.
     val isUp = WindowInsets.isImeVisible
-    LaunchedEffect(isUp) { if (!isUp) isTyping = false }
+    LaunchedEffect(isUp) { isTyping = isUp }
     LaunchedEffect(view, full, free) { view?.setRoom(full, Area(full.left, full.top, full.width, (minOf(full.bottom, free.bottom) - full.top).coerceAtLeast(80f))) }
     LaunchedEffect(view, session.size) { session.size?.let { (width, height) -> view?.setPictureSize(width, height) } }
     DisposableEffect(view) { screen(view); onDispose { screen(null) } }
@@ -83,24 +96,34 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // A phone on its side has no height to spare, but black at both ends of the picture.
         val onSide = maxHeight < 500.dp && maxWidth > maxHeight
-        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable }
+        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable && !covered }
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-        Column(Modifier.fillMaxSize().then(buttons)) {
-            if (!onSide) Bar(session, isTyping, send) { type(!isTyping) }
-            Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { full = it.area() })
-        }
         Column(Modifier.fillMaxSize().then(buttons).imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { free = it.area() })
             if (isTyping || isUp) KeyRow(session, if (onSide) ({ type(false) }) else null)
         }
+        FileLine(session.files, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save)
+        // Below the bar, whose buttons do their own work.
+        if (covered) Box(Modifier.fillMaxSize().closes(::uncover))
+        Column(Modifier.fillMaxSize().then(buttons)) {
+            if (!onSide) Bar(session, isTyping, controls, ::control) { type(!isTyping) }
+            Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { full = it.area() }) {
+                androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { Tips("Touch", TOUCH, onSide, ::uncover) }
+                // Beside its round button, else below the icon in the bar.
+                androidx.compose.animation.AnimatedVisibility(controls, Modifier.align(if (onSide) Alignment.CenterEnd else Alignment.TopEnd).padding(end = if (onSide) 54.dp else 4.dp), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
+                    Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, send, save, { type(true) }, { controls = false; tips = true }, ::uncover)
+                }
+            }
+        }
         if (onSide && !isUp) {
             val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
-            RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart)) { session.leave() }
-            RoundButton("Send files", Icon.Send, edges.align(Alignment.BottomEnd).padding(bottom = 52.dp), session.files.isFree, send)
-            RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd)) { type(true) }
+            // Over the tips like their card.
+            val ground = if (tips) Theme.colors.panel else Theme.colors.raised
+            RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart), ground) { session.leave() }
+            RoundButton(controlsName(session.files), Icon.Controls, edges.align(Alignment.BottomEnd).padding(bottom = 52.dp), ground, session.files.isNew, ::control)
+            RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd), ground) { type(true) }
         }
-        FileLine(session.files, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save)
     }
 }
 
@@ -108,7 +131,7 @@ private val NOWHERE = Area(0f, 0f, 0f, 0f)
 private fun LayoutCoordinates.area() = positionInRoot().let { Area(it.x, it.y, size.width.toFloat(), size.height.toFloat()) }
 
 @Composable
-private fun Bar(session: RemoteSession, isTyping: Boolean, send: () -> Unit, type: () -> Unit) = Box(
+private fun Bar(session: RemoteSession, isTyping: Boolean, isOpen: Boolean, control: () -> Unit, type: () -> Unit) = Box(
     Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout).height(BAR.dp).padding(horizontal = 6.dp), Alignment.Center,
 ) {
     // Below the name. With large letters there isn't room for both.
@@ -122,20 +145,35 @@ private fun Bar(session: RemoteSession, isTyping: Boolean, send: () -> Unit, typ
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         QuietButton("Leave") { session.leave() }
         Box(Modifier.weight(1f))
-        val canSend = session.files.isFree
-        Box(Modifier.size(48.dp).alpha(if (canSend) 1f else 0.35f).tap(enabled = canSend, label = "Send files", action = send), Alignment.Center) { Icon(Icon.Send, 22.dp, Theme.colors.soft) }
+        val shape = RoundedCornerShape(14.dp)
+        Box(Modifier.size(48.dp).tap(shape, label = controlsName(session.files), action = control).background(if (isOpen) Theme.colors.fill else Color.Transparent, shape), Alignment.Center) {
+            Icon(Icon.Controls, 22.dp, if (isOpen) Theme.colors.text else Theme.colors.soft)
+            if (session.files.isNew) Dot(Modifier.align(Alignment.TopEnd).padding(8.dp))
+        }
         Box(Modifier.size(48.dp).tap(label = if (isTyping) "Hide keyboard" else "Keyboard", action = type), Alignment.Center) { Icon(if (isTyping) Icon.KeyboardDown else Icon.Keyboard, 23.dp, Theme.colors.soft) }
     }
 }
 
+/** Over the picture, solid, so that nothing shows through it. */
 @Composable
-private fun RoundButton(label: String, icon: Icon, modifier: Modifier, enabled: Boolean = true, action: () -> Unit) =
-    Box(modifier.size(48.dp).alpha(if (enabled) 1f else 0.35f).tap(CircleShape, enabled, label, action = action).padding(3.dp).background(Color(0x59000000), CircleShape).background(Color.White.copy(alpha = 0.16f), CircleShape), Alignment.Center) { Icon(icon, 20.dp, Color.White.copy(alpha = 0.88f)) }
+private fun RoundButton(label: String, icon: Icon, modifier: Modifier, ground: Color, hasDot: Boolean = false, action: () -> Unit) = Box(modifier.size(48.dp).tap(CircleShape, label = label, action = action), Alignment.Center) {
+    Box(Modifier.size(36.dp).floats(CircleShape).background(ground, CircleShape).border(1.dp, Theme.colors.line, CircleShape), Alignment.Center) { Icon(icon, 20.dp) }
+    if (hasDot) Dot(Modifier.align(Alignment.TopEnd).padding(4.dp), ground)
+}
+
+/** Something waits behind the icon it is on. */
+@Composable
+private fun Dot(modifier: Modifier, ring: Color = Theme.colors.base) = Box(modifier.background(ring, CircleShape).padding(2.dp).size(8.dp).background(Theme.colors.accent, CircleShape))
+
+private fun controlsName(files: SharedFiles) = if (files.isNew) "Controls, files to save" else "Controls"
 
 // MARK: The keys an on-screen keyboard doesn't have
 
 @Composable
-private fun KeyRow(session: RemoteSession, hide: (() -> Unit)?) = Box(Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)), Alignment.Center) {
+private fun KeyRow(session: RemoteSession, hide: (() -> Unit)?) = Box(
+    // Clear of the thin line at the bottom, too. The on-screen keyboard keeps clear of it by itself.
+    Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)), Alignment.Center,
+) {
     Row(Modifier.widthIn(max = 680.dp).padding(horizontal = 5.dp), Arrangement.spacedBy(4.dp)) {
         Tap(session, "Escape", Usages.ESCAPE) { Word("esc", it) }
         Tap(session, "Tab", Usages.TAB) { Word("tab", it) }
