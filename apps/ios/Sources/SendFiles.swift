@@ -1,19 +1,17 @@
 import PhotosUI
 import SwiftUI
 
-/// Photos or files from this device to the open computer. They land in Downloads there.
-struct SendFiles<Label: View>: View {
+/// Photos or files from this device to the open computer. They land in Downloads there. On what opens it, because the system's question hangs from there.
+struct SendsFiles: ViewModifier {
     let files: SharedFiles
-    @ViewBuilder let label: Label
-    @State private var chooses = false
+    @Binding var chooses: Bool
     @State private var choosesFiles = false
     @State private var choosesPhotos = false
     @State private var photos: [PhotosPickerItem] = []
 
-    var body: some View {
+    func body(content: Content) -> some View {
         // Not a menu: while the remote screen listens for keys, the system brings up a keyboard with every menu.
-        Button { chooses = true } label: { label }
-            .accessibilityLabel("Send")
+        content
             .confirmationDialog("Send to \(files.computer)", isPresented: $chooses, titleVisibility: .visible) {
                 // Apple's own pickers: the app only ever gets what the person chose.
                 Button("Photos") { choosesPhotos = true }

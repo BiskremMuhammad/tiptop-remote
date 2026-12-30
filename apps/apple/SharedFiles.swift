@@ -15,7 +15,7 @@ final class SharedFiles {
     /// Something else to say about files. Goes away by itself.
     private(set) var note: String?
     /// Files copied over there that can be saved here.
-    private(set) var copied: (id: UInt32, name: String, count: Int)?
+    private(set) var offers = FileOffers()
     /// Files are being held over the picture.
     var isDropping = false
     let computer: String
@@ -27,7 +27,7 @@ final class SharedFiles {
         let (changes, change) = AsyncStream.makeStream(of: FileProgress.self), (copies, copy) = AsyncStream.makeStream(of: (UInt32, String, Int).self, bufferingPolicy: .bufferingNewest(1))
         transfers = FileTransfers(channel: channel, isHost: false, inbox: Inbox.folder, onCopied: { copy.yield(($0, $2, $1)) }, onChange: { change.yield($0) })
         Task { [weak self] in for await progress in changes { self?.update(progress) } }
-        Task { [weak self] in for await (id, name, count) in copies { self?.copied = count > 0 ? (id, name, count) : nil } }
+        Task { [weak self] in for await (id, name, count) in copies { self?.came(count > 0 ? CopiedFiles(id: id, name: name, count: count) : nil) } }
     }
 
     func send(_ urls: [URL]) { transfers.send(urls) }
@@ -50,7 +50,28 @@ final class SharedFiles {
     var isBusy: Bool { !moving.isEmpty && ContinuousClock.now - lastMoved < .seconds(60) }
 
     /// `id`: what the button said. Something else may have been copied since.
-    func save(_ id: UInt32) { if copied?.id == id { copied = nil }; transfers.fetch(id) }
+    func save(_ id: UInt32) { offers.save(id); transfers.fetch(id) }
+    /// Saves what was copied there, or says how to copy something.
+    func get() {
+        if let now = offers.now { return save(now.id) }
+        offers.askHow()
+        AccessibilityNotification.Announcement(howTo).post()
+    }
+    func close(_ line: FileOffers.Line) { offers.close(line) }
+    private func came(_ files: CopiedFiles?) {
+        offers.came(files)
+        guard let line = offers.line, case .save(let files) = line else { return }
+        AccessibilityNotification.Announcement(files.saveWords).post()
+        Task { try? await Task.sleep(for: .seconds(8)); offers.close(line) }
+    }
+    #if os(macOS)
+    var howTo: String { "Now copy the files on \(computer)" }
+    #else
+    var howTo: String { "Now hold a file, then tap Copy" }
+    #endif
+    /// Each way by itself.
+    var isSending: Bool { preparing > 0 || moving.contains(where: \.isSending) }
+    var isSaving: Bool { moving.contains { !$0.isSending } }
 
     private func update(_ progress: FileProgress) {
         lastMoved = .now
@@ -65,7 +86,13 @@ final class SharedFiles {
         }
     }
 
-    var isQuiet: Bool { moving.isEmpty && preparing == 0 && ended == nil && note == nil && copied == nil }
+    var isQuiet: Bool { moving.isEmpty && preparing == 0 && ended == nil && note == nil && offers.line == nil }
+}
+
+extension CopiedFiles {
+    /// "“Report.pdf” and 2 more"
+    var words: String { "“\(name)”" + (count > 1 ? " and \(count - 1) more" : "") }
+    var saveWords: String { "Save " + words }
 }
 
 /// One line about files: what is moving, how it ended, or what can be saved. Nothing when there is nothing to say.
@@ -77,8 +104,7 @@ struct FileStatus: View {
             if let now = files.moving.first {
                 ProgressView(value: now.total > 0 ? Double(now.bytes) / Double(now.total) : 0).progressViewStyle(Ring())
                 Text("\(now.isSending ? "Sending" : "Saving") \(what(now))").lineLimit(Theme.lines(1)).truncationMode(.middle)
-                Button { files.transfers.cancel(now.id) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(minWidth: 22, minHeight: max(22, Theme.tap)).contentShape(.rect) }
-                    .buttonStyle(.plain).foregroundStyle(Theme.soft).accessibilityLabel("Stop")
+                cross("Stop") { files.transfers.cancel(now.id) }
             } else if files.preparing > 0 {
                 ProgressView().controlSize(.small)
                 Text(files.preparing > 1 ? "Getting \(files.preparing) photos ready" : "Getting the photo ready").lineLimit(Theme.lines(1))
@@ -92,15 +118,25 @@ struct FileStatus: View {
                 }
             } else if let note = files.note {
                 Text(note).foregroundStyle(Theme.accent).lineLimit(Theme.lines(1))
-            } else if let copied = files.copied {
-                Button { files.save(copied.id) } label: { Label("Save \(copied.count > 1 ? "\(copied.count) copied files" : "“\(copied.name)”") here", systemImage: "arrow.down.circle").lineLimit(Theme.lines(1)).truncationMode(.middle) }
-                    .buttonStyle(LinkButton())
+            } else if let line = files.offers.line {
+                switch line {
+                case .howTo:
+                    Text(files.howTo).lineLimit(Theme.lines(1)).truncationMode(.middle)
+                    cross("Close") { files.close(line) }
+                case .save(let copied):
+                    Button { files.save(copied.id) } label: { Label(copied.saveWords, systemImage: "square.and.arrow.down").fontWeight(.semibold).lineLimit(Theme.lines(1)).truncationMode(.middle) }
+                        .buttonStyle(LinkButton())
+                }
             }
         }
         .font(.system(size: Theme.small)).foregroundStyle(Theme.text)
-        .animation(.easeOut(duration: 0.2), value: files.moving.first?.id).animation(.easeOut(duration: 0.2), value: files.ended).animation(.easeOut(duration: 0.2), value: files.copied?.name)
+        .animation(.easeOut(duration: 0.2), value: files.moving.first?.id).animation(.easeOut(duration: 0.2), value: files.ended).animation(.easeOut(duration: 0.2), value: files.offers.line)
     }
 
+    private func cross(_ name: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(minWidth: 22, minHeight: max(22, Theme.tap)).contentShape(.rect) }
+            .buttonStyle(.plain).foregroundStyle(Theme.soft).accessibilityLabel(name)
+    }
     private func without(_ links: Int) -> String { links > 1 ? ", without \(links) links inside" : links == 1 ? ", without a link inside" : "" }
     private func what(_ progress: FileProgress) -> String { progress.count > 1 ? "\(progress.count) items" : "“\(progress.name)”" }
 
