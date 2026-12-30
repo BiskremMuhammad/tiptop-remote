@@ -17,7 +17,7 @@ use windows::{
 
 use super::{
     encode::{Screenshot, next_number},
-    gpu::Gpu,
+    gpu::{Gpu, Turn},
     steps::{answer, step},
 };
 
@@ -42,6 +42,10 @@ pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
         first.ok_or(DXGI_ERROR_NOT_FOUND.into())
     }
 }
+
+/// Only one test at a time takes the machine's real screen, because one of them turns it.
+#[cfg(test)]
+pub static SCREEN: Mutex<()> = Mutex::new(());
 
 /// The first picture comes at once, also from a still screen. Copies that began while the screen was off may never bring one, so they
 /// begin anew after this. It doubles each time up to the longest, because a slow PC may need longer.
@@ -140,6 +144,8 @@ fn watch(
     silent: Duration,
     submit: &impl Fn(Screenshot),
 ) -> Result<()> {
+    // When somebody turns the screen, Windows ends the copies, and they begin anew.
+    let turn = Turn::of(unsafe { copies.GetDesc() }.Rotation);
     let (mut started, mut empty, start) = (false, None, Instant::now());
     while !ended.load(Relaxed) {
         if start.elapsed() >= EMPTY
@@ -164,13 +170,13 @@ fn watch(
         }
         if let Some(picture) = picture {
             if info.LastPresentTime != 0 {
-                submit(copy(gpu, &picture.cast()?, pool)?);
+                submit(copy(gpu, &picture.cast()?, pool)?.turned(turn));
                 if !started {
                     step("the first real picture came");
                 }
                 (started, empty) = (true, None);
             } else if !started && empty.is_none() {
-                empty = Some(copy(gpu, &picture.cast()?, pool)?);
+                empty = Some(copy(gpu, &picture.cast()?, pool)?.turned(turn));
             }
             // Otherwise only the pointer moved: nothing to show.
         }
@@ -201,6 +207,7 @@ pub fn copy(
     Ok(Screenshot {
         texture,
         size,
+        turn: Turn::None,
         pool: pool.clone(),
         number: next_number(),
     })
