@@ -46,6 +46,8 @@ sealed partial class SessionView : Grid
     (byte Button, ulong Time, Windows.Foundation.Point At, uint Count) last;
     /// The buttons that are down there. Only those are released there: not the one that closed something in front of the picture.
     readonly HashSet<byte> pressed = [];
+    /// The buttons that a finger on the mouse still holds, whether they are down there or were let go for them.
+    readonly HashSet<byte> inHand = [];
     readonly Zooming zooming = new();
     /// Where the mouse is over the picture. Close to an edge it pushes a zoomed picture that way.
     Windows.Foundation.Point? mouse;
@@ -425,7 +427,8 @@ sealed partial class SessionView : Grid
         };
     }
 
-    /// `isMove`: Windows says it with a movement. When something in the window changes right after a press, it says the same press once more.
+    /// `isMove`: Windows says it with a movement. That may be a second button, or the same press once more, because something in the window changed.
+    /// Told again, it must not press on a display that came meanwhile.
     bool Press(PointerPoint point, bool isMove = false)
     {
         var (button, down) = point.Properties.PointerUpdateKind switch
@@ -442,9 +445,11 @@ sealed partial class SessionView : Grid
             PointerUpdateKind.XButton2Released => (4, false),
             _ => (-1, false),
         };
-        if (button < 0 || isMove && down && pressed.Contains((byte)button)) return false;
-        if (down) pressed.Add((byte)button);
-        else if (!pressed.Remove((byte)button)) return true;
+        if (button < 0 || isMove && down && inHand.Contains((byte)button)) return false;
+        // The first one of a new press. If the end of the last one was never told, it is over now.
+        if (!isMove && down) inHand.Clear();
+        if (down) { inHand.Add((byte)button); pressed.Add((byte)button); }
+        else { inHand.Remove((byte)button); if (!pressed.Remove((byte)button)) return true; }
         if (down)
         {
             var (time, at) = (point.Timestamp, point.Position);
