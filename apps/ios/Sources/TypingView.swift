@@ -77,6 +77,8 @@ final class TypingView: UIView, UITextInput, UIScribbleInteractionDelegate, Clos
 
     private func send(_ acts: [TypedStretch.Act]) {
         guard let keys, !acts.isEmpty else { return }
+        // It goes nowhere, so nothing may count on it later: a correction would delete what somebody wrote before.
+        guard keys.mayType?(false) != false else { keys.letGo(); return forget() }
         isSending = true
         defer { isSending = false }
         // Spoken words are no shortcut.

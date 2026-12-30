@@ -31,8 +31,6 @@ public struct SeenDisplays: Sendable {
     /// Where the last click was, and so the window that gets the keys.
     private var home: DisplayID?
     private var isTypingOpen = true
-    /// Only one display is left. Its next picture lets typing go on.
-    private var opensWithPicture = false
     /// The last key that went down went nowhere, so its repeats don't either.
     private var isKeyLost = false
 
@@ -79,7 +77,6 @@ public struct SeenDisplays: Sendable {
         let failed = number(wanted), before = number(shown), isWaiting = wanted != nil
         all = list
         if number(shown) != nil { goneNumber = nil } else { goneNumber = goneNumber ?? before }
-        opensWithPicture = list.count == 1
         guard isWaiting else { return nil }
         let old = fail(failed)
         return number(old) == nil ? nil : old
@@ -90,17 +87,22 @@ public struct SeenDisplays: Sendable {
 
     /// The first picture after a videoConfig is on the screen. Whether it is another display than before.
     public mutating func sees(_ id: DisplayID?) -> Bool {
-        let isFirst = shown == nil, isOther = id != shown, isAlone = all.count == 1
+        let isFirst = shown == nil, isOther = id != shown
         if isOther {
             shown = id
             if isFirst { home = id }
             isTypingOpen = id == home
+            // It came after all.
+            if case .cannotShow = note { note = nil }
             if let goneNumber, id != wanted { note = .disconnected(goneNumber) }
             goneNumber = nil
         }
         if id == wanted { wanted = nil }
-        if opensWithPicture, isAlone || !isOther { isTypingOpen = true; if note == .clickFirst { note = nil } }
-        opensWithPicture = false
+        // All windows are on it. Not with a late picture of one that is gone.
+        if all.count == 1, number(id) != nil {
+            (home, isTypingOpen) = (id, true)
+            if note == .clickFirst { note = nil }
+        }
         return isOther && !isFirst
     }
 
