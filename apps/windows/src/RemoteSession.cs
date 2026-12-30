@@ -148,6 +148,9 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     public bool TouchIsMouse { get => settings.TouchIsMouse; set { if (settings.TouchIsMouse == value) return; settings.TouchIsMouse = value; settings.Save(); } }
 
+    public bool IsSmall => settings.SmallControls;
+    public double SmallPlace { get => settings.SmallControlsPlace; set { settings.SmallControlsPlace = value; settings.Save(); } }
+
     public bool AltIsCommand => settings.AltIsCommand;
     /// The same as in Settings, and at once.
     public void SetAltIsCommand(bool on)

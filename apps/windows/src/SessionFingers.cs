@@ -94,7 +94,7 @@ sealed partial class SessionView
         if (i < 0) return;
         var at = new Place(point.Position.X, point.Position.Y);
         // The way to the bar in full screen, also with a zoomed picture: a finger doesn't push that one.
-        if (window.IsFull && at.Y < 2) ShowBar(true); else if (window.IsFull && at.Y > 80) ShowBar(false);
+        if (window.IsFull && !IsSmall && at.Y < Edge) Push(true); else if (at.Y > Away) Push(false);
         fingers[i] = (point.PointerId, at);
         Do(reads.Moved(Places, Seconds(point)));
     }
