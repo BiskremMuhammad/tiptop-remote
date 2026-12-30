@@ -33,6 +33,14 @@ static class Ui
         return line;
     }
 
+    /// How much room words take on one line, in the size that the person chose for all text.
+    public static double Width(string words, double size)
+    {
+        var line = Line(words, size);
+        line.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+        return line.DesiredSize.Width;
+    }
+
     public static StackPanel Column(double spacing, params UIElement?[] items) => Stack(Orientation.Vertical, spacing, items);
     public static StackPanel Across(double spacing, params UIElement?[] items) => Stack(Orientation.Horizontal, spacing, items);
     static StackPanel Stack(Orientation way, double spacing, UIElement?[] items)
@@ -133,7 +141,7 @@ static class Ui
     }
 
     /// Gives way a little under the mouse.
-    static void Sinks(Button button)
+    public static void Sinks(Button button)
     {
         var size = Motion.Transform(button);
         void Press(double scale) { Motion.To(size, "ScaleX", scale, (0, 0, 0.58, 1, 150)); Motion.To(size, "ScaleY", scale, (0, 0, 0.58, 1, 150)); }
@@ -447,7 +455,7 @@ static class Ui
     /// With a name that can be changed.
     public static FrameworkElement Row(NameField name, FrameworkElement control) => Sides(name.With(new Thickness(0, 12, 0, 12), down: VerticalAlignment.Center), control, 24, 56);
 
-    static Grid Sides(FrameworkElement left, FrameworkElement? right, double space, double height)
+    public static Grid Sides(FrameworkElement left, FrameworkElement? right, double space, double height)
     {
         var row = new Grid { MinHeight = height, ColumnSpacing = space };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

@@ -5,10 +5,12 @@ import RemoteKit
 /// Turns keys into messages: those of a connected keyboard, the row on screen, and what the on-screen keyboard types.
 @MainActor @Observable
 final class KeySender {
-    static let shift: UInt16 = 0xE1, command: UInt16 = 0xE3, capsLock: UInt16 = 0x39, v: UInt16 = 0x19
+    static let shift: UInt16 = 0xE1, command: UInt16 = 0xE3, capsLock: UInt16 = 0x39, v: UInt16 = 0x19, escape: UInt16 = 0x29
 
     /// Ctrl, option or command tapped on screen. They stay down for the next key or click.
     private(set) var held: [UInt16] = []
+    /// Something lies over the picture. Nothing goes to the other computer then, whoever asks for it.
+    @ObservationIgnored var isCovered = false
     @ObservationIgnored private let channel: SecureChannel
     /// What is down on a connected keyboard.
     @ObservationIgnored private var down: [UInt16] = []
@@ -18,6 +20,7 @@ final class KeySender {
     init(channel: SecureChannel) { self.channel = channel }
 
     private static let meaning: [UInt16: Modifiers] = [0xE0: .control, 0xE1: .shift, 0xE2: .option, 0xE3: .command, 0xE4: .control, 0xE5: .shift, 0xE6: .option, 0xE7: .command]
+    static func isModifier(_ usage: UInt16) -> Bool { meaning[usage] != nil || usage == capsLock }
     var modifiers: Modifiers { (held + down).reduce(hasCapsLock ? .capsLock : []) { $0.union(Self.meaning[$1] ?? []) } }
 
     private func send(_ usage: UInt16, down: Bool, isRepeat: Bool = false) {
@@ -27,6 +30,7 @@ final class KeySender {
     // MARK: A connected keyboard
 
     func press(_ key: UInt16, capsLock: Bool) {
+        guard !isCovered else { return }
         IdleClose.touched()
         hasCapsLock = capsLock
         if key == Self.capsLock { send(key, down: true); send(key, down: false); return }
@@ -62,6 +66,7 @@ final class KeySender {
     // MARK: On screen
 
     func tap(_ usage: UInt16, shift: Bool = false) {
+        guard !isCovered else { return }
         IdleClose.touched()
         if shift { held.append(Self.shift); send(Self.shift, down: true) }
         send(usage, down: true)
@@ -71,6 +76,7 @@ final class KeySender {
 
     /// Characters go as they are, so the computer's keyboard language doesn't matter. Shortcuts, Return, Tab and the space bar are keys.
     func type(_ text: String) {
+        guard !isCovered else { return }
         IdleClose.touched()
         let isShortcut = !modifiers.isDisjoint(with: [.control, .option, .command])
         var plain = ""
@@ -89,6 +95,7 @@ final class KeySender {
     }
 
     func toggle(_ usage: UInt16) {
+        guard !isCovered else { return }
         IdleClose.touched()
         if held.contains(usage) { held.removeAll { $0 == usage }; send(usage, down: false) }
         else { held.append(usage); send(usage, down: true) }

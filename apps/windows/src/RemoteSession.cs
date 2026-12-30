@@ -20,7 +20,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     readonly ClipboardSync clipboard;
     readonly DispatcherQueueTimer ticker;
     RemoteScreen? screen;
-    bool takesKeys = true;
+    bool takesKeys = true, isAsked, hasControls;
     readonly Slowness slowness = new();
     /// Of the newest answer, and when that came.
     TimeSpan? roundTrip;
@@ -54,6 +54,9 @@ sealed class RemoteSession : Observable, ScreenEvents
     }
 
     void ScreenEvents.Sized(uint width, uint height) => Queue.TryEnqueue(() => { Size = (width, height); HasPicture = true; Notify(); });
+    /// Somebody pressed the shortcut for Controls.
+    public event Action? ControlsAsked;
+    void ScreenEvents.Controls() => Queue.TryEnqueue(() => { if (!isOver) ControlsAsked?.Invoke(); });
     void ScreenEvents.Failed(string why) => Queue.TryEnqueue(() => End(OpeningProblem.Failed));
 
     void Tick()
@@ -96,12 +99,26 @@ sealed class RemoteSession : Observable, ScreenEvents
     public void Scroll(double dx, double dy, bool precise) { if (takesKeys) session.Scroll(dx, dy, precise, Modifiers); }
     public void ReleaseAll() => screen?.ReleaseAll();
 
-    /// Off while this PC asks something in front of the picture: its keys stay here, and nothing stays pressed there.
-    public void TakeKeys(bool on)
+    /// This PC asks something in front of the picture: its keys stay here, and nothing stays pressed there.
+    public bool IsAsked { set { isAsked = value; TakeKeys(); } }
+    /// The same while Controls is open. Each of the two may end while the other goes on.
+    public bool HasControls { set { hasControls = value; TakeKeys(); } }
+
+    void TakeKeys()
     {
+        var on = !isAsked && !hasControls;
         if (takesKeys == on) return;
         takesKeys = on;
         screen?.TakeKeys(on);
+    }
+
+    public bool AltIsCommand => settings.AltIsCommand;
+    /// The same as in Settings, and at once.
+    public void SetAltIsCommand(bool on)
+    {
+        settings.AltIsCommand = on;
+        settings.Save();
+        screen?.SetAltIsCommand(on);
     }
 
     byte Modifiers => screen?.Modifiers() ?? 0;

@@ -22,7 +22,7 @@ use super::{
     decode::{Decoded, Decoder},
     gpu::Gpu,
 };
-use crate::HEVC;
+use crate::{HEVC, viewport::Viewport};
 
 /// How long the other computer has to send another kind of video, once it was asked.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -45,6 +45,8 @@ pub struct Glass {
 
 struct Paint {
     shape: Shape,
+    /// Where the picture is, for drawing and for the pointer.
+    view: Viewport,
     /// Made for `shape`.
     target: Option<ID3D11RenderTargetView>,
     /// The last picture, for when the window changes and the other screen is still.
@@ -97,6 +99,7 @@ impl Glass {
             chain,
             paint: Mutex::new(Paint {
                 shape,
+                view: Viewport::new((shape.width, shape.height)),
                 target: None,
                 last: None,
             }),
@@ -124,15 +127,53 @@ impl Glass {
         let mut paint = self.lock();
         if paint.shape != shape {
             paint.shape = shape;
+            paint.view.set_room((shape.width, shape.height));
             paint.target = None;
             // The next picture tries again.
             let _ = self.draw(&mut paint);
         }
     }
 
+    /// Points and distances are in the app's own pixels.
+    pub fn zoom(&self, to: f64, (x, y): (f64, f64)) -> f64 {
+        let mut paint = self.lock();
+        let (before, scale) = (paint.view.place(), f64::from(paint.shape.scale));
+        let zoom = paint.view.zoom(to, (x * scale, y * scale));
+        if paint.view.place() != before {
+            // The next picture tries again.
+            let _ = self.draw(&mut paint);
+        }
+        zoom
+    }
+
+    pub fn move_by(&self, dx: f64, dy: f64) -> (f64, f64) {
+        let mut paint = self.lock();
+        let (before, scale) = (paint.view.place(), f64::from(paint.shape.scale));
+        let moved = paint.view.move_by(dx * scale, dy * scale);
+        if paint.view.place() != before {
+            // The next picture tries again.
+            let _ = self.draw(&mut paint);
+        }
+        (moved.0 / scale, moved.1 / scale)
+    }
+
+    pub fn spot(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        let paint = self.lock();
+        let scale = f64::from(paint.shape.scale);
+        paint.view.spot((x * scale, y * scale))
+    }
+
+    pub fn point(&self, spot: (f64, f64)) -> (f64, f64) {
+        let paint = self.lock();
+        let scale = f64::from(paint.shape.scale);
+        let (x, y) = paint.view.point(spot);
+        (x / scale, y / scale)
+    }
+
     fn show(&self, picture: Decoded, size: (u32, u32)) -> Result<()> {
         let mut paint = self.lock();
         paint.last = Some((picture, size));
+        paint.view.set_picture(size);
         self.draw(&mut paint)
     }
 
@@ -145,7 +186,7 @@ impl Glass {
             paint.target = Some(self.buffer(shape)?);
         }
         let target = paint.target.as_ref().expect("made above");
-        let place = place(*size, (shape.width, shape.height));
+        let place = paint.view.place().map(|side| side as f32);
         self.gpu
             .show(&picture.planes, picture.size, *size, target, place);
         // Right away. If two come within one refresh, the newer one wins.
@@ -260,20 +301,6 @@ pub fn play(
     Ok(())
 }
 
-/// As big as fits, in the middle: x, y, width, height.
-pub fn place(picture: (u32, u32), room: (u32, u32)) -> [f32; 4] {
-    let [w, h, all_w, all_h] =
-        [picture.0, picture.1, room.0, room.1].map(|side| side.max(1) as f32);
-    let scale = (all_w / w).min(all_h / h);
-    let (width, height) = ((w * scale).round(), (h * scale).round());
-    [
-        ((all_w - width) / 2.0).round(),
-        ((all_h - height) / 2.0).round(),
-        width,
-        height,
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use std::{sync::Arc, time::Duration};
@@ -292,12 +319,6 @@ mod tests {
         video::{EncodedPicture, Encoder},
     };
 
-    #[test]
-    fn a_picture_keeps_its_shape() {
-        assert_eq!(place((1600, 1000), (800, 600)), [0.0, 50.0, 800.0, 500.0]);
-        assert_eq!(place((1000, 1000), (800, 600)), [100.0, 0.0, 600.0, 600.0]);
-    }
-
     /// The colour in the middle, blue green red.
     fn middle(gpu: &Gpu, texture: &ID3D11Texture2D, (width, height): (u32, u32)) -> [u8; 3] {
         let (mut colour, x) = ([0; 3], width as usize / 2 * 4);
@@ -308,6 +329,78 @@ mod tests {
         })
         .unwrap();
         colour
+    }
+
+    /// Each pixel of the picture is as bright as it is far from the left, then from the top. So what is drawn under the pointer says
+    /// where it is.
+    #[test]
+    fn a_zoomed_picture_is_drawn_where_the_pointer_expects_it() {
+        let gpu = Gpu::new(None).unwrap();
+        let (picture, room) = ((64, 40), (300, 200));
+        let plane = |format, bytes: &[u8], row, size| {
+            let texture = gpu
+                .texture(size, format, D3D11_BIND_SHADER_RESOURCE)
+                .unwrap();
+            let data = bytes.as_ptr().cast();
+            unsafe {
+                gpu.context
+                    .UpdateSubresource(&texture, 0, None, data, row, 0)
+            };
+            gpu.source(&texture, format).unwrap()
+        };
+        let chroma = plane(DXGI_FORMAT_R8G8_UNORM, &[128; 64 * 20], 64, (32, 20));
+        let screen = gpu
+            .texture(room, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET)
+            .unwrap();
+        let target = gpu.target(&screen, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
+        for is_across in [true, false] {
+            let bright = |i: usize| 16 + 3 * if is_across { i % 64 } else { i / 64 } as u8;
+            let bytes: Vec<u8> = (0..64 * 40).map(bright).collect();
+            let planes = [
+                plane(DXGI_FORMAT_R8_UNORM, &bytes, 64, picture),
+                chroma.clone(),
+            ];
+            for (zoom, x, y) in [
+                (1.0, 0.0, 0.0),
+                (2.0, 299.0, 199.0),
+                (3.7, 90.0, 150.0),
+                (5.0, 0.0, 0.0),
+                (5.0, 299.0, 199.0),
+            ] {
+                let mut view = Viewport::new(room);
+                view.set_picture(picture);
+                view.zoom(zoom, (x, y));
+                let [left, top, width, height] = view.place();
+                gpu.show(
+                    &planes,
+                    picture,
+                    picture,
+                    &target,
+                    view.place().map(|side| side as f32),
+                );
+                gpu.read(&screen, &gpu.readable(&screen).unwrap(), |y, row| {
+                    for x in (0..room.0 as usize).step_by(7) {
+                        let at = (x as f64 + 0.5, y as f64 + 0.5);
+                        if at.0 < left || at.0 > left + width || at.1 < top || at.1 > top + height {
+                            continue;
+                        }
+                        let drawn = f64::from(row[x * 4]) * 219.0 / 255.0 / 3.0;
+                        let spot = view.spot(at);
+                        let meant = if is_across {
+                            spot.0 * 63.0
+                        } else {
+                            spot.1 * 39.0
+                        };
+                        // Between two pixels the colours run into each other.
+                        assert!(
+                            (drawn - meant).abs() < 0.8,
+                            "{zoom} at {at:?}: {drawn}, not {meant}"
+                        );
+                    }
+                })
+                .unwrap();
+            }
+        }
     }
 
     /// As the viewer's half of the engine hands it over: start codes instead of lengths.
