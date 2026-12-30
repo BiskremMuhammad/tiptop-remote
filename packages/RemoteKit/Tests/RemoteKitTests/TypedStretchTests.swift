@@ -222,6 +222,61 @@ struct TypedStretchTests {
         #expect((1...TypedStretch.mostLoose).contains(deleted), "\(deleted)")
     }
 
+    /// What iOS 27 does for one key in Vietnamese and Korean: it selects the last two characters, deletes them, and writes the first one again.
+    @Test func whatIOSOnlyWritesAgainIsNotSentAgain() {
+        func swap(_ paper: inout Paper, _ new: String) {
+            let end = paper.stretch.length, first = paper.stretch.part(end - 2..<end - 1)
+            paper.stretch.select(end - 2..<end)
+            #expect(paper.stretch.selected == end - 2..<end)
+            paper.take(paper.stretch.delete())
+            for one in [first, new] { paper.take(paper.stretch.insert(one)) }
+        }
+        var paper = Paper()
+        for one in ["v", "i", "e"] { paper.take(paper.stretch.insert(one)) }
+        swap(&paper, "ê"); swap(&paper, "ệ")
+        paper.take(paper.stretch.insert("t"))
+        #expect(paper.text == "việt")
+        // At the start of a word the first one is a line break that is only shown to iOS.
+        paper = Paper("one ")
+        paper.take(paper.stretch.insert("ㅎ"))
+        swap(&paper, "하"); swap(&paper, "한")
+        paper.take(paper.stretch.insert("ㄱ"))
+        swap(&paper, "그"); swap(&paper, "글")
+        #expect(paper.text == "one 한글")
+        paper.take(paper.stretch.insert("\n"))
+        #expect(paper.text == "one 한글\n", "The key itself is a Return")
+    }
+
+    /// Right after dictation, where nothing before a Return or a click may change.
+    @Test(arguments: ["yes\n", "yes"]) func composingAfterDictation(said: String) {
+        var paper = Paper()
+        paper.guess(said, instead: "")
+        paper.take(paper.stretch.settle())
+        paper.take(paper.stretch.interrupt())
+        paper.take(paper.stretch.insert("ㅎ")); paper.take(paper.stretch.settle())
+        let end = paper.stretch.length, first = paper.stretch.part(end - 2..<end - 1)
+        paper.stretch.select(end - 2..<end)
+        paper.take(paper.stretch.delete()); paper.take(paper.stretch.settle())
+        for one in [first, "하"] { paper.take(paper.stretch.insert(one)); paper.take(paper.stretch.settle()) }
+        #expect(paper.text == said + "하")
+    }
+
+    @Test func aSelectionIsOnlyAtTheEnd() {
+        var paper = Paper("x")
+        for one in ["a", "b", "c"] { paper.take(paper.stretch.insert(one)) }
+        paper.stretch.select(8..<9)
+        #expect(paper.stretch.selected.isEmpty)
+        // Written over, and more than the word selected.
+        paper.stretch.select(6..<11)
+        paper.take(paper.stretch.insert("\n\nabd"))
+        #expect(paper.text == "xabd")
+        // Nothing known: the key still deletes one.
+        paper = Paper("xy")
+        paper.stretch.select(5..<8)
+        paper.take(paper.stretch.delete())
+        #expect(paper.text == "x")
+    }
+
     @Test func charactersOfSeveralPartsAreNotDeleted() {
         var paper = Paper()
         paper.guess("مَرحبا بك", instead: "")
@@ -340,6 +395,16 @@ struct TypingFieldTests {
         // Typing on doesn't keep it.
         for step in 0..<30 { take(field.write(at: now + 1 + Double(step) / 2, mayWrite: true, isDictating: false, isKey: true) { $0.insert("a", isSpoken: $1) }); take(field.look(at: now + 1 + Double(step) / 2, mayWrite: true, isDictating: false)) }
         #expect(!field.stretch.seen.contains("Hello") && text == "Hello there." + String(repeating: "a", count: 30))
+    }
+
+    /// iOS deleted a selection and wrote nothing again. The Return after it is one.
+    @Test(arguments: [(0.01, false), (0.2, true)]) func aReturnAfterASelection(wait: Double, isSent: Bool) {
+        var field = TypingField()
+        field.open()
+        _ = field.write(at: 1, mayWrite: true, isDictating: false, isKey: true) { $0.insert("ㅎ", isSpoken: $1) }
+        field.select(7..<9)
+        #expect(field.write(at: 2, mayWrite: true, isDictating: false, isKey: true) { $0.delete(isSpoken: $1) } == [.delete(1)])
+        #expect(field.write(at: 2 + wait, mayWrite: true, isDictating: false, isKey: true) { $0.insert("\n", isSpoken: $1) } == (isSent ? [.type("\n")] : []))
     }
 
     @Test func aTypedWordIsGoneWhenNobodyGoesOn() {

@@ -34,6 +34,10 @@ public struct TypedStretch: Sendable {
     private var fixed = ""
     /// What went out after that. This can still be corrected.
     private var loose = ""
+    /// iOS selects some characters at the end, deletes them and writes the first of them again, as in Korean and Vietnamese.
+    private var selection = 0
+    /// Of what it deleted that way, this never went away: it can't be changed any more, or was only shown. Written again, it isn't sent again.
+    private var back = ""
     public private(set) var isSpoken = false
 
     public init() {}
@@ -42,6 +46,9 @@ public struct TypedStretch: Sendable {
     public var seen: String { Self.before + text }
     public var length: Int { seen.utf16.count }
     public var marked: Range<Int>? { open > 0 ? length - open..<length : nil }
+    /// Only at the end: the real caret is on the other computer.
+    public var selected: Range<Int> { length - selection..<length }
+    public mutating func select(_ range: Range<Int>) { selection = range.upperBound == length ? min(range.count, length) : 0 }
     public func part(_ range: Range<Int>) -> String {
         let all = seen as NSString, range = range.clamped(to: 0..<all.length)
         return all.substring(with: NSRange(range))
@@ -54,6 +61,17 @@ public struct TypedStretch: Sendable {
 
     /// `isSpoken`: dictation is on. It may not say so. Several words at once can only come from it.
     public mutating func insert(_ new: String, isSpoken spoken: Bool = false) -> [Act] {
+        let gone = selection > 0 && open == 0 ? delete(isSpoken: spoken) : []
+        selection = 0
+        if !back.isEmpty {
+            let again = back
+            back = ""
+            if again.hasPrefix(new) { back = String(again.dropFirst(new.count)); return gone }
+            if new.hasPrefix(again) { return gone + insert(String(new.dropFirst(again.count)), isSpoken: spoken) }
+        }
+        return gone + write(new, isSpoken: spoken)
+    }
+    private mutating func write(_ new: String, isSpoken spoken: Bool) -> [Act] {
         let wasChosen = open == 0
         chooseInstead(new)
         if spoken || Self.isSeveralWords(new) { isSpoken = true }
@@ -67,7 +85,9 @@ public struct TypedStretch: Sendable {
 
     /// In `seen`. What stands before the stretch can't be replaced.
     public mutating func replace(_ range: Range<Int>, with new: String, isSpoken spoken: Bool = false) -> [Act] {
-        let start = Self.before.utf16.count, range = range.clamped(to: start..<length)
+        let start = Self.before.utf16.count, shown = part(range.clamped(to: 0..<start)), range = range.clamped(to: start..<length)
+        let new = new.hasPrefix(shown) ? String(new.dropFirst(shown.count)) : new
+        letGo()
         if range.isEmpty, range.lowerBound == length { return insert(new, isSpoken: spoken) }
         text = (seen as NSString).replacingCharacters(in: NSRange(range), with: new)
         text = String(decoding: Array(text.utf16.dropFirst(start)), as: UTF16.self)
@@ -85,6 +105,8 @@ public struct TypedStretch: Sendable {
             mark(guess)
             return []
         }
+        if selection > 0 { return deleteSelected(isSpoken: spoken) }
+        back = ""
         let isWaiting = isWaiting
         if isSpoken, spoken || isWaiting {
             if !Self.rest(of: text, after: fixed).isEmpty { text.removeLast() }
@@ -95,8 +117,28 @@ public struct TypedStretch: Sendable {
         return [.delete(1)]
     }
 
+    private mutating func deleteSelected(isSpoken spoken: Bool) -> [Act] {
+        let own = Self.rest(of: text, after: fixed), mine = min(selection, own.utf16.count), old = part(selected), wasWaiting = isWaiting
+        selection = 0
+        // Nothing of it is known to be there still. The key deletes one all the same.
+        if mine == 0 {
+            let acts = delete(isSpoken: spoken)
+            back = String(old.dropLast())
+            return acts
+        }
+        let less = String(decoding: text.utf16.dropLast(mine), as: UTF16.self), count = text.count - less.count
+        text = less
+        back = String(decoding: old.utf16.dropLast(mine), as: UTF16.self)
+        if isSpoken, spoken || wasWaiting { return [] }
+        loose.removeLast(min(count, loose.count))
+        return [.delete(count)]
+    }
+    /// What iOS writes again comes at once. Later it is a key of its own.
+    mutating func forgetBack() { back = "" }
+    private mutating func letGo() { back = ""; selection = 0 }
+
     /// Not chosen yet: seen here, and nowhere else.
-    public mutating func mark(_ new: String) { chooseInstead(new); open = new.utf16.count }
+    public mutating func mark(_ new: String) { letGo(); chooseInstead(new); open = new.utf16.count }
     public mutating func unmark() -> [Act] { open = 0; return isSpoken ? [] : send() }
 
     private var chosen: String { String(decoding: text.utf16.dropLast(open), as: UTF16.self) }
@@ -204,7 +246,7 @@ public struct TypingField: Sendable {
     public private(set) var round = 0
     /// Only while it has the keyboard. What iOS still brings after that goes nowhere.
     public private(set) var isOpen = false
-    private var lastChange = 0.0
+    private var lastChange = 0.0, lastWrite = 0.0
     private var ended: Double?
     /// Dictation is over, and only its last correction is waited for.
     public var hasEnded: Bool { ended != nil }
@@ -226,6 +268,7 @@ public struct TypingField: Sendable {
 
     /// Has to be asked again and again with `look`, until it is forgotten.
     public var needsLook: Bool { !stretch.isEmpty }
+    public mutating func select(_ range: Range<Int>) { stretch.select(range) }
 
     /// `isKey`: one press of a key. Without dictation it isn't kept waiting, also right after somebody spoke.
     public mutating func write(at now: Double, mayWrite: Bool, isDictating: Bool, isKey: Bool = false, _ change: (inout TypedStretch, Bool) -> [TypedStretch.Act]) -> [TypedStretch.Act] {
@@ -234,6 +277,8 @@ public struct TypingField: Sendable {
         // Typing on doesn't keep what was spoken.
         if !isKey || isDictating || !stretch.isSpoken { lastChange = now }
         let wasEmpty = stretch.isEmpty
+        if now - lastWrite > 0.05 { stretch.forgetBack() }
+        lastWrite = now
         var acts = change(&stretch, isDictating)
         if isKey, !isDictating { acts += stretch.settle() }
         let shorter = stretch.shorten()

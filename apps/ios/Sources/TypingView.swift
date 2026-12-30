@@ -134,10 +134,10 @@ final class TypingView: UIView, UITextInput, UIScribbleInteractionDelegate, Clos
     private(set) lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
     var beginningOfDocument: UITextPosition { Place(0, round) }
     var endOfDocument: UITextPosition { Place(stretch.length, round) }
-    /// Always at the end: the real caret is on the other computer.
+    /// Always up to the end: the real caret is on the other computer.
     var selectedTextRange: UITextRange? {
-        get { Range(stretch.length, stretch.length, round) }
-        set {}
+        get { Range(stretch.selected.lowerBound, stretch.length, round) }
+        set { if let range = newValue as? Range, range.round == round { field.select(range.places) } }
     }
     var markedTextRange: UITextRange? { stretch.marked.map { Range($0.lowerBound, $0.upperBound, round) } }
     var markedTextStyle: [NSAttributedString.Key: Any]?
