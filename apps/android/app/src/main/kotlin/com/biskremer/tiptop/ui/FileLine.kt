@@ -25,9 +25,9 @@ import com.biskremer.tiptop.screen.SharedFiles
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
 
-/** One line about files: what is moving, how it ended, what can be saved, or how to copy it. Nothing when there is nothing to say. */
+/** One line about files: what is moving, how it ended, what can be saved, or how to copy it. Nothing when there is nothing to say. `isSlow`: then that the connection is slow, where no bar says it. */
 @Composable
-fun FileLine(files: SharedFiles, isMouse: Boolean, modifier: Modifier, save: (SharedFiles.Copied) -> Unit) {
+fun FileLine(files: SharedFiles, isMouse: Boolean, modifier: Modifier, isSlow: Boolean = false, save: (SharedFiles.Copied) -> Unit) {
     val now = files.moving.firstOrNull()
     val ended = files.ended
     val note = files.note
@@ -60,6 +60,7 @@ fun FileLine(files: SharedFiles, isMouse: Boolean, modifier: Modifier, save: (Sh
             Said(if (isMouse) "Now tap a file with two fingers, then Copy" else "Now hold a file, then tap Copy", Modifier.weight(1f, fill = false))
             Box(Modifier.size(48.dp).tap(CircleShape, label = "Close", action = files::dontAsk), Alignment.Center) { Icon(Icon.Close, 16.dp, Theme.colors.soft) }
         }
+        isSlow -> Pill(modifier.said()) { Text("Slow connection", size = Theme.small, color = Theme.colors.soft, lines = 1) }
     }
 }
 

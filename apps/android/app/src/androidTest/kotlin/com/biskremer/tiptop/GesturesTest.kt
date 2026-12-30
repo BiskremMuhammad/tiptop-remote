@@ -208,6 +208,19 @@ class GesturesTest {
         assertEquals("Only once when it is really down", listOf("key e1 down", "key 50 down", "key 50 up", "key e1 up"), heard)
     }
 
+    /** The other way round: this key was first, and comes after Shift. Only the keyboard whose Shift is down knows that. */
+    @Test fun aKeyFromBeforeShiftDoesNotGetIt() = onScreen {
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        fun key(action: Int, code: Int, state: Int, from: Int = 7, flags: Int = 0) = view.key(KeyEvent(start, start, action, code, 0, state, from, 0, flags))
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0); key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, shift)
+        assertEquals(listOf("key e1 down", "key e1 up", "key 50 down", "key e1 down", "key 50 up"), heard)
+        heard.clear()
+        // An on-screen keyboard gives it back without a word about Shift.
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0, -1, KeyEvent.FLAG_SOFT_KEYBOARD); key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 0, -1, KeyEvent.FLAG_SOFT_KEYBOARD)
+        assertEquals(listOf("key 50 down", "key 50 up"), heard)
+    }
+
     /** On-screen keyboards keep changing the word being typed, and give text instead of keys. */
     @Test fun theKeyboardTypesInEveryLanguage() = onScreen {
         val keyboard = view.onCreateInputConnection(EditorInfo())

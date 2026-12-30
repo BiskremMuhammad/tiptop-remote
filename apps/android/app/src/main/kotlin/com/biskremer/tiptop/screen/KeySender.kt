@@ -17,15 +17,15 @@ class KeySender(private val computer: Computer, val altIsCommand: () -> Boolean)
 
     // MARK: A connected keyboard
 
-    fun press(key: Int, isRepeat: Boolean, capsLock: Boolean) {
+    /** `withoutShift`: it was pressed before Shift was, and arrives after it. */
+    fun press(key: Int, isRepeat: Boolean, capsLock: Boolean, withoutShift: Boolean = false) {
         this.capsLock = capsLock
         if (key == Usages.CAPS_LOCK) { if (!isRepeat) { send(key, true); send(key, false) }; return }
         val usage = if (altIsCommand()) Usages.altAsCommand(key) else key
         // Its beginning was for something else, such as closing what was in front.
         if (isRepeat && usage !in down) return
         if (usage in down) { if (isRepeat && Usages.modifier(usage) == 0) send(usage, true, isRepeat = true); return }
-        down += usage
-        send(usage, true)
+        if (withoutShift) aroundShift { down += usage; send(usage, true) } else { down += usage; send(usage, true) }
     }
 
     fun release(key: Int) {
@@ -62,10 +62,14 @@ class KeySender(private val computer: Computer, val altIsCommand: () -> Boolean)
 
     /** Takes back what an on-screen keyboard typed. Shift, held for the next letter, isn't meant for that: some programs delete more with it. */
     fun erase(count: Int) {
-        if (count <= 0) return
+        if (count > 0) aroundShift { repeat(count) { tap(Usages.BACKSPACE) } }
+    }
+
+    /** Shift goes up for it, and down again. */
+    private fun aroundShift(action: () -> Unit) {
         val shifts = down.filter { Usages.modifier(it) == Usages.modifier(Usages.SHIFT) }
         for (shift in shifts) { down -= shift; send(shift, false) }
-        repeat(count) { tap(Usages.BACKSPACE) }
+        action()
         for (shift in shifts) { down += shift; send(shift, true) }
     }
 

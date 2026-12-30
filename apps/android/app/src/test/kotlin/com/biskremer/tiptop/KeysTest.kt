@@ -135,6 +135,13 @@ class KeysTest {
         sent("e1-0")
     }
 
+    @Test fun `a key pressed before Shift doesn't get it, also when it arrives later`() {
+        keys.press(Usages.SHIFT, false, false); keys.press(Usages.LEFT, false, false, withoutShift = true)
+        sent("e1+1", "e1-0", "50+0", "e1+1")
+        keys.release(Usages.LEFT); keys.release(Usages.SHIFT)
+        sent("50-1", "e1-0")
+    }
+
     @Test fun `an accent is put on its own letter, and nothing before it is touched`() {
         val erase = arrayOf("2a+0", "2a-0")
         for ((accent, letter) in listOf("´" to "é", "ˆ" to "ê", "¨" to "ë", "\"" to "ë", "`" to "è", "¨" to "Ë")) {

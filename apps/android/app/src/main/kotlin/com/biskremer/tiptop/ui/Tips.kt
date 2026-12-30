@@ -45,6 +45,9 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.screen.RemoteScreenView
 
@@ -70,22 +73,23 @@ val MOUSE = listOf(
     SCROLL, PINCH,
 )
 
-/** How to use the computer that is open, over its picture, which one still recognises. Any press or key closes it and goes nowhere else. */
+/** How to use the computer that is open, over its picture, which one still recognises. Any press or key closes it and goes nowhere else. `top`: what stands there, in dp, the card keeps 12 away from it. */
 @Composable
-fun Tips(title: String, tips: List<Tip>, isLow: Boolean, close: () -> Unit) {
+fun Tips(title: String, tips: List<Tip>, isLow: Boolean, top: Float = 0f, close: () -> Unit) {
     val isClear = wantsContrast()
+    val above = if (top > 0) with(LocalDensity.current) { (top + 12 - if (isLow) 8 else 24).coerceAtLeast(0f).dp.roundToPx() } else 0
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Theme.colors.base.copy(alpha = if (isClear) 0.94f else 0.8f)).closes(close)
             // The phone's own keys go on doing what they do. Ctrl alone closes nothing, or the rest of the shortcut would reach the computer without it.
             .takesKeys { if (it.nativeKeyEvent.isSystem) false else { if (it.isDown && !KeyEvent.isModifierKey(it.nativeKeyEvent.keyCode)) close(); true } }
             .semantics { paneTitle = title }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(if (isLow) 8.dp else 24.dp),
-        Alignment.Center,
+        Below(above),
     ) {
         val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else if (isLow && maxWidth > 690.dp) 3 else if (maxWidth > 520.dp) 2 else 1
         val gap = if (isLow) 12.dp else 24.dp
         val shape = RoundedCornerShape(26.dp)
         Column(
-            Modifier.heightIn(max = maxHeight).floats(shape).background(Theme.colors.panel.copy(alpha = if (isClear) 1f else 0.9f), shape).padding(if (isLow) 16.dp else 24.dp),
+            Modifier.heightIn(max = maxHeight - with(LocalDensity.current) { above.toDp() }).floats(shape).background(Theme.colors.panel.copy(alpha = if (isClear) 1f else 0.9f), shape).padding(if (isLow) 16.dp else 24.dp),
             Arrangement.spacedBy(gap), Alignment.CenterHorizontally,
         ) {
             Column(Modifier.weight(1f, fill = false).scrolls(rememberScrollState()), Arrangement.spacedBy(gap), Alignment.CenterHorizontally) {
@@ -97,6 +101,11 @@ fun Tips(title: String, tips: List<Tip>, isLow: Boolean, close: () -> Unit) {
             MainButton("Tap anywhere to start", action = close)
         }
     }
+}
+
+/** In the middle, or further down when something stands at the top. */
+private data class Below(val top: Int) : Alignment {
+    override fun align(size: IntSize, space: IntSize, layoutDirection: LayoutDirection) = IntOffset((space.width - size.width) / 2, maxOf(top, (space.height - size.height) / 2))
 }
 
 @Composable

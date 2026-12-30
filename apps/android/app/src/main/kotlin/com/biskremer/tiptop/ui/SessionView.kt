@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,9 +24,11 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,9 +37,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,11 +49,13 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.biskremer.tiptop.Settings
@@ -90,6 +95,11 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         if (session.hasPicture && isReachable && !controls && !tips && !isTyping && !session.isOver && !(if (isMouse) settings.sawMouseTips else settings.sawTouchTips) && !RemoteScreenView.showsInPictures) explain()
     }
     BackHandler(isReachable && covered, ::uncover)
+    // The one button instead of the bar: how far it is dragged, how far down the words below it go, and what the bar would say, for a moment.
+    val dragged = rememberDragged()
+    var below by remember { mutableFloatStateOf(0f) }
+    var saysSlow by remember { mutableStateOf(false) }
+    LaunchedEffect(session.isSlow) { saysSlow = session.isSlow; delay(4000); saysSlow = false }
 
     // It also comes and goes by itself: with the phone's own button, or with a connected keyboard.
     val isUp = WindowInsets.isImeVisible
@@ -101,6 +111,16 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // A phone on its side has no height to spare, but black at both ends of the picture.
         val onSide = maxHeight < 500.dp && maxWidth > maxHeight
+        val isSmall = settings.smallControls
+        val at = with(LocalDensity.current) {
+            val direction = LocalLayoutDirection.current
+            val sides = WindowInsets.displayCutout.union(WindowInsets.tappableElement)
+            val saved = if (onSide) settings.smallPlaceOnSide else settings.smallPlace
+            SmallPlace(
+                if (saved >= 0) saved else if (!onSide) 0.5f else if (direction == LayoutDirection.Rtl) 1f else 0f,
+                sides.getTop(this).toDp().value + if (onSide) 8 else 4, maxWidth.value, sides.getLeft(this, direction).toDp().value, sides.getRight(this, direction).toDp().value,
+            ) { if (onSide) settings.smallPlaceOnSide = it else settings.smallPlace = it }
+        }
         AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable && !covered; it.isMouse = isMouse; it.isUnderTips = tips }
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
@@ -108,20 +128,31 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { free = it.area() })
             if (isTyping || isUp) KeyRow(session, if (onSide) ({ type(false) }) else null)
         }
-        FileLine(session.files, isMouse, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save)
+        val low = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp().value }
+        if (isSmall) Hanging(at, dragged::floatValue, isBeside = false, gap = 8f, bottom = low) { FileLine(session.files, isMouse, Modifier, saysSlow, save) }
+        else FileLine(session.files, isMouse, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save = save)
         // Below the bar, whose buttons do their own work.
         if (covered) Box(Modifier.fillMaxSize().closes(::uncover))
         Column(Modifier.fillMaxSize().then(buttons)) {
-            if (!onSide) Bar(session, isTyping, controls, ::control) { type(!isTyping) }
-            Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { full = it.area() }) {
-                androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { Tips(if (isMouse) "Mouse" else "Touch", if (isMouse) MOUSE else TOUCH, onSide, ::uncover) }
+            if (!onSide && !isSmall) Bar(session, isTyping, controls, ::control) { type(!isTyping) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                // Without the bar the camera still needs its room.
+                Box((if (isSmall && !onSide) Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top)) else Modifier).fillMaxSize().onGloballyPositioned { full = it.area() })
+                androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { Tips(if (isMouse) "Mouse" else "Touch", if (isMouse) MOUSE else TOUCH, onSide, if (isSmall) maxOf(at.top + ROUND, below) else 0f, ::uncover) }
                 // Beside its round button, else below the icon in the bar.
-                androidx.compose.animation.AnimatedVisibility(controls, Modifier.align(if (onSide) Alignment.CenterEnd else Alignment.TopEnd).padding(end = if (onSide) 54.dp else 4.dp), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
-                    Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, send, save, { type(true) }, ::explain, ::uncover)
+                androidx.compose.animation.AnimatedVisibility(controls && !isSmall, Modifier.align(if (onSide) Alignment.CenterEnd else Alignment.TopEnd).padding(end = if (onSide) 54.dp else 4.dp), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
+                    Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, false, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 12.dp), send, save, { type(true) }, ::explain, ::uncover)
                 }
             }
         }
-        if (onSide && !isUp) {
+        if (isSmall) {
+            val density = LocalDensity.current.density
+            androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { SmallName(at, dragged::floatValue, onSide) { below = it / density } }
+            androidx.compose.animation.AnimatedVisibility(controls, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
+                Hanging(at, dragged::floatValue, onSide, 8f, least = 480f, isPanel = true, bottom = low) { Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, !onSide, Modifier, send, save, { type(true) }, ::explain, ::uncover) }
+            }
+            SmallButton(at, Modifier.align(AbsoluteAlignment.TopLeft), dragged::floatValue, { dragged.floatValue = it; session.touch() }, controlsName(session.files), session.files.isNew, tips, ::control)
+        } else if (onSide && !isUp) {
             val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
             // Over the tips like their card.
             val ground = if (tips) Theme.colors.panel else Theme.colors.raised
@@ -159,16 +190,15 @@ private fun Bar(session: RemoteSession, isTyping: Boolean, isOpen: Boolean, cont
     }
 }
 
-/** Over the picture, solid, so that nothing shows through it. */
 @Composable
 private fun RoundButton(label: String, icon: Icon, modifier: Modifier, ground: Color, hasDot: Boolean = false, action: () -> Unit) = Box(modifier.size(48.dp).tap(CircleShape, label = label, action = action), Alignment.Center) {
-    Box(Modifier.size(36.dp).floats(CircleShape).background(ground, CircleShape).border(1.dp, Theme.colors.line, CircleShape), Alignment.Center) { Icon(icon, 20.dp) }
+    RoundSign(icon, ground)
     if (hasDot) Dot(Modifier.align(Alignment.TopEnd).padding(4.dp), ground)
 }
 
 /** Something waits behind the icon it is on. */
 @Composable
-private fun Dot(modifier: Modifier, ring: Color = Theme.colors.base) = Box(modifier.background(ring, CircleShape).padding(2.dp).size(8.dp).background(Theme.colors.accent, CircleShape))
+internal fun Dot(modifier: Modifier, ring: Color = Theme.colors.base) = Box(modifier.background(ring, CircleShape).padding(2.dp).size(8.dp).background(Theme.colors.accent, CircleShape))
 
 private fun controlsName(files: SharedFiles) = if (files.isNew) "Controls, files to save" else "Controls"
 

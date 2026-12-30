@@ -490,6 +490,9 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             if (value) requestFocus()
         }
 
+    /** The keyboard whose Shift is down. */
+    private var shiftFrom = Int.MIN_VALUE
+
     /** From the activity, before anything else on this screen sees them: they belong to the other computer. False for the phone's own buttons. */
     fun key(event: KeyEvent): Boolean {
         if (!isInFront || event.keyCode in OURS || (event.isSystem && event.keyCode != KeyEvent.KEYCODE_MENU)) return false
@@ -502,7 +505,12 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             if (usage == Usages.V && event.repeatCount == 0) clipboard.send()
             // Shift goes past the on-screen keyboard and this key didn't: typed fast, Shift is up again before this one arrives.
             if (event.isShiftPressed && Usages.modifier(usage) == 0 && keys.modifiers and Usages.modifier(Usages.SHIFT) == 0) keys.tap(usage, shift = true)
-            else keys.press(usage, event.repeatCount > 0, event.isCapsLockOn)
+            else {
+                if (Usages.modifier(usage) == Usages.modifier(Usages.SHIFT)) shiftFrom = event.deviceId
+                // And the other way round: this key came first. An on-screen keyboard may say nothing about Shift, so only the keyboard whose Shift it is counts.
+                val isEarlier = !event.isShiftPressed && event.repeatCount == 0 && Usages.modifier(usage) == 0 && event.deviceId == shiftFrom && event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0
+                keys.press(usage, event.repeatCount > 0, event.isCapsLockOn, isEarlier)
+            }
         } else if (event.action == KeyEvent.ACTION_UP) keys.release(usage)
         return true
     }
