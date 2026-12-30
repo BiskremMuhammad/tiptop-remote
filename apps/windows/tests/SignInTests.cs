@@ -457,6 +457,36 @@ await Test("Opening: the words name the computer, whichever way its name is writ
     Same("Wrong PIN. 1 try left.", NameWords.Wrong(1));
     return Task.CompletedTask;
 });
+await Test("Zoom: its steps and words, what the wheel does, and how fast an edge pulls", () =>
+{
+    static string Steps(double from, Func<double, double?> next) { var all = new List<double>(); for (double? at = from; at is { } now; at = next(now)) all.Add(ZoomSteps.Percent(now)); return string.Join(' ', all); }
+    Same("100 125 150 200 300 400 500", Steps(1, ZoomSteps.Closer));
+    Same("500 400 300 200 150 125 100", Steps(5, ZoomSteps.Further));
+    // Between two steps, and so close to one that it is that one.
+    Same((2.0, 1.5), (ZoomSteps.Closer(1.65)!.Value, ZoomSteps.Further(1.65)!.Value));
+    Same((2.0, 1.25), (ZoomSteps.Closer(1.497)!.Value, ZoomSteps.Further(1.497)!.Value));
+    Same(("Fit", "Fit", "165\u00A0%"), (ZoomSteps.Words(1), ZoomSteps.Words(1.004), ZoomSteps.Words(1.65)));
+    Same(("Zoom, fit", "Zoom, 165 percent"), (ZoomSteps.Spoken(1), ZoomSteps.Spoken(1.65)));
+
+    // Both keys; a pinch; Ctrl really held; Ctrl held and Windows doesn't know; nothing.
+    Same("True True False False False", string.Join(' ', Zooming.IsMeant(true, false, true), Zooming.IsMeant(false, true, false), Zooming.IsMeant(false, true, true), Zooming.IsMeant(false, false, true), Zooming.IsMeant(false, false, false)));
+    var zooming = new Zooming();
+    static TimeSpan At(double seconds) => TimeSpan.FromSeconds(seconds);
+    Same(110, ZoomSteps.Percent(zooming.Turn(1, 1, At(1))));
+    Same(1.0, zooming.Turn(-1, 1.1, At(1.1)));
+    Same(5.0, zooming.Turn(40, 1, At(5)));
+    // The parts of a pinch are smaller than the way out of the whole picture. They add up, but not over a pause.
+    var small = 1.0;
+    for (var i = 0; i < 10; i++) small = zooming.Turn(0.2, small, At(10 + i * 0.02));
+    Same(121, ZoomSteps.Percent(small));
+    small = 1;
+    for (var i = 0; i < 10; i++) small = zooming.Turn(0.2, small, At(20 + i));
+    Same(1.0, small);
+
+    Same("1200 1200 700 200 0 0 -700 -1200 -1200", string.Join(' ', ((double[])[-5, 0, 16, 31.999, 32, 400, 784, 800, 900]).Select(at => Math.Round(Zooming.Push(at, 800)))));
+    Same(0.0, Zooming.Push(0, 40));
+    return Task.CompletedTask;
+});
 await Test("Files: what waits on the other computer, and long names cut in the middle", () =>
 {
     static bool All(string words) => true;

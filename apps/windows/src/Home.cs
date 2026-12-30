@@ -127,7 +127,8 @@ sealed partial class Home : Grid
     }
 
     /// Closes the open computer, or gives up on opening one.
-    public void CloseControls() => (live.Children.FirstOrDefault() as SessionView)?.CloseControls();
+    public void CloseControls() => (live.Children.FirstOrDefault() as SessionView)?.Uncover();
+    public void OfferTips() => (live.Children.FirstOrDefault() as SessionView)?.OfferTips();
     public void Leave() { Viewer.Session?.Leave(); if (Viewer.Opening != null) Viewer.Cancel(); }
 
     /// Nothing else comes to the front while one is being opened or is open.
@@ -335,7 +336,9 @@ sealed partial class Home : Grid
         }
         if (session == own && waits) { waits = false; Update(); }
         await arrived;
-        if (session == own) Motion.Fade(view, true, (0, 0, 0.58, 1, 350));
+        if (session != own) return;
+        Motion.Fade(view, true, (0, 0, 0.58, 1, 350));
+        view.OfferTips();
     }
 
     // MARK: The stage
