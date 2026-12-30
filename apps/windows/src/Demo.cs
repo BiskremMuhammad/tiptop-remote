@@ -208,6 +208,7 @@ static partial class Demo
                     case "leaves": await Leaves(window, model, value); break;
                     case "closer": await Closer(window, model, value); break;
                     case "tips": await Tips(window, model); break;
+                    case "round": await Round(window, model, value); break;
                     case "pan": await Pan(window); break;
                     case "fingers": await Hands(window, model, value); break;
                     case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;
@@ -735,6 +736,8 @@ static partial class Demo
         await Task.Delay(700);
         Must(Shows(), "and after it they are back");
         Heard();
+        await Strike(window, (0x11, 0x1D, true), (0x11, 0x1D, false));
+        Must(Shows() && Heard() == "", "Ctrl alone doesn't close them");
         // Held a little longer than it needs.
         (byte, byte, bool)[] held = [.. Enumerable.Repeat((space, (byte)0x39, true), 5)];
         await Strike(window, [.. held, (space, 0x39, false)]);
@@ -766,6 +769,120 @@ static partial class Demo
         Press(window, "Leave");
         await Task.Delay(1500);
         Must(model.Viewer.Session == null, "“Leave” leaves");
+    }
+
+    /// The small controls: one round button instead of the bar. With the real mouse, and once with a finger.
+    static async Task Round(MainWindow window, AppModel model, string look)
+    {
+        const string click = "button 0 down x1 held 0, button 0 up x1 held 0";
+        var session = model.Viewer.Session!;
+        var view = Find<SessionView>(window).Single();
+        var (wide, high) = (view.ActualWidth, view.ActualHeight);
+        SmallButton? Button() => Find<SmallButton>(window).SingleOrDefault();
+        bool HasBar() => Find<ButtonBase>(window).Any(button => NameOf(button) == "Full screen" || NameOf(button) == "Exit full screen");
+        bool IsOpen() => Find<SessionControls>(window).Any();
+        bool Nothing() => Heard().Replace("release all", "").Trim(',', ' ') == "";
+        double At() => Button()!.Middle;
+        const double y = 24;
+        async Task Drag(double from, double to) { await Mouse(window, from, y, (0x2, 0)); await Mouse(window, (from + to) / 2, y + 30); await Mouse(window, to, y, (0x4, 0)); await Task.Delay(500); }
+
+        window.ComeForward();
+        await Mouse(window, wide / 2, high / 2);
+        await Task.Delay(700);
+        Heard();
+        Log($"Windows' own buttons: {window.AppWindow.TitleBar.RightInset}");
+        Must(Button() != null && !HasBar() && Math.Abs(At() - wide / 2) < 1 && window.AppWindow.TitleBar.RightInset == 0, "one round button in the middle, and no bar, also none of Windows");
+        await Picture(window, "small-" + look);
+        await Click(window, 200, 20);
+        Must(Heard() == click && !IsOpen(), "the top of the picture is the other computer's now, and moves no window");
+        await Click(window, wide - 30, 20);
+        Must(Heard() == click && model.Viewer.Session != null, "also where Windows' buttons were");
+
+        await Drag(At(), At() + 200);
+        Must(Math.Abs(At() - wide / 2 - 200) < 2 && !IsOpen() && Heard() == "", $"it can be dragged, which opens nothing and doesn't go there ({At():0})");
+        Must(Math.Abs(TopEdge.Middle(model.Settings.SmallControlsPlace, 32, wide) - At()) < 1, "and its place is kept");
+        await Picture(window, "small-moved-" + look);
+        await Click(window, At(), y);
+        var panel = Find<SessionControls>(window).SingleOrDefault();
+        Must(panel != null && HasBar() && Button() == null && Nothing(), "a click opens Controls, with the bar");
+        await Picture(window, "small-controls-" + look);
+        await Click(window, 60, high / 2);
+        Must(!IsOpen() && !HasBar() && Button() != null && Heard() == "", "a click beside it closes both, and doesn't go there");
+        await Drag(At(), 3);
+        Must(Math.Abs(At() - 28) < 1, $"it stops before the corner ({At():0})");
+        await Click(window, At(), y);
+        Must(IsOpen(), "there it opens them too");
+        await Picture(window, "small-corner-" + look);
+        await Click(window, wide - 60, high / 2);
+        await Drag(At(), wide / 2);
+
+        await Mouse(window, wide / 4, 3);
+        await Task.Delay(700);
+        Must(HasBar() && Button() == null && window.AppWindow.TitleBar.RightInset > 0, "pushing against the top edge brings the bar, with Windows' buttons");
+        await Picture(window, "small-bar-" + look);
+        await Mouse(window, wide / 4, 70);
+        await Task.Delay(500);
+        Must(HasBar(), "it stays close to it");
+        await Mouse(window, wide / 4, 200);
+        await Task.Delay(500);
+        Must(!HasBar() && Button() != null && Heard() == "", "and goes when the mouse leaves");
+
+        // A zoomed picture comes down first.
+        session.ZoomTo(2, wide / 2, high / 2);
+        await Mouse(window, wide / 4 + 5, 2);
+        await Task.Delay(300);
+        Must(!HasBar() && session.Spot(0, 0).Y > 0.01, "zoomed in, the picture comes first");
+        for (var i = 0; !HasBar() && i < 40; i++) await Task.Delay(100);
+        Must(HasBar() && session.Spot(0, 0).Y < 0.002, "then the bar");
+        await Mouse(window, wide / 2, high / 2);
+        session.ZoomTo(1, 0, 0);
+        await Task.Delay(500);
+
+        Heard();
+        await Touch(window, [(0, At(), y), (0.1, At(), y), (0.5, At() - 150, y + 10), (0.6, At() - 150, y + 10)]);
+        await Task.Delay(400);
+        Must(Math.Abs(At() - wide / 2 + 150) < 12 && !IsOpen() && Heard() == "", $"a finger drags it too ({At():0})");
+        await Drag(At(), wide / 2);
+
+        EngineTools.DemoCopy([Sample("Report.pdf", 3)]);
+        await Task.Delay(900);
+        await Picture(window, "small-files-" + look);
+        Must(NameOf(Button()!) == "Controls, files to save", "it says that files wait");
+        await Click(window, At(), y);
+        Press(window, "Tips");
+        await Task.Delay(700);
+        Must(Find<SessionTips>(window).Any() && Button() != null && !HasBar() && Nothing(), "the tips show the button, not the bar");
+        await Picture(window, "small-tips-" + look);
+        await Click(window, At(), y);
+        Must(IsOpen() && !Find<SessionTips>(window).Any() && Nothing(), "and it opens Controls from there");
+
+        window.Confirm("One question", "", "Yes", () => { });
+        await Task.Delay(900);
+        Must(!IsOpen() && window.AppWindow.TitleBar.RightInset > 0, "while Tiptop asks something, Windows' buttons are there");
+        Press(window, "Cancel");
+        await Task.Delay(900);
+        Must(Button() != null && window.AppWindow.TitleBar.RightInset == 0, "and go again after it");
+
+        await Click(window, At(), y);
+        Press(window, "Full screen");
+        await Task.Delay(1500);
+        await Strike(window, (0x1B, 0x01, true), (0x1B, 0x01, false));
+        await Mouse(window, 300, 500);
+        Must(!IsOpen() && !HasBar() && Button() != null && Math.Abs(At() - view.ActualWidth / 2) < 2, "in full screen it stands in the middle too");
+        await Picture(window, "small-full-" + look);
+        await Mouse(window, 300, 0);
+        await Task.Delay(400);
+        Must(HasBar(), "and the top edge brings the bar");
+        Press(window, "Exit full screen");
+        await Task.Delay(1500);
+        await Mouse(window, wide / 2, high / 2);
+        await Task.Delay(500);
+        Must(!HasBar() && Button() != null && window.AppWindow.TitleBar.RightInset == 0, "back in the window it is the same as before");
+        await Click(window, At(), y);
+        Press(window, "Leave");
+        await Task.Delay(1800);
+        Must(model.Viewer.Session == null && window.AppWindow.TitleBar.RightInset > 0, "“Leave” leaves, and Windows' buttons are back");
+        await Picture(window, "small-left-" + look);
     }
 
     /// Tips that don't fit are scrolled by a finger, and that doesn't close them.

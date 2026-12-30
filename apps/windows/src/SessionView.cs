@@ -34,6 +34,8 @@ sealed partial class SessionView : Grid
     readonly ColumnDefinition captions = new();
     readonly TextBlock name;
     readonly StackPanel right;
+    /// What moves the window.
+    readonly Border drag = new() { Background = Theme.Clear };
     /// About files: in the bar, or over the picture while there is no bar.
     readonly Border files = new() { VerticalAlignment = VerticalAlignment.Center };
     /// The bar or this. Kept here, because `Parent` is empty once the page is gone, while they are still in there.
@@ -63,7 +65,6 @@ sealed partial class SessionView : Grid
         tune.PointerExited += (_, _) => ShowIcon();
         dot.With(across: HorizontalAlignment.Right, down: VerticalAlignment.Top);
         name = Ui.Line(session.Name, 13, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
-        var drag = new Border { Background = Theme.Clear };
         right = Ui.Across(4, status.With(new Thickness(0, 0, 6, 0)), new Grid { Children = { tune, dot } }, full, Ui.Quiet("Leave", () => { CloseTips(seen: true); session.Leave(); })).With(down: VerticalAlignment.Center);
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -78,6 +79,7 @@ sealed partial class SessionView : Grid
         Children.Add(panel);
         MakeFingers();
         Children.Add(bar);
+        MakeSmall();
         foreach (var part in (FrameworkElement[])[bar, right, files]) part.SizeChanged += (_, _) => FitBar();
 
         Loaded += (_, _) =>
@@ -126,6 +128,7 @@ sealed partial class SessionView : Grid
         var words = session.IsSlow ? "Slow connection" : "";
         if (status.Text == words) return;
         status.Text = words;
+        SaySlow(session.IsSlow);
         if (words == "") return;
         Motion.To(status, "Opacity", 1, Motion.Quick, start: 0);
         Ui.Say(status, words);
@@ -145,9 +148,11 @@ sealed partial class SessionView : Grid
         ForgetFingers();
         // The window hasn't heard of the shortcut's keys, and shows no ring before somebody uses the keyboard.
         if (byKeyboard) window.UsesKeyboard = true;
-        controls = new(session, window, byKeyboard, window.UsesFingers && !byKeyboard, CloseControls, Choose, ZoomTo, () => ShowTips(Kind));
+        // Of the round button, unless the bar was there already.
+        double? middle = HasBar ? null : round?.Middle;
+        controls = new(session, window, byKeyboard, window.UsesFingers && !byKeyboard, CloseControls, Choose, ZoomTo, () => ShowTips(Kind)) { Below = middle };
         controls.Place(captions.Width.Value);
-        ShowBar(true);
+        ShowBar();
         Children.Add(controls);
         Motion.To(controls, "Opacity", 1, Motion.Soon, start: 0);
         ShowIcon();
@@ -160,18 +165,26 @@ sealed partial class SessionView : Grid
         Children.Remove(controls);
         controls = null;
         ShowIcon();
+        isPushed = false;
         // Back to where it came from, for a screen reader. Without the ring: the keys are the other computer's again.
-        if (Ui.InFront == null) tune.Focus(FocusState.Pointer);
-        ShowBar(!window.IsFull);
+        Return();
         session.HasControls = false;
         // It may have been chosen just now what fingers do.
         PlaceArrow();
     }
 
+    void Return()
+    {
+        var isFree = Ui.InFront == null && controls == null;
+        if (isFree && !IsSmall) tune.Focus(FocusState.Pointer);
+        ShowBar();
+        if (isFree) round?.Focus(FocusState.Pointer);
+    }
+
     // MARK: Tips
 
     /// Those about what the person uses. Over the first picture there ever was on this PC, with the first finger, and again after a question that came in between.
-    public void OfferTips() => Offer(Kind);
+    public void OfferTips() { ShowCaptions(); Offer(Kind); }
 
     void Offer(TipsKind kind)
     {
@@ -189,9 +202,10 @@ sealed partial class SessionView : Grid
         CloseControls();
         pressed.Clear();
         ForgetFingers();
-        tips = new(kind, ActualWidth > 600 && Theme.TextScale <= 1.3, () => CloseTips(seen: true)) { Margin = new Thickness(0, BarHeight, 0, 0) };
-        ShowBar(true);
+        tips = new(kind, ActualWidth > 600 && Theme.TextScale <= 1.3, () => CloseTips(seen: true)) { Margin = new Thickness(0, IsSmall ? 0 : BarHeight, 0, 0) };
+        isPushed = false;
         Children.Add(tips);
+        ShowBar();
         Motion.To(tips, "Opacity", 1, Motion.Soon, start: 0);
         PlaceArrow();
     }
@@ -205,13 +219,12 @@ sealed partial class SessionView : Grid
         tips = null;
         if (seen) session.TipsSeen(kind);
         PlaceArrow();
-        if (Ui.InFront == null && controls == null) tune.Focus(FocusState.Pointer);
-        ShowBar(!window.IsFull);
+        Return();
         session.HasTips = false;
     }
 
     /// Something else comes in front of the picture.
-    public void Uncover() { ForgetFingers(); CloseControls(); CloseTips(seen: false); }
+    public void Uncover() { ForgetFingers(); CloseControls(); CloseTips(seen: false); ShowCaptions(); }
 
     void ShowIcon() => (tune.Foreground, tune.Background) = controls != null ? (Theme.Text, Theme.Fill) : (Theme.Soft, Theme.Clear);
 
@@ -221,6 +234,7 @@ sealed partial class SessionView : Grid
         hasDot = session.Files.HasNews;
         tune.Named(hasDot ? "Controls, files to save" : "Controls");
         Motion.To(dot, "Opacity", hasDot ? 1 : 0, Motion.Soon);
+        ShowRound();
     }
 
     // MARK: Files
@@ -283,13 +297,16 @@ sealed partial class SessionView : Grid
             filesPlace?.Children.Remove(files);
             (filesPlace = place).Children.Add(files);
         }
-        files.Visibility = shownFiles == null ? Visibility.Collapsed : Visibility.Visible;
+        // The tips have words of their own below the round button.
+        files.Visibility = shownFiles == null || IsSmall && !isInBar && tips != null ? Visibility.Collapsed : Visibility.Visible;
         files.MaxWidth = isInBar ? 320 : 480;
         files.Margin = isInBar ? new Thickness(14, 0, 0, 0) : new Thickness(0, 12, 0, 0);
         files.Padding = isInBar ? default : new Thickness(14, 6, 14, 6);
         files.CornerRadius = new CornerRadius(isInBar ? 0 : 18);
         files.Background = isInBar ? null : Theme.Panel;
         (files.HorizontalAlignment, files.VerticalAlignment) = isInBar ? (HorizontalAlignment.Left, VerticalAlignment.Center) : (HorizontalAlignment.Center, VerticalAlignment.Top);
+        if (!isInBar && round != null) { (files.HorizontalAlignment, files.MinHeight) = (HorizontalAlignment.Left, 36); slow.Visibility = Visibility.Collapsed; Hang(); }
+        else files.MinHeight = 0;
         if (isNew && session.Files.Spoken is { } words) Ui.Say(files, words);
     }
 
@@ -300,11 +317,12 @@ sealed partial class SessionView : Grid
     void Place()
     {
         var isFull = window.IsFull;
-        arrow.Margin = panel.Margin = new Thickness(0, isFull ? 0 : BarHeight, 0, 0);
+        arrow.Margin = panel.Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0);
         full.Content = isFull ? "Exit full screen" : "Full screen";
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
         controls?.Place(captions.Width.Value);
-        ShowBar(!isFull || controls != null || tips != null);
+        isPushed = false;
+        ShowBar();
         // The room beside Windows' own buttons is new, and no size tells about that.
         FitBar();
     }
@@ -324,8 +342,6 @@ sealed partial class SessionView : Grid
         full.Visibility = hasRoom ? Visibility.Visible : Visibility.Collapsed;
         name.MaxWidth = hasRoom ? double.PositiveInfinity : Room(rest);
     }
-
-    void ShowBar(bool show) { bar.Visibility = show ? Visibility.Visible : Visibility.Collapsed; ShowFiles(); }
 
     unsafe void Fit()
     {
@@ -348,8 +364,8 @@ sealed partial class SessionView : Grid
             if (IsFinger(point)) { FingerMoved(point); return; }
             MouseAt(point.Position);
             // Pushing against the top edge shows the bar. A zoomed picture comes down first.
-            if (window.IsFull && point.Position.Y < 2 && session.Zoom <= 1) ShowBar(true);
-            else if (window.IsFull && point.Position.Y > 80) ShowBar(false);
+            if (HasAll && point.Position.Y < Edge && (window.IsFull || point.Position.Y >= 0) && session.Zoom <= 1) Push(true);
+            else if (point.Position.Y > Away) Push(false);
             // With one button held, the others are told here.
             if (!Press(point)) PointThere(point.Position);
             mouse = point.Position;
@@ -462,7 +478,7 @@ sealed partial class SessionView : Grid
         // After a pause it goes on where it was, without a jump.
         seconds = Math.Min(seconds, 0.05);
         var moved = session.Move(Zooming.Push(at.X, panel.ActualWidth) * seconds, Zooming.Push(at.Y, panel.ActualHeight) * seconds);
-        if (window.IsFull && at.Y < 2 && moved.Y == 0) ShowBar(true);
+        if (HasAll && at.Y < Edge && moved.Y == 0) Push(true);
         // At its end, or no longer close to an edge. The next movement of the mouse asks again.
         if (moved == (0, 0)) { StopGliding(); return; }
         // Something else is under the mouse now, also while it drags.
