@@ -25,7 +25,8 @@ jobs:
         id: changed
         run: .github/release/version.sh changed | tee -a "$GITHUB_OUTPUT"
 
-  # The tests run once, in CI and Windows. This only waits for what those two said about exactly this commit on main.
+  # The tests run once, in the pull request, or in CI and Windows on main. This only waits for what those two say about exactly this commit on main.
+  # Everything is built meanwhile, and nothing leaves this run before it.
   tested:
     needs: number
     runs-on: ubuntu-latest
@@ -34,16 +35,20 @@ jobs:
     steps:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          # <workflow> <its jobs>: ok, or what is still missing. Stops when one failed. Another check with the same name doesn't count.
+          # <workflow> <its jobs>: ok, or what is still missing. A job that main left out counts only when "Tested: …" names it: see once.sh. Stops when one failed. Another check with the same name doesn't count.
           look() {
-            local file=$1 run jobs name missing=
+            local file=$1 run jobs name said missing=
             shift
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=1" -q '.workflow_runs[0].id // empty') || run=
             [ -n "$run" ] || { echo "$file"; return; }
             jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" -q '.jobs[] | [.name, .conclusion // "running", (.steps | length)] | @tsv') || jobs=
+            said=$(awk -F '\t' '$1 ~ /^Tested: / && $2 == "success" { print $1 }' <<<"$jobs")
             for name; do
               case "$(awk -F '\t' -v name="$name" '$1 == name { print $2 ($2 == "cancelled" && $3 == 0 ? " before it started" : "") }' <<<"$jobs")" in
                 success) ;;
+                skipped)
+                  if [ -z "$said" ]; then missing="$missing $name"
+                  elif ! grep -qE " $name [0-9a-f]{32}@[0-9]+(,|$)" <<<"$said"; then echo "$name was left out, and nothing says that it was tested." >&2; return 1; fi;;
                 ""|running) missing="$missing $name";;
                 "cancelled before it started")
                   if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" -q .sha)" != "$GITHUB_SHA" ]; then echo "A newer merge stopped the tests: $name. Start this again on that one." >&2
@@ -56,46 +61,68 @@ jobs:
           }
           while :; do
             ci=$(look ci.yml apple rust android container)
-            windows=$(look windows.yml engine app)
+            windows=$(look windows.yml app)
             [ "$ci $windows" != "ok ok" ] || { echo "All tests passed for $GITHUB_SHA."; exit 0; }
             echo "$(date +%T) waiting. CI: $ci. Windows: $windows"
             sleep 30
           done
 
+  # Both on one machine, because GitHub has few Macs. It gives up on a job after 15 minutes without one, so there are two more tries.
   apple:
-    needs: [number, tested]
-    strategy: { matrix: { app: [mac, ios] } }
+    needs: number
     runs-on: macos-26
     timeout-minutes: 40
-    outputs: { mac: "${{ steps.is.outputs.mac }}", ios: "${{ steps.is.outputs.ios }}", mac-sum: "${{ steps.is.outputs.mac-sum }}", ios-sum: "${{ steps.is.outputs.ios-sum }}" }
-    env: { APP: "${{ matrix.app }}", VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
-    steps:
+    outputs: &made { mac: "${{ steps.is.outputs.mac }}", ios: "${{ steps.is.outputs.ios }}", mac-sum: "${{ steps.is.outputs.mac-sum }}", ios-sum: "${{ steps.is.outputs.ios-sum }}" }
+    env: &numbers { VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
+    steps: &apple
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: brew install xcodegen
       - run: .github/release/version.sh stamp "$VERSION"
-      - name: Build it, unsigned
+      - name: Build both, unsigned
         run: |
-          [ "$APP" = mac ] && platform=macOS || platform=iOS
-          cd "apps/$APP" && xcodegen generate
-          xcodebuild -project Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=$platform" \
-            -derivedDataPath "$RUNNER_TEMP/built" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO -quiet build
-      - name: What the finished app says
+          for app in mac ios; do
+            [ $app = mac ] && platform=macOS || platform=iOS
+            (cd apps/$app && xcodegen generate && xcodebuild -project Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=$platform" \
+              -derivedDataPath "$RUNNER_TEMP/$app" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO -quiet build)
+          done
+      - name: What the finished apps say
         id: is
         run: |
-          case "$APP" in
-            mac) made="$RUNNER_TEMP/built/Build/Products/Release/Tiptop Remote.app" info="$made/Contents/Info.plist";;
-            ios) made="$RUNNER_TEMP/built/Build/Products/Release-iphoneos/Tiptop Remote.app" info="$made/Info.plist";;
-          esac
-          # Without what macOS hides beside files: whoever takes it refuses a zip with more in it than the app.
-          mkdir out && ditto -c -k --norsrc --noextattr --noacl --keepParent "$made" "out/$APP.zip"
-          echo "$APP-sum=$(shasum -a 256 "out/$APP.zip" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
-          echo "$APP=$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")" | tee -a "$GITHUB_OUTPUT"
+          mkdir out
+          for app in mac ios; do
+            case $app in
+              mac) made="$RUNNER_TEMP/mac/Build/Products/Release/Tiptop Remote.app" info="$made/Contents/Info.plist";;
+              ios) made="$RUNNER_TEMP/ios/Build/Products/Release-iphoneos/Tiptop Remote.app" info="$made/Info.plist";;
+            esac
+            # Without what macOS hides beside files: whoever takes it refuses a zip with more in it than the app.
+            ditto -c -k --norsrc --noextattr --noacl --keepParent "$made" "out/$app.zip"
+            echo "$app-sum=$(shasum -a 256 "out/$app.zip" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
+            echo "$app=$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")" | tee -a "$GITHUB_OUTPUT"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "dry-run-${{ matrix.app }}", path: "out/${{ matrix.app }}.zip", if-no-files-found: error, retention-days: 3 }
+        with: { name: dry-run-mac, path: out/mac.zip, if-no-files-found: error, retention-days: 3 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: dry-run-ios, path: out/ios.zip, if-no-files-found: error, retention-days: 3 }
+  apple-2:
+    needs: [number, apple]
+    if: ${{ !cancelled() && needs.number.result == 'success' && needs.apple.result == 'cancelled' }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs: *made
+    env: *numbers
+    steps: *apple
+  apple-3:
+    needs: [number, apple-2]
+    if: ${{ !cancelled() && needs.number.result == 'success' && needs.apple-2.result == 'cancelled' }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs: *made
+    env: *numbers
+    steps: *apple
 
   android:
-    needs: [number, tested]
+    needs: number
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs: { is: "${{ steps.is.outputs.is }}", sum: "${{ steps.is.outputs.sum }}" }
@@ -122,7 +149,7 @@ jobs:
         with: { name: dry-run-android, path: out/android.aab, if-no-files-found: error, retention-days: 3 }
 
   windows:
-    needs: [number, tested]
+    needs: number
     runs-on: windows-2025
     timeout-minutes: 60
     outputs: { is: "${{ steps.is.outputs.is }}", sum: "${{ steps.is.outputs.sum }}" }
@@ -152,14 +179,15 @@ jobs:
 
   # Everything after this needs it. So a build that fails can't leave the others with half a release.
   together:
-    needs: [number, apple, android, windows]
+    needs: [number, tested, apple, apple-2, apple-3, android, windows]
+    if: ${{ !cancelled() && needs.tested.result == 'success' && needs.android.result == 'success' && needs.windows.result == 'success' && (needs.apple.result == 'success' || needs.apple-2.result == 'success' || needs.apple-3.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       VERSION: ${{ needs.number.outputs.version }}
       BUILD: ${{ needs.number.outputs.build }}
-      MAC: ${{ needs.apple.outputs.mac }}
-      IOS: ${{ needs.apple.outputs.ios }}
+      MAC: ${{ needs.apple.outputs.mac || needs.apple-2.outputs.mac || needs.apple-3.outputs.mac }}
+      IOS: ${{ needs.apple.outputs.ios || needs.apple-2.outputs.ios || needs.apple-3.outputs.ios }}
       ANDROID: ${{ needs.android.outputs.is }}
       WINDOWS: ${{ needs.windows.outputs.is }}
     steps:
@@ -171,14 +199,14 @@ jobs:
   # SHA-256: another job could have replaced one. Nothing from the source is fetched or run here, and there is no key.
   # The proof is public, like the repo: our name, the commit and the four sums.
   proof:
-    needs: [apple, android, windows, together]
-    if: github.ref == 'refs/heads/main'
+    needs: [apple, apple-2, apple-3, android, windows, together]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.together.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { id-token: write, attestations: write }
     env:
-      MAC: ${{ needs.apple.outputs.mac-sum }}
-      IOS: ${{ needs.apple.outputs.ios-sum }}
+      MAC: ${{ needs.apple.outputs.mac-sum || needs.apple-2.outputs.mac-sum || needs.apple-3.outputs.mac-sum }}
+      IOS: ${{ needs.apple.outputs.ios-sum || needs.apple-2.outputs.ios-sum || needs.apple-3.outputs.ios-sum }}
       ANDROID: ${{ needs.android.outputs.sum }}
       WINDOWS: ${{ needs.windows.outputs.sum }}
     steps:
@@ -195,7 +223,8 @@ jobs:
 
   # Where signing will be, with only finished files. Nothing from the source is fetched or run here, and what happens stands in this file.
   next:
-    needs: [number, apple, android, windows, together, proof]
+    needs: [number, apple, apple-2, apple-3, android, windows, together, proof]
+    if: ${{ !cancelled() && needs.proof.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
@@ -203,8 +232,8 @@ jobs:
       VERSION: ${{ needs.number.outputs.version }}
       BUILD: ${{ needs.number.outputs.build }}
       RELEASE: ${{ needs.number.outputs.release }}
-      MAC: ${{ needs.apple.outputs.mac-sum }}
-      IOS: ${{ needs.apple.outputs.ios-sum }}
+      MAC: ${{ needs.apple.outputs.mac-sum || needs.apple-2.outputs.mac-sum || needs.apple-3.outputs.mac-sum }}
+      IOS: ${{ needs.apple.outputs.ios-sum || needs.apple-2.outputs.ios-sum || needs.apple-3.outputs.ios-sum }}
       ANDROID: ${{ needs.android.outputs.sum }}
       WINDOWS: ${{ needs.windows.outputs.sum }}
     steps:
