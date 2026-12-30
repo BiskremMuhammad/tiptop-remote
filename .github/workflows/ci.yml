@@ -21,7 +21,7 @@ jobs:
         run: |
           mac=yes
           # A file that was moved counts at both places.
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^2 && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = main ] && git rev-parse -q --verify HEAD^2 && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
             others=$(grep -vE '^apps/(windows|android)/|\.md$' <<<"$files") || [ $? = 1 ] || others=unknown
             [ -n "$others" ] || mac=no
           fi

@@ -457,6 +457,23 @@ await Test("Opening: the words name the computer, whichever way its name is writ
     Same("Wrong PIN. 1 try left.", NameWords.Wrong(1));
     return Task.CompletedTask;
 });
+await Test("Files: what waits on the other computer, and long names cut in the middle", () =>
+{
+    static bool All(string words) => true;
+    static Func<string, bool> Upto(int most) => words => words.Length <= most;
+    Same(("Get files", "from \u2068MacBook Air\u2069", "Get files from MacBook Air"), FileWords.Tile("MacBook Air", null, All));
+    Same(("Get 1 file", "\u2068Report.pdf\u2069", "Get 1 file, Report.pdf"), FileWords.Tile("MacBook Air", (1, "Report.pdf"), All));
+    Same(("Get 3 files", "\u2068Report.pdf\u2069 …", "Get 3 files, Report.pdf and 2 more"), FileWords.Tile("MacBook Air", (3, "Report.pdf"), All));
+    Same("Save “Report.pdf”", FileWords.Save(1, "Report.pdf"));
+    Same("Save “Report.pdf” and 2 more", FileWords.Save(3, "Report.pdf"));
+    Same("Now copy the files on \u2068MacBook Air\u2069", FileWords.Hint("MacBook Air"));
+    Same("Holid….mov", FileWords.Shorter("Holiday in Alexandria.mov", Upto(10)));
+    Same("Save “\u2068Holid….mov\u2069”", FileWords.Save(1, "Holiday in Alexandria.mov", Upto(17)));
+    Same("…", FileWords.Shorter("Holiday", Upto(0)));
+    // A family is one sign, made of many.
+    Same("👨‍👩‍👧…👨‍👩‍👧", FileWords.Shorter("👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧", Upto(17)));
+    return Task.CompletedTask;
+});
 await Test("Pairing: the card says when a computer gives another name than the one that was picked", () =>
 {
     Same("Does \u2068Studio Mac\u2069 show this code?", NameWords.Code("Studio Mac"));

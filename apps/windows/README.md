@@ -47,7 +47,8 @@ Turning on "Let my devices open this PC" and adding a device ask with Windows' `
 - The first picture tells whether a PC can really make or show HEVC. Where that fails, both sides go on with H.264.
 - The "N" editions of Windows need Microsoft's free Media Feature Pack.
 - One screen is shared: the main one, and only when it isn't rotated.
-- Files can be dropped on the picture or copied, not picked from a list. Received ones carry Windows' mark for downloads, so it asks before it starts a program among them.
+- While a computer is open, every key goes there. The one exception is Ctrl+Alt+Shift+T, which opens Controls. Windows keeps Ctrl+Alt+Del.
+- Files can be picked in Controls, dropped on the picture or copied. Whole folders only by dropping. Received ones carry Windows' mark for downloads, so it asks before it starts a program among them.
 - In a plain copy Windows Firewall asks once, the first time this PC is made openable. The package brings its own rule, for private networks.
 - The wallpaper it shares is the copy Windows keeps, looked at every 30 seconds. It never opens the original, which may be on another computer. Windows offers its Start sign to programs in no documented way, so none is sent. Whether the taskbar is light or dark is sent, as chosen under Settings, Personalisation, Colours.
 - The devices' pictures have black screens. On them goes the wallpaper that each computer really has, with the bar of its system (`bar-*.webp`), for a Windows PC the light or the dark one, as it says. A Mac without a wallpaper gets our copper one (`wall-mac.webp`). Any other screen stays dark. The engine asks the other computers by itself, but only while the window is in front and this PC isn't locked (`Front.cs`). Asking uses the PC's own key, never the one behind Windows Hello, and opens nothing. Nobody has seen this between two real computers yet.

@@ -1,0 +1,158 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.System;
+
+namespace Tiptop;
+
+/// What one can do while a computer is open, below the icon in its bar. It lies over all of the session: a press beside the panel or Esc
+/// only closes it, and neither reaches the other computer.
+sealed partial class SessionControls : Grid
+{
+    /// 8 below the bar, and the width for a mouse.
+    const double Top = 56, Wide = 300, Around = 16;
+    readonly RemoteSession session;
+    readonly MainWindow window;
+    readonly Grid place;
+    readonly Border panel;
+    readonly Tile send, get, full;
+
+    /// `chooses`: they want to pick files. Both that and getting files close the panel first. `byKeyboard`: "Leave" has the keyboard and its ring
+    /// from the start, so Enter leaves.
+    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, Action close, Action chooses)
+    {
+        (this.session, this.window) = (session, window);
+        // Side by side, two long words would be cut in large text.
+        var isLarge = Theme.TextScale > 1.3;
+        send = new(isLarge, chooses);
+        get = new(isLarge, () => { close(); session.Files.Get(); });
+        full = new(isLarge, window.ToggleFullScreen);
+
+        const string command = "Alt works as Command";
+        var name = Ui.Text(command, Theme.Body, null, FontWeights.Medium);
+        (name.TextAlignment, name.HorizontalAlignment, name.VerticalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left, VerticalAlignment.Center);
+        name.Margin = new Thickness(0, 8, 0, 8);
+        var row = Ui.Sides(name, Ui.Switch(command, session.AltIsCommand, session.SetAltIsCommand), 8, 44);
+
+        var tiles = new Grid { RowSpacing = 8, ColumnSpacing = 8, Margin = new Thickness(0, 12, 0, 12) };
+        for (var i = 0; i < (isLarge ? 1 : 2); i++) tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var i = 0; i < (isLarge ? 3 : 2); i++) tiles.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        foreach (var (tile, line, column) in ((Tile, int, int)[])[(send, 0, 0), (get, isLarge ? 1 : 0, isLarge ? 0 : 1), (full, isLarge ? 2 : 1, 0)])
+        {
+            SetRow(tile.Button, line);
+            SetColumn(tile.Button, column);
+            tiles.Children.Add(tile.Button);
+        }
+        if (!isLarge) SetColumnSpan(full.Button, 2);
+
+        // The ring of the keyboard is 3 outside, and a list that scrolls cuts off what is outside of it.
+        const double ring = 4;
+        var above = new ScrollViewer
+        {
+            Content = Ui.Column(0, row, Ui.Rule(), tiles).With(new Thickness(ring, 0, ring, 0)), Margin = new Thickness(-ring, -8, -ring, 0),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false,
+        };
+        var leave = Ui.Primary("Leave", session.Leave).With(across: HorizontalAlignment.Stretch);
+        SetRow(leave, 1);
+        var inside = new Grid { Children = { above, leave } };
+        inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        panel = new Border
+        {
+            Background = Theme.Panel, BorderBrush = Theme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Theme.Corner.Card),
+            Padding = new Thickness(Around), Child = inside,
+        };
+        place = Ui.Lift(panel).With(across: HorizontalAlignment.Right, down: VerticalAlignment.Top);
+        place.Width = Wide;
+
+        var beside = new Border { Background = Theme.Clear };
+        // Not before the button is up again, or its release would be the other computer's.
+        beside.PointerPressed += (_, e) => { beside.CapturePointer(e.Pointer); e.Handled = true; };
+        beside.PointerReleased += (_, e) => { e.Handled = true; close(); };
+        Children.Add(beside);
+        Children.Add(place);
+
+        // The keyboard stays in here. After the mouse it is on no button yet: the next key may have been meant for something else. A key that is
+        // still down from before does nothing in here either way, the hook sees to that.
+        (TabFocusNavigation, IsTabStop, UseSystemFocusVisuals) = (KeyboardNavigationMode.Cycle, true, false);
+        AutomationProperties.SetName(this, "Controls");
+        AutomationProperties.SetLiveSetting(this, AutomationLiveSetting.Assertive);
+        // Also when a button is turned off that had it.
+        LosingFocus += (_, e) => { if (IsOpen && e.NewFocusedElement is { } next && !Ui.IsInside(next, this)) e.TrySetNewFocusedElement(this); };
+        PreviewKeyDown += (_, e) => { if (e.Key == VirtualKey.Escape) { e.Handled = true; close(); } };
+        Loaded += (_, _) => { session.Files.Changed += Refresh; Refresh(); if (!byKeyboard || !leave.Focus(FocusState.Keyboard)) Focus(FocusState.Programmatic); };
+        Unloaded += (_, _) => session.Files.Changed -= Refresh;
+        SizeChanged += (_, _) => Fit();
+        Refresh();
+    }
+
+    /// False once it is on its way out, and the keyboard may leave.
+    public bool IsOpen = true;
+    double right;
+
+    /// `captions`: how much of the bar is Windows' own.
+    public void Place(double captions)
+    {
+        right = captions + 28;
+        Fit();
+        Refresh();
+    }
+
+    void Fit()
+    {
+        place.Margin = new Thickness(0, Top, right, 0);
+        panel.MaxHeight = Math.Max(ActualHeight - Top - Around, 160);
+    }
+
+    /// Changed in place: a button that is made again would lose the keyboard.
+    void Refresh()
+    {
+        var files = session.Files;
+        send.Show("\uE898", "Send files", $"to {NameWords.Marked(session.Name)}", $"Send files to {session.Name}", isOn: !files.IsSending);
+        var (title, note, spoken) = FileWords.Tile(session.Name, files.Offer, get.Fits);
+        get.Show("\uE896", title, note, spoken, isOn: !files.IsGetting, isReady: files.Offer != null);
+        var words = window.IsFull ? "Exit full screen" : "Full screen";
+        full.Show(window.IsFull ? "\uE73F" : "\uE740", words, null, words);
+    }
+
+    /// Something to press, with its sign above its words.
+    sealed class Tile
+    {
+        public readonly Button Button;
+        readonly FontIcon sign = Ui.Glyph("", 18, Theme.Text);
+        readonly TextBlock title = Ui.Text("", Theme.Small, null, FontWeights.Medium), note = Ui.Text("", Theme.Small, Theme.Soft);
+        readonly double room;
+
+        public Tile(bool isLarge, Action pressed)
+        {
+            const double inside = 8;
+            room = (isLarge ? Wide - 2 * Around - 2 : (Wide - 2 * Around - 2 - 8) / 2) - 2 * inside;
+            // Names of computers may take two lines in large text.
+            (note.TextWrapping, note.MaxLines, note.TextTrimming) = (isLarge ? TextWrapping.Wrap : TextWrapping.NoWrap, isLarge ? 2 : 1, TextTrimming.CharacterEllipsis);
+            Button = Ui.Bare(Ui.Column(4, sign, title, note), pressed, Theme.Corner.Field);
+            (Button.Background, Button.Padding, Button.MinHeight) = (Theme.Fill, new Thickness(inside), 52);
+            (Button.HorizontalAlignment, Button.VerticalAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+            Ui.Sinks(Button);
+            void Dim() => Button.Opacity = Button.IsEnabled ? 1 : 0.35;
+            Button.IsEnabledChanged += (_, _) => Dim();
+            // It says nothing about a change before it is on the screen.
+            Button.Loaded += (_, _) => Dim();
+        }
+
+        public bool Fits(string words) => Ui.Width(words, Theme.Small) <= room;
+
+        public void Show(string glyph, string words, string? more, string spoken, bool isOn = true, bool isReady = false)
+        {
+            (sign.Glyph, title.Text, note.Text) = (glyph, words, more ?? "");
+            note.Visibility = more == null ? Visibility.Collapsed : Visibility.Visible;
+            (sign.Foreground, title.Foreground, note.Foreground) = isReady ? (Theme.Accent, Theme.Accent, Theme.Accent) : (Theme.Text, Theme.Text, Theme.Soft);
+            title.FontWeight = isReady ? FontWeights.SemiBold : FontWeights.Medium;
+            Button.Named(spoken).IsEnabled = isOn;
+        }
+    }
+}
