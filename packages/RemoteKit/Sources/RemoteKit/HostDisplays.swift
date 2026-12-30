@@ -147,6 +147,14 @@ public struct HostDisplays: Sendable {
         opensWhenConfirmed = false
     }
 
+    // MARK: Small pictures
+
+    public func isListed(_ id: DisplayID) -> Bool { sent.contains { $0.id == id } }
+    /// How the system calls it. Nil: it is gone.
+    public func key(of id: DisplayID) -> String? { desk.first { ids[$0.key] == id }?.key }
+    /// Another one is about to be shown, and that comes first.
+    public var isChanging: Bool { starting != nil }
+
     // MARK: Clicking and typing
 
     private var isAway: Bool { awaySince != nil }
@@ -168,8 +176,6 @@ public struct HostDisplays: Sendable {
     public var acceptsTyping: Bool { isTypingOpen && !isAway }
 
     // MARK: The list
-
-    private func key(of id: DisplayID) -> String? { desk.first { ids[$0.key] == id }?.key }
 
     /// The main one first, then from left to right and from top to bottom.
     private static func ordered(_ desk: [Seen]) -> [Seen] {

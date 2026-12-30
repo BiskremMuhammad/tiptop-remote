@@ -18,6 +18,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         /// Whose pictures go out, and the one that only starts, until its first picture.
         var live: Capture?, next: (id: DisplayID, capture: Capture)?
         var sender: VideoSender?
+        /// Answers with small pictures of the displays.
+        var small: PreviewAnswers?
         /// Nothing may be shown or typed any more.
         var isClosed = false
     }
@@ -90,7 +92,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 case .releaseAll: input { $0.input.releaseAll() }
                 case .clipboard: await clipboard.receive(try decode(payload))
                 case .ping: try channel.send(.pong, payload)
-                case .previewRequest: break // This Mac makes no small pictures yet.
+                case .previewRequest:
+                    if let id = PreviewRequest.read(payload)?.id { lock.withLock { desk?.displays.isListed(id) == true ? desk?.small : nil }?.wish(id) }
                 default: guard try files.receive(type, payload) else { throw ChannelError.unexpected(type) }
                 }
             }
@@ -102,6 +105,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             old.input.releaseAll()
             desk?.isClosed = true
             desk?.sender = nil
+            desk?.small?.stop()
             return [old.live, old.next?.capture].compactMap { $0 }
         }
         await isSending(false)
@@ -163,7 +167,10 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         let sender = VideoSender(encoder: try VideoEncoder(width: capture.width, height: capture.height), channel: channel, display: displays.shown)
         // The list is out before the first picture.
         for case .list(let list) in displays.look(seen, at: Self.now) { try channel.send(.displays, json: list) }
-        lock.withLock { desk = Desk(displays: displays, input: InputInjector(display: capture.display), live: capture, sender: sender) }
+        let small = PreviewAnswers(maker: Self.small, video: sender, channel: channel) { [weak self] id in
+            self?.lock.withLock { self?.desk.map { ($0.displays.key(of: id), $0.displays.isChanging) } } ?? (nil, false)
+        }
+        lock.withLock { desk = Desk(displays: displays, input: InputInjector(display: capture.display), live: capture, sender: sender, small: small) }
         try await capture.stream.startCapture()
         // Too late: macOS would show that this Mac is being recorded.
         if isOver { await Self.stop(capture.stream) }
@@ -204,6 +211,18 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
 
     /// Nor does macOS always answer to this.
     private static func stop(_ stream: SCStream) async { try? await giveUp(after: .seconds(3)) { try await stream.stopCapture() } }
+
+    /// For all sessions together. The picture is made when it is asked for, in the same way as the live one.
+    private static let small = PreviewMaker { key in
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+              let display = content.displays.first(where: { HostSession.key($0.displayID) == key }), CGDisplayIsAsleep(display.displayID) == 0 else { return nil }
+        let configuration = SCStreamConfiguration(), scale = min(1, Double(Preview.longestSide) / Double(max(display.width, display.height, 1)))
+        configuration.width = max(1, Int(Double(display.width) * scale))
+        configuration.height = max(1, Int(Double(display.height) * scale))
+        configuration.colorSpaceName = CGColorSpace.sRGB
+        configuration.showsCursor = false
+        return try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration)
+    }
 
     /// Nil: the main one. It is looked up again each time.
     private func makeCapture(_ key: String?) async throws -> Capture {

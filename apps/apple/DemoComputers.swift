@@ -146,6 +146,13 @@ enum DemoComputers {
         if count > 1 { try channel.send(.displays, json: Displays(displays: desk)) }
         let shown = OSAllocatedUnfairLock(initialState: 0)
         let sender = VideoSender(encoder: try VideoEncoder(width: width, height: height), channel: channel, display: desk[0].id)
+        // The small pictures of the others are what they show when they are chosen.
+        let maker = PreviewMaker { key in
+            guard let place = Int(key), let buffer = blank(desk[place].width, desk[place].height, shade: place) else { return nil }
+            return Preview.still(of: buffer)
+        }
+        let small = PreviewAnswers(maker: maker, video: sender, channel: channel) { id in (desk.firstIndex { $0.id == id }.map(String.init), false) }
+        defer { small.stop() }
         let pointer = OSAllocatedUnfairLock(initialState: (x: 0.5, y: 0.5, down: false))
         let picture = picture(width, height)
         let painter = Task {
@@ -199,6 +206,7 @@ enum DemoComputers {
                     shown.withLock { $0 = place }
                     try sender.show(id, width: desk[place].width, height: desk[place].height, image: first)
                 }
+            case .previewRequest where count > 1: if let id = PreviewRequest.read(payload)?.id, desk.contains(where: { $0.id == id }) { small.wish(id) }
             case .button:
                 let press = try JSONDecoder().decode(Button.self, from: payload)
                 pointer.withLock { $0 = (inside(press.x), inside(press.y), press.down) }
