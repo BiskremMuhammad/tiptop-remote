@@ -82,7 +82,9 @@ class Links(HTMLParser):
         self.feed(text)
 
     def handle_starttag(self, tag, attributes):
-        self.to += [value or "" for key, value in attributes if tag in ("a", "area", "form", "base") and key in ("href", "action")]
+        self.to += [value or "" for key, value in attributes if tag in ("a", "area", "form", "base", "button", "input") and key in ("href", "action", "formaction")]
+        # A page that goes on by itself. Ours never does, so its whole text counts as an unexpected link.
+        if tag == "meta" and any(key == "http-equiv" and (value or "").strip().lower() == "refresh" for key, value in attributes): self.to.append(f"refresh {dict(attributes).get('content')}")
 
 
 def the_front_page():
