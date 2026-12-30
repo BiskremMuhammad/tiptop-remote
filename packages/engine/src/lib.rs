@@ -38,6 +38,7 @@ mod line;
 pub mod message;
 mod peers;
 mod pin;
+mod previews;
 #[cfg(any(test, all(windows, feature = "uniffi")))]
 mod quality;
 mod reach;
@@ -69,6 +70,7 @@ pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, si
 pub use message::Display;
 pub use peers::{HostSystem, Peer, PeerStore, Storage};
 pub use pin::{PinChange, PinGoAhead, PinRecord, PinStore, Verdict, pin_is_allowed};
+pub use previews::{Previews, SmallPicture};
 pub use reach::{Met, Stream, reach};
 pub use screens::{Screens, Seen, Wanted};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};

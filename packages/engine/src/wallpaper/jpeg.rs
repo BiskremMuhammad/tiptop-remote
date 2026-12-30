@@ -7,6 +7,9 @@ use jpeg_encoder::{ChromaSubsamplingMethod, ColorType, Encoder};
 use super::LARGEST;
 
 pub(super) const LONGEST_SIDE: u32 = 1280;
+/// Of a small picture of a display.
+pub(crate) const PREVIEW_SIDE: u32 = 480;
+pub(crate) const LARGEST_PREVIEW: usize = 32_768;
 /// A wallpaper normally isn't bigger than this. One with a lot in it may be.
 const USUAL: usize = 200_000;
 
@@ -34,6 +37,15 @@ impl Pixels {
             height: 10,
             rgb: colour.repeat(160),
         }
+    }
+
+    pub(crate) fn sides(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    pub(crate) fn rgba(&self) -> Vec<u8> {
+        let pixels = self.rgb.as_chunks::<3>().0.iter();
+        pixels.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
     }
 
     /// The same picture, no bigger than allowed.
@@ -195,6 +207,24 @@ impl PlainJpeg {
         best.filter(|made| made.data.len() <= most)
     }
 
+    /// A small picture of a display, smaller and plainer until it is at most `most` bytes. `None`: it doesn't get that small.
+    pub(crate) fn preview(pixels: &Pixels, most: usize) -> Option<Self> {
+        [PREVIEW_SIDE, 320, 200, 120].into_iter().find_map(|side| {
+            let small = pixels.within(side);
+            Self::made(small.unwrap_or(pixels.clone()), &[75, 55, 35], most, most)
+        })
+    }
+
+    /// The pixels of one that came from another computer. `None` for everything that breaks the rules for small pictures.
+    pub(crate) fn preview_pixels(data: &[u8]) -> Option<Pixels> {
+        if data.len() > LARGEST_PREVIEW {
+            return None;
+        }
+        let (width, height) = size(data)?;
+        let is_small = width.max(height) <= PREVIEW_SIDE;
+        is_small.then(|| decoded(data, (width, height), PREVIEW_SIDE))?
+    }
+
     pub fn data(&self) -> &[u8] {
         &self.data
     }
@@ -211,23 +241,26 @@ impl PlainJpeg {
     }
 
     pub(crate) fn pixels(&self) -> Option<Pixels> {
-        let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(&self.data));
-        decoder.set_max_decoding_buffer_size((LONGEST_SIDE * LONGEST_SIDE * 3) as usize);
-        let pixels = decoder.decode().ok()?;
-        let info = decoder.info()?;
-        let (width, height) = (u32::from(info.width), u32::from(info.height));
-        if (width, height) != self.size {
-            return None;
-        }
-        let rgb = match info.pixel_format {
-            jpeg_decoder::PixelFormat::RGB24 => pixels,
-            jpeg_decoder::PixelFormat::L8 => {
-                pixels.into_iter().flat_map(|grey| [grey; 3]).collect()
-            }
-            _ => return None,
-        };
-        Pixels::new(width, height, rgb)
+        decoded(&self.data, self.size, LONGEST_SIDE)
     }
+}
+
+/// Only with the `size` that was read before, and only as much memory as a picture takes whose sides are both `longest`.
+fn decoded(data: &[u8], size: (u32, u32), longest: u32) -> Option<Pixels> {
+    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(data));
+    decoder.set_max_decoding_buffer_size((longest * longest * 3) as usize);
+    let pixels = decoder.decode().ok()?;
+    let info = decoder.info()?;
+    let (width, height) = (u32::from(info.width), u32::from(info.height));
+    if (width, height) != size {
+        return None;
+    }
+    let rgb = match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => pixels,
+        jpeg_decoder::PixelFormat::L8 => pixels.into_iter().flat_map(|grey| [grey; 3]).collect(),
+        _ => return None,
+    };
+    Pixels::new(width, height, rgb)
 }
 
 /// Width and height of a plain JPEG.

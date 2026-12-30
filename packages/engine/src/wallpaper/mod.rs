@@ -17,6 +17,8 @@ mod visits;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+#[cfg(all(windows, feature = "uniffi"))]
+pub(crate) use jpeg::PREVIEW_SIDE;
 pub use jpeg::{Pixels, PlainJpeg};
 #[cfg(feature = "uniffi")]
 pub(crate) use rounds::now;

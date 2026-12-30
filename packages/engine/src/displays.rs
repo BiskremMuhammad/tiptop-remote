@@ -23,6 +23,12 @@ impl Choice {
         (self.list, self.asked) = (list, None);
     }
 
+    /// All but the one that is shown: the app has a picture of that.
+    pub fn others(&self) -> Vec<u32> {
+        let ids = self.list.iter().map(|one| one.id);
+        ids.filter(|id| Some(*id) != self.shown).collect()
+    }
+
     /// `false`: it isn't on the list.
     pub fn ask(&mut self, id: u32) -> bool {
         let is_there = self.list.iter().any(|one| one.id == id);

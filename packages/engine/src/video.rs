@@ -508,6 +508,8 @@ struct Slot<P> {
     /// A picture of another display, until the session changes to it.
     other: Option<(u32, Arc<P>)>,
     marks: Marks,
+    /// The first picture after something else took the line. Until it is confirmed, how long pictures take says nothing.
+    aside: Option<u32>,
     /// What the viewer asked for, until the encoder's thread sees it.
     codecs: Option<Vec<String>>,
     latest: Option<Arc<P>>,
@@ -585,6 +587,7 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             display: None,
             other: None,
             marks: Marks::default(),
+            aside: None,
             codecs: None,
             latest: None,
             latest_is_sent: true,
@@ -676,6 +679,21 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
         self.0.lock().marks.confirmed >= mark
     }
 
+    /// Sends something else that is big. The pictures that it holds up don't count when the line is judged.
+    pub(crate) fn beside(&self, send: impl FnOnce()) {
+        let mut slot = self.0.lock();
+        for (_, left) in &mut slot.unconfirmed {
+            *left = None;
+        }
+        slot.aside = Some(slot.sequence.wrapping_add(1));
+        send();
+    }
+
+    /// In bits a second, as it is judged now.
+    pub(crate) fn line(&self) -> u32 {
+        self.0.lock().line.bits_per_second()
+    }
+
     /// An encoder can also fail because its graphics card is gone. Then whoever takes the pictures makes everything anew.
     pub fn stage(&self) -> Stage {
         let slot = self.0.lock();
@@ -698,6 +716,9 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
                 && sequence <= slot.sequence
             {
                 (slot.marks.confirmed, slot.marks.sent) = (mark, None);
+            }
+            if (slot.aside).is_some_and(|first| sequence >= first && sequence <= slot.sequence) {
+                slot.aside = None;
             }
             let Some(at) = slot.unconfirmed.iter().position(|one| one.0 == sequence) else {
                 return;
@@ -838,9 +859,10 @@ impl<P> Desk<P> {
             }
             if is_new {
                 let mut slot = self.lock();
+                let counts = slot.aside.is_none();
                 let one = slot.unconfirmed.iter_mut().find(|one| one.0 == sequence);
                 if let Some((_, left)) = one {
-                    *left = Some(Instant::now());
+                    *left = counts.then(Instant::now);
                 }
                 // Before it leaves, because the answer may be quick.
                 if let Some(mark) = mark {
@@ -972,6 +994,48 @@ mod tests {
         assert_eq!(run(&mut repeats, 1.8).await, 90);
     }
 
+    /// Otherwise a small picture could make the live one worse for a while.
+    #[test]
+    fn what_a_small_picture_holds_up_says_nothing_about_the_line() {
+        let slot = Slot {
+            display: None,
+            other: None,
+            marks: Marks::default(),
+            aside: None,
+            codecs: None,
+            latest: None::<Arc<u32>>,
+            latest_is_sent: true,
+            drops: 0,
+            dropped_since: None,
+            pause: None,
+            needs_keyframe: false,
+            unconfirmed: vec![(6, Some(Instant::now())), (7, None)],
+            line: NarrowLine::new(true),
+            repeats: Repeats::new(),
+            sequence: 7,
+            has_sent: true,
+            gave_up: false,
+            over: false,
+        };
+        let desk = Desk {
+            state: Mutex::new(slot),
+            changed: Condvar::new(),
+        };
+        let video = VideoSender(Arc::new(desk));
+        let mut is_sent = false;
+        video.beside(|| is_sent = true);
+        assert!(is_sent);
+        assert_eq!(video.0.lock().unconfirmed, [(6, None), (7, None)]);
+        // Those from before don't end it, and neither does a number that was never used.
+        for (sequence, counts) in [(6, false), (7, false), (8, false), (8, true)] {
+            if counts {
+                video.0.lock().take_number();
+            }
+            video.confirm(sequence);
+            assert_eq!(video.0.lock().aside.is_none(), counts, "{sequence}");
+        }
+    }
+
     /// The number of tries has a test in `tests/session.rs`.
     #[test]
     fn trying_a_dropped_picture_again_ends_after_some_seconds() {
@@ -981,6 +1045,7 @@ mod tests {
                 display: None,
                 other: None,
                 marks: Marks::default(),
+                aside: None,
                 codecs: None,
                 latest: Some(Arc::new(1)),
                 latest_is_sent: true,

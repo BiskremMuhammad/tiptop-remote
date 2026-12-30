@@ -73,6 +73,8 @@ async fn opened_over(
 #[derive(Debug, PartialEq)]
 enum Event {
     Displays(Vec<Display>),
+    /// And how wide the picture is.
+    Preview(u32, Option<u32>),
     Clipboard(String),
     /// In milliseconds. Checked by the test itself: a panic in here would only end the session's task, unseen.
     RoundTrip(f64),
@@ -99,6 +101,11 @@ impl SessionEvents for Events {
     }
     fn displays(&self, displays: Vec<Display>) -> Result<(), PlatformError> {
         let _ = self.0.send(Event::Displays(displays));
+        Ok(())
+    }
+    fn preview(&self, display: u32, picture: Option<SmallPicture>) -> Result<(), PlatformError> {
+        let width = picture.map(|picture| picture.width);
+        let _ = self.0.send(Event::Preview(display, width));
         Ok(())
     }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
@@ -329,7 +336,9 @@ async fn a_whole_session() {
         match soon(heard.recv()).await.unwrap() {
             Event::RoundTrip(milliseconds) => round_trip = Some(milliseconds),
             Event::Clipboard(text) => copied = Some(text),
-            Event::Ended | Event::Displays(_) => panic!("the session ended, or a list came"),
+            Event::Ended | Event::Displays(_) | Event::Preview(..) => {
+                panic!("the session ended, or a list or a small picture came")
+            }
         }
     }
     assert!(round_trip.is_some_and(is_quick), "{round_trip:?}");
@@ -1360,11 +1369,15 @@ fn seen(key: &str, x: i32) -> Seen {
 
 impl Desk {
     async fn start(displays: Vec<Seen>) -> Self {
+        Self::painted(displays, None).await
+    }
+
+    async fn painted(displays: Vec<Seen>, previews: Option<Arc<Previews>>) -> Self {
         let (viewer, host) = opened(1 << 20).await;
         let mut host = HostSession::new(host);
         let shown = displays[0].handle.clone();
         let screens = Screens::begin(&host.sender(), displays, &shown);
-        host.screens = Some(screens.clone());
+        (host.screens, host.previews) = (Some(screens.clone()), previews);
         let video = Studio::new(host.sender(), 0).video;
         let (inputs, own) = (Inputs::default(), video.clone());
         let typed = inputs.0.clone();
@@ -1611,6 +1624,149 @@ async fn with_one_display_left_typing_goes_on_after_a_whole_picture() {
     desk.say(MessageType::Text, r#"{"text":"now"}"#);
     desk.settle().await;
     assert_eq!(desk.typed()[before..], ["typed now"]);
+}
+
+/// Paints 480 pixels wide, except for the display `c`, which sleeps. Writes down which one it painted and when.
+type Painted = Arc<Mutex<Vec<(String, std::time::Instant)>>>;
+
+fn painter(takes: Duration) -> (Arc<Previews>, Painted) {
+    let painted = Painted::default();
+    let own = painted.clone();
+    let previews = Previews::new(move |handle| {
+        (own.lock().unwrap()).push((handle.into(), std::time::Instant::now()));
+        std::thread::sleep(takes);
+        (handle != "handle c").then(|| Pixels::new(480, 2, vec![90; 480 * 2 * 3]).unwrap())
+    });
+    (previews, painted)
+}
+
+/// The next small picture: of which display, and how many bytes.
+async fn small(desk: &mut Desk) -> (u32, usize) {
+    loop {
+        let (kind, payload) = soon(desk.viewer.receiver.receive()).await.unwrap();
+        if kind == MessageType::Preview {
+            let id = u32::from_be_bytes(payload[..4].try_into().unwrap());
+            return (id, payload.len() - 4);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_opened_side_paints_one_small_picture_after_the_other() {
+    let (previews, painted) = painter(Duration::from_millis(100));
+    let three = || vec![seen("a", 0), seen("b", 640), seen("c", 1280)];
+    let mut desk = Desk::painted(three(), Some(previews.clone())).await;
+    let mut other = Desk::painted(three(), Some(previews)).await;
+    let names = || -> Vec<String> {
+        let painted = painted.lock().unwrap();
+        painted.iter().map(|(name, _)| name.clone()).collect()
+    };
+    for wish in [r#"{"id":9}"#, r#"{"id":0}"#, "{}", "", "1"] {
+        desk.say(MessageType::PreviewRequest, wish);
+    }
+    desk.settle().await;
+    assert!(names().is_empty(), "nobody may ask for these");
+
+    desk.say(MessageType::PreviewRequest, r#"{"id":2}"#);
+    until(|| names().len() == 1).await;
+    // While it is being made, one more waits: the last.
+    for id in [1, 2, 3, 1, 2, 3, 1, 2, 3, 3] {
+        desk.say(MessageType::PreviewRequest, &format!(r#"{{"id":{id}}}"#));
+    }
+    let (id, bytes) = small(&mut desk).await;
+    assert!(id == 2 && (100..=32_768).contains(&bytes), "{id} {bytes}");
+    assert_eq!(small(&mut desk).await, (3, 0), "it sleeps");
+    assert_eq!(names(), ["handle b", "handle c"]);
+
+    // Both sessions together stay below the limits, also for the same display.
+    desk.say(MessageType::PreviewRequest, r#"{"id":2}"#);
+    other.say(MessageType::PreviewRequest, r#"{"id":2}"#);
+    assert_eq!(
+        (small(&mut desk).await.0, small(&mut other).await.0),
+        (2, 2)
+    );
+    let painted = painted.lock().unwrap().clone();
+    let times: Vec<_> = (painted.iter().filter(|(name, _)| name == "handle b"))
+        .map(|(_, at)| *at)
+        .collect();
+    assert_eq!(times.len(), 3);
+    let nearly = |least: u64| Duration::from_millis(least - 10);
+    assert!(times.windows(2).all(|two| two[1] - two[0] >= nearly(2000)));
+    assert!((painted.windows(2)).all(|two| two[1].1 - two[0].1 >= nearly(250)));
+}
+
+#[tokio::test]
+async fn a_change_of_the_display_comes_before_a_small_picture() {
+    let (previews, painted) = painter(Duration::ZERO);
+    let mut desk = Desk::painted(vec![seen("a", 0), seen("b", 640)], Some(previews)).await;
+    desk.picture(1);
+    desk.say(MessageType::ShowDisplay, r#"{"id":2}"#);
+    desk.say(MessageType::PreviewRequest, r#"{"id":1}"#);
+    desk.settle().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(painted.lock().unwrap().is_empty());
+    desk.picture(2);
+    assert_eq!(small(&mut desk).await.0, 1);
+}
+
+/// It hangs, or breaks. The session goes on, and the answer is that there is none.
+#[tokio::test]
+async fn a_small_picture_that_fails_is_none() {
+    for hangs in [true, false] {
+        let previews = Previews::new(move |_| {
+            assert!(hangs, "it breaks");
+            std::thread::sleep(Duration::from_millis(1500));
+            Some(Pixels::plain([1, 2, 3]))
+        });
+        let mut desk = Desk::painted(vec![seen("a", 0)], Some(previews)).await;
+        desk.say(MessageType::PreviewRequest, r#"{"id":1}"#);
+        assert_eq!(small(&mut desk).await, (1, 0));
+        desk.settle().await;
+    }
+}
+
+/// Both real sides.
+#[tokio::test]
+async fn a_viewer_gets_small_pictures_while_the_choice_is_open() {
+    let (viewer, host) = opened(1 << 20).await;
+    let (events, mut heard) = Events::new();
+    let viewer = ViewerSession::start(viewer, events);
+    let mut host = HostSession::new(host);
+    let (previews, painted) = painter(Duration::ZERO);
+    let list = vec![seen("a", 0), seen("b", 640), seen("c", 1280)];
+    let screens = Screens::begin(&host.sender(), list, "handle a");
+    (host.screens, host.previews) = (Some(screens.clone()), Some(previews));
+    let video = Studio::new(host.sender(), 0).video;
+    let own = video.clone();
+    tokio::spawn(async move { host.run(&own, &mut Inputs::default()).await });
+    let wanted = screens.wanted(Duration::ZERO).unwrap();
+    screens.submit(&video, &wanted[0], 1);
+    soon(viewer.next_picture()).await.unwrap();
+    let mut next = async || loop {
+        match soon(heard.recv()).await.unwrap() {
+            Event::Preview(display, width) => return (display, width),
+            Event::Ended => panic!("it ended"),
+            _ => {}
+        }
+    };
+    assert!(painted.lock().unwrap().is_empty(), "nobody has opened it");
+    viewer.show_previews(true);
+    viewer.show_previews(true);
+    // Not the one that is shown.
+    assert_eq!(next().await, (2, Some(480)));
+    assert_eq!(next().await, (3, None));
+    // Another display comes.
+    let (mut list, new) = (vec![seen("a", 0), seen("b", 640)], seen("d", 1920));
+    list.push(new);
+    screens.see(list);
+    let mut both = [next().await, next().await];
+    both.sort();
+    assert_eq!(both, [(2, Some(480)), (4, Some(480))]);
+    viewer.show_previews(false);
+    let count = painted.lock().unwrap().len();
+    screens.see(vec![seen("a", 0), seen("b", 640)]);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(painted.lock().unwrap().len(), count, "it is closed");
 }
 
 /// Two that say the same about themselves can't be told apart once one is gone.
