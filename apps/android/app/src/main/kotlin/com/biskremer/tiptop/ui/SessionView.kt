@@ -154,7 +154,8 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
             androidx.compose.animation.AnimatedVisibility(controls, Modifier.zIndex(if (isUnderPanel) 1f else 0f), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
                 Hanging(at, dragged::floatValue, onSide, 8f, least = 480f, isPanel = true, bottom = low, covers = { isUnderPanel = it }) { Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, !onSide, Modifier, send, save, { type(true) }, ::explain, ::uncover) }
             }
-            SmallButton(at, Modifier.align(AbsoluteAlignment.TopLeft), dragged::floatValue, { dragged.floatValue = it; session.touch() }, controlsName(session.files), session.files.isNew, tips, ::control)
+            // Where the panel covers it, it is gone until the panel closes. A corner of it would look out from behind.
+            if (!(controls && isUnderPanel)) SmallButton(at, Modifier.align(AbsoluteAlignment.TopLeft), dragged::floatValue, { dragged.floatValue = it; session.touch() }, controlsName(session.files), session.files.isNew, tips, ::control)
         } else if (onSide && !isUp) {
             val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
             // Over the tips like their card.
