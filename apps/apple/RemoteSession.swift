@@ -23,6 +23,7 @@ final class RemoteSession {
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
     @ObservationIgnored private var idle: IdleClose?
     @ObservationIgnored private var ended = false
+    var isOver: Bool { ended }
     @ObservationIgnored private var patience = Patience()
     @ObservationIgnored private var slowness = Slowness()
     @ObservationIgnored private let whole = WholePicture()

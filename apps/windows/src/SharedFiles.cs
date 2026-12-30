@@ -159,7 +159,12 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
             return Ui.Across(4, Said(FileWords.Hint(computer)), close);
         }
         if (isOffered && copied is var (id, count, name))
-            return Ui.Link(FileWords.Save(count, name, words => Ui.Width(words, 13) <= 280), () => Save(id)).Named(FileWords.Save(count, name));
+        {
+            // In large text the file's name needs the room more than the sign does. Bold words are a little wider than usual ones.
+            var hasSign = Theme.TextScale <= 1.3;
+            var words = Ui.Line(FileWords.Save(count, name, words => Ui.Width(words, Theme.Small) * 1.08 <= (hasSign ? 254 : 280)), Theme.Small, Theme.Accent, Microsoft.UI.Text.FontWeights.SemiBold);
+            return Ui.Link(hasSign ? Ui.Across(8, Ui.Glyph("\uE896", 18, Theme.Accent), words) : words, () => Save(id)).Named(FileWords.Save(count, name));
+        }
         return null;
     }
 

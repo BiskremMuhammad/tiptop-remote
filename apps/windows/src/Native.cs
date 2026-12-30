@@ -36,6 +36,46 @@ static partial class Native
     public static bool Replace(string from, string to) => MoveFileEx(from, to, 1 | 8);
     [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW", StringMarshalling = StringMarshalling.Utf16)][return: MarshalAs(UnmanagedType.Bool)] private static partial bool MoveFileEx(string from, string to, uint flags);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct Contrast { public uint Size, Flags; public nint Scheme; }
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool SystemParametersInfo(uint what, uint size, ref Contrast contrast, uint flags);
+
+    public static bool IsHighContrast()
+    {
+        var contrast = new Contrast { Size = (uint)Marshal.SizeOf<Contrast>() };
+        return SystemParametersInfo(0x42, contrast.Size, ref contrast, 0) && (contrast.Flags & 1) != 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RawDevice { public nint Handle; public uint Kind; }
+    [LibraryImport("user32.dll")] private static unsafe partial uint GetRawInputDeviceList(RawDevice* list, ref uint count, uint size);
+    [LibraryImport("user32.dll", EntryPoint = "GetRawInputDeviceInfoW")] private static unsafe partial uint GetRawInputDeviceInfo(nint device, uint what, byte* info, ref uint size);
+
+    /// One of those that Windows itself understands, with its pinch. Null: Windows doesn't say.
+    public static unsafe bool? HasTouchpad()
+    {
+        const uint failed = uint.MaxValue, deviceInfo = 0x2000000B;
+        uint count = 0, each = (uint)sizeof(RawDevice);
+        if (GetRawInputDeviceList(null, ref count, each) == failed) return null;
+        // Room for some that are plugged in right now.
+        var all = new RawDevice[count + 8];
+        count = (uint)all.Length;
+        uint got;
+        fixed (RawDevice* list = all) got = GetRawInputDeviceList(list, ref count, each);
+        if (got == failed) return null;
+        var info = stackalloc byte[32];
+        foreach (var device in all.AsSpan(0, (int)got))
+        {
+            // Neither a mouse nor a keyboard. It then says what it is: 13 and 5 are a touchpad.
+            if (device.Kind != 2) continue;
+            uint size = 32;
+            *(uint*)info = size;
+            if (GetRawInputDeviceInfo(device.Handle, deviceInfo, info, ref size) is 0 or failed) continue;
+            if (*(ushort*)(info + 20) == 13 && *(ushort*)(info + 22) == 5) return true;
+        }
+        return false;
+    }
+
     // MARK: Messages to a window
 
     public delegate nint Listener(nint window, uint message, nint w, nint l, nuint id, nuint data);

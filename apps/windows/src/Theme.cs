@@ -13,6 +13,8 @@ static class Theme
 {
     public static readonly SolidColorBrush Base = new(), Text = new(), Soft = new(), Line = new(), Fill = new(), Button = new(),
         ButtonText = new(), Panel = new(), Accent = new(), Raised = new(), GoogleLine = new(), AppleFill = new(), AppleText = new(), Online = new(Hex(0x6FA36B)), White = new(Hex(0xFFFFFF)), Selection = new(Hex(0x9F5437)), GoogleText = new(Hex(0x1F1F1F)), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
+    /// Over another computer's picture, and the card on it. See `SeeThrough`.
+    public static readonly SolidColorBrush Cover = new(), Quiet = new();
     /// Of a switch that is off.
     public static readonly SolidColorBrush Track = new();
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
@@ -59,7 +61,16 @@ static class Theme
         Fade(FadeBelow, Base.Color, (0, 0), (1, 0.9));
         Shade = IsDark ? (Hex(0), 0.42f) : (Hex(0x4A3020), 0.2f);
         Fade(Shadow, Shade.Color, Shade.Strength);
+        SeeThrough();
         Changed?.Invoke();
+    }
+
+    /// One recognises what is behind, unless the person asked Windows for less of that, or for more contrast. Windows doesn't tell when that changes.
+    public static void SeeThrough()
+    {
+        var isSolid = !system.AdvancedEffectsEnabled || Native.IsHighContrast();
+        static Color Part(Color color, double strength) => Color.FromArgb((byte)Math.Round(strength * 255), color.R, color.G, color.B);
+        (Cover.Color, Quiet.Color) = (Part(Base.Color, isSolid ? 0.94 : 0.8), Part(Panel.Color, isSolid ? 1 : 0.9));
     }
 
     /// Windows switched between light and dark. It says so on a thread of its own.

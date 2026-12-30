@@ -205,6 +205,9 @@ static partial class Demo
                         break;
                     case "keys": await Keys(window); break;
                     case "controls": await Controls(window, model); break;
+                    case "leaves": await Leaves(window, model, value); break;
+                    case "closer": await Closer(window, model, value); break;
+                    case "tips": await Tips(window, model); break;
                     case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;
                     case "moving": await Moving(window, model, isSending: value == "there"); break;
                     case "say": model.Viewer.Session!.Files.Say("That can’t be sent."); await Task.Delay(300); break;
@@ -319,6 +322,26 @@ static partial class Demo
         }
         await Task.Delay(700);
     }
+
+    /// What the other computer was told since the last look, except where the mouse went.
+    static string Heard() { var heard = string.Join(", ", EngineTools.DemoHeard()); Log("heard: " + heard); return heard; }
+
+    /// The real mouse, at a place in the window. 0x8001: only there. What else it does comes after that.
+    static async Task Mouse(MainWindow window, double x, double y, params (uint What, int Data)[] does)
+    {
+        var scale = window.Content.XamlRoot.RasterizationScale;
+        var corner = new Corner();
+        ClientToScreen(window.Handle, ref corner);
+        foreach (var (what, data) in (IEnumerable<(uint, int)>)[(0x8001, 0), .. does])
+        {
+            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+            // Rounded up, or it may end one before the place.
+            mouse_event(what | 0x8001, (int)Math.Ceiling((corner.X + x * scale) * 65535 / (Native.GetSystemMetrics(0) - 1)), (int)Math.Ceiling((corner.Y + y * scale) * 65535 / (Native.GetSystemMetrics(1) - 1)), unchecked((uint)data), 0);
+            await Task.Delay(150);
+        }
+    }
+
+    static async Task Click(MainWindow window, double x, double y) { await Mouse(window, x, y, (0x2, 0), (0x4, 0)); await Task.Delay(700); }
 
     /// Ctrl+Alt+Shift+T.
     static Task Shortcut(MainWindow window) => Strike(window, (0x11, 0x1D, true), (0x12, 0x38, true), (0x10, 0x2A, true), (0x54, 0x14, true), (0x54, 0x14, false), (0x10, 0x2A, false), (0x12, 0x38, false), (0x11, 0x1D, false));
@@ -446,17 +469,7 @@ static partial class Demo
         Button? Focused() => Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as Button;
         Task Letter() => Strike((letterA, 0x1E, true), (letterA, 0x1E, false));
         bool IsOpen() => Find<SessionControls>(window).Any();
-        string Heard() { var heard = string.Join(", ", EngineTools.DemoHeard()); Log("heard: " + heard); return heard; }
-        async Task Click(double x, double y)
-        {
-            var scale = window.Content.XamlRoot.RasterizationScale;
-            var corner = new Corner();
-            ClientToScreen(window.Handle, ref corner);
-            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
-            var (left, top) = ((int)((corner.X + x * scale) * 65535 / (Native.GetSystemMetrics(0) - 1)), (int)((corner.Y + y * scale) * 65535 / (Native.GetSystemMetrics(1) - 1)));
-            foreach (var what in (uint[])[0x8001, 0x8003, 0x8005]) { mouse_event(what, left, top, 0, 0); await Task.Delay(150); }
-            await Task.Delay(700);
-        }
+        Task Click(double x, double y) => Demo.Click(window, x, y);
 
         window.ComeForward();
         await Task.Delay(700);
@@ -509,6 +522,9 @@ static partial class Demo
         Heard();
         await Strike((enter, 0x1C, true), (enter, 0x1C, false));
         Must(IsOpen() && model.Viewer.Session != null && Heard() == "", "and Enter does nothing");
+        // Tab goes to the panel's first button, not to what is behind it.
+        await Strike((0x09, 0x0F, true), (0x09, 0x0F, false));
+        Must(Focused() is { FocusState: FocusState.Keyboard } next && Ui.IsInside(next, Find<SessionControls>(window).Single()) && Heard() == "", "Tab then goes to a button of the panel, with the ring");
         await Strike((escape, 0x01, true), (escape, 0x01, false));
 
         await Strike((enter, 0x1C, true));
@@ -523,6 +539,179 @@ static partial class Demo
         await Task.Delay(1500);
         Must(model.Viewer.Session == null, "a new one does");
         Must(model.Viewer.Opening == null && model.Viewer.Question == null && !Heard().Contains("key 28"), "it opens nothing again, and never arrived there");
+    }
+
+    /// The same with Space, which was already down when Controls opened.
+    static async Task Leaves(MainWindow window, AppModel model, string name)
+    {
+        (byte, byte, bool)[] held = [.. Enumerable.Repeat(((byte)0x20, (byte)0x39, true), 20)];
+        window.ComeForward();
+        await Task.Delay(700);
+        await Strike(window, held[0]);
+        await Shortcut(window);
+        Heard();
+        await Strike(window, [.. held, (0x20, 0x39, false)]);
+        Must(Find<SessionControls>(window).Any() && model.Viewer.Session != null && Heard() == "", $"a {name} that was down before doesn't leave");
+        await Strike(window, [.. held, (0x20, 0x39, false)]);
+        await Task.Delay(1500);
+        Must(model.Viewer.Session == null && model.Viewer.Opening == null && Heard() is var heard && !heard.Contains("key 2C"), "a new one does, opens nothing again, and never arrived there");
+    }
+
+    /// Everything that zooms, and everything that looks like it but is the other computer's. With the real mouse and real keys.
+    static async Task Closer(MainWindow window, AppModel model, string look)
+    {
+        const byte control = 0x11, alt = 0x12;
+        var session = model.Viewer.Session!;
+        var view = Find<SessionView>(window).Single();
+        var (wide, high) = (view.ActualWidth, view.ActualHeight);
+        // From the top left of the picture's place, which begins below the bar.
+        const double bar = 48;
+        var middle = (X: wide / 2, Y: bar + (high - bar) / 2);
+        (uint, int) Wheel(int notches) => (0x800, 120 * notches);
+        bool Is(double zoom) => Math.Abs(session.Zoom - zoom) < 0.001;
+        async Task Still() { for (var (i, was) = (0, session.Spot(0, 0)); i < 40; i++) { await Task.Delay(250); if (session.Spot(0, 0) == was) return; was = session.Spot(0, 0); } throw new TimeoutException("The picture never stands still"); }
+
+        window.ComeForward();
+        await Task.Delay(700);
+        await Mouse(window, middle.X, middle.Y);
+        Must(Is(1), "it opens with all of the picture");
+        Press(window, "Controls");
+        await Task.Delay(700);
+        Must(Find<Button>(window).Single(button => AutomationProperties.GetName(button) == "Zoom out") is { IsEnabled: false }, "it can't get further");
+        foreach (var _ in (int[])[1, 2, 3]) Press(window, "Zoom in");
+        Must(Is(2) && Says(window, "200\u00A0%"), "three steps closer is 200 %");
+        Press(window, "Zoom out");
+        await Task.Delay(700);
+        Must(Is(1.5) && Find<ButtonBase>(window).Any(button => NameOf(button) == "Zoom, 150 percent"), "one back is 150 %");
+        await Picture(window, "controls-zoom-" + look);
+        Press(window, "Zoom, 150 percent");
+        Must(Is(1) && Says(window, "Fit"), "the number shows all of it again");
+        Press(window, "Zoom in");
+        Press(window, "Zoom in");
+        await Strike(window, (0x1B, 0x01, true), (0x1B, 0x01, false));
+        Heard();
+
+        await Mouse(window, middle.X, middle.Y, Wheel(-1));
+        Must(Heard() == "scroll 0 -3 held 0" && Is(1.5), "scrolling is the other computer's");
+        await Strike(window, (control, 0x1D, true));
+        await Mouse(window, middle.X, middle.Y, Wheel(-1));
+        await Strike(window, (control, 0x1D, false));
+        Must(Heard().Contains("scroll 0 -3 held 2") && Is(1.5), "with Ctrl too");
+        await Strike(window, (alt, 0x38, true));
+        await Mouse(window, middle.X, middle.Y, Wheel(-1));
+        await Strike(window, (alt, 0x38, false));
+        Must(Heard().Contains("scroll 0 -3 held 4") && Is(1.5), "and with Alt");
+        var before = session.Spot(middle.X, middle.Y - bar);
+        await Strike(window, (control, 0x1D, true), (alt, 0x38, true));
+        await Mouse(window, middle.X, middle.Y, Wheel(1));
+        await Strike(window, (alt, 0x38, false), (control, 0x1D, false));
+        Must(!Heard().Contains("scroll") && Is(1.65), $"with both it is ours, 1.1 closer ({session.Zoom})");
+        var after = session.Spot(middle.X, middle.Y - bar);
+        Must(Math.Abs(before.X - after.X) < 0.002 && Math.Abs(before.Y - after.Y) < 0.002, "and what is under the mouse stays there");
+        // A key that the hook doesn't know goes to Windows alone. So Windows says Ctrl and the hook holds none, as with a pinch.
+        await Strike(window, (control, 0, true));
+        await Mouse(window, middle.X, middle.Y, Wheel(1));
+        Must(Is(1.815), $"a turn that says Ctrl while nobody holds one is a pinch ({session.Zoom})");
+        await Mouse(window, middle.X, middle.Y, Wheel(-7));
+        await Strike(window, (control, 0, false));
+        Must(Is(1) && Heard() == "", "far enough the other way it shows all of it, and nothing of this goes there");
+
+        Press(window, "Controls");
+        await Task.Delay(700);
+        for (var i = 0; i < 4; i++) Press(window, "Zoom in");
+        await Strike(window, (0x1B, 0x01, true), (0x1B, 0x01, false));
+        Must(Is(3), "300 %");
+        await Mouse(window, middle.X, middle.Y);
+        var start = session.Spot(0, 0);
+        await Task.Delay(500);
+        Must(session.Spot(0, 0) == start, "with the mouse in the middle the picture stays");
+        await Mouse(window, 10, middle.Y);
+        await Task.Delay(300);
+        Must(session.Spot(0, 0).X < start.X && session.Spot(0, 0).Y == start.Y, "close to the left edge the picture comes from there");
+        await Still();
+        Must(session.Spot(0, 0).X < 0.002, "up to its end");
+        Heard();
+        // Also while it drags, and the other computer hears where the mouse is then.
+        await Mouse(window, middle.X, middle.Y, (0x2, 0));
+        await Mouse(window, wide - 10, middle.Y);
+        await Still();
+        await Mouse(window, wide - 10, middle.Y, (0x4, 0));
+        Must(session.Spot(wide, 0).X > 0.998 && Heard() == "button 0 down x1 held 0, button 0 up x1 held 0", "also while it drags, and only the drag goes there");
+        // Dragged up onto the bar: it goes on while the button is held, and stands still once that is let go there.
+        await Mouse(window, middle.X, middle.Y, (0x2, 0));
+        await Mouse(window, middle.X, bar / 2);
+        Must(session.Spot(0, 0).Y is > 0.002 and < 0.3, $"dragged out onto the bar, the picture still comes ({session.Spot(0, 0).Y:0.000})");
+        await Mouse(window, middle.X, bar / 2, (0x4, 0));
+        var let = session.Spot(0, 0);
+        await Task.Delay(700);
+        Must(session.Spot(0, 0) == let && let.Y > 0.002, $"let go there, it stands still at once ({let.Y:0.000})");
+        Must(Heard() == "button 0 down x1 held 0, button 0 up x1 held 0", "and nothing stays pressed");
+        await Mouse(window, middle.X, middle.Y);
+        await Picture(window, "zoomed-" + look);
+
+        Press(window, "Full screen");
+        await Task.Delay(1500);
+        var (tall, half) = (view.ActualHeight, view.ActualWidth / 2);
+        bool HasBar() => Find<ButtonBase>(window).Any(button => NameOf(button) == "Leave");
+        await Mouse(window, half, tall / 2);
+        await Task.Delay(300);
+        Must(!HasBar() && session.Zoom > 1 && session.Spot(0, 0).Y > 0.1, "in full screen there is no bar, and there is more above");
+        await Mouse(window, half, 0);
+        Must(!HasBar(), "at the top the picture comes first");
+        await Still();
+        await Mouse(window, half + 1, 0);
+        await Task.Delay(300);
+        Must(HasBar() && session.Spot(0, 0).Y < 0.002, "then the bar");
+        Press(window, "Exit full screen");
+        await Task.Delay(1000);
+    }
+
+    /// The tips over the first picture: what closes them, and that nothing of it goes to the other computer. Started with `--tips`.
+    static async Task Tips(MainWindow window, AppModel model)
+    {
+        bool Shows() => Find<SessionTips>(window).Any();
+        const byte letter = 0x41, space = 0x20;
+        window.ComeForward();
+        await Task.Delay(700);
+        Must(Shows() && !model.Viewer.Session!.SawTips, "they come over the first picture");
+        window.Confirm("One question", "", "Yes", () => { });
+        await Task.Delay(700);
+        Must(!Shows(), "never while Tiptop asks something");
+        Press(window, "Cancel");
+        await Task.Delay(700);
+        Must(Shows(), "and after it they are back");
+        Heard();
+        // Held a little longer than it needs.
+        (byte, byte, bool)[] held = [.. Enumerable.Repeat((space, (byte)0x39, true), 5)];
+        await Strike(window, [.. held, (space, 0x39, false)]);
+        Must(!Shows() && !Find<SessionControls>(window).Any() && Heard() == "", "any key closes them, goes nowhere else and presses nothing in the bar");
+        await Strike(window, (letter, 0x1E, true), (letter, 0x1E, false));
+        Must(Heard() == "key 04 down held 0, key 04 up held 0", "the next one goes there");
+
+        async Task Again() { Press(window, "Controls"); await Task.Delay(700); Press(window, "Tips"); await Task.Delay(700); Heard(); Must(Shows() && !Find<SessionControls>(window).Any(), "“Tips” in Controls shows them again"); }
+        await Again();
+        await Click(window, 60, 200);
+        Must(!Shows() && Heard() == "", "a press beside the card closes them and doesn't go there");
+        await Again();
+        var card = Find<TextBlock>(window).Single(text => text.Text == "Hold and scroll");
+        var at = card.TransformToVisual(window.Content).TransformPoint(new(10, 5));
+        await Click(window, at.X, at.Y);
+        Must(!Shows() && Heard() == "", "so does one on its words");
+        await Again();
+        Press(window, "Click anywhere to start");
+        await Task.Delay(700);
+        Must(!Shows() && Heard() == "", "and the button");
+        await Again();
+        Press(window, "Controls");
+        await Task.Delay(700);
+        Must(!Shows() && Find<SessionControls>(window).Any(), "the icon opens Controls instead");
+        await Strike(window, (0x1B, 0x01, true), (0x1B, 0x01, false));
+        await Click(window, 60, 200);
+        Must(Heard().EndsWith("button 0 down x1 held 0, button 0 up x1 held 0"), "after all that a click goes there again");
+        await Again();
+        Press(window, "Leave");
+        await Task.Delay(1500);
+        Must(model.Viewer.Session == null, "“Leave” leaves");
     }
 
     /// A new device asks while the window is closed to the icon near the clock. Windows' own notification is on the real screen, and is really clicked.
