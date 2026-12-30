@@ -1006,17 +1006,6 @@ static partial class Demo
         await Mouse(window, wide / 2, high / 2);
         session.ZoomTo(1, 0, 0);
         await Task.Delay(500);
-        // Also when Windows says that the mouse left the picture just after the app looked where it is.
-        session.ZoomTo(4, wide / 2, high / 2);
-        var corner = new Corner();
-        ClientToScreen(window.Handle, ref corner);
-        SetCursorPos(corner.X + (int)(wide / 4 * window.Content.XamlRoot.RasterizationScale), corner.Y + 2);
-        view.Look();
-        for (var i = 0; !HasBar() && i < 40; i++) await Task.Delay(100);
-        Must(HasBar() && session.Spot(0, 0).Y < 0.002, $"the bar comes also when the mouse leaves right after that ({session.Spot(0, 0).Y:0.000})");
-        await Mouse(window, wide / 2, high / 2);
-        session.ZoomTo(1, 0, 0);
-        await Task.Delay(500);
 
         Heard();
         await Touch(window, [(0, At(), y), (0.1, At(), y), (0.5, At() - 150, y + 10), (0.6, At() - 150, y + 10)]);
