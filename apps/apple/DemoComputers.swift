@@ -122,10 +122,37 @@ enum DemoComputers {
         return all
     }
 
+    /// Another display of the pretend computer: one still colour, and a lighter square in its middle.
+    nonisolated private static func blank(_ width: Int, _ height: Int, shade: Int) -> CVPixelBuffer? {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+        guard let buffer else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, []); defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue).map {
+            $0.setFillColor(shade == 1 ? CGColor(srgbRed: 0.16, green: 0.23, blue: 0.3, alpha: 1) : CGColor(srgbRed: 0.27, green: 0.34, blue: 0.25, alpha: 1))
+            $0.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            $0.setFillColor(CGColor(srgbRed: 0.98, green: 0.97, blue: 0.95, alpha: 1))
+            $0.fill(CGRect(x: width / 4, y: height / 4, width: width / 2, height: height / 2))
+        }
+        return buffer
+    }
+
     /// Slow warm bands, enough to see that the picture is alive, and a square wherever the pointer is.
     nonisolated static func play(on channel: SecureChannel, heard: @escaping @Sendable (MessageType, Data) -> Void = { _, _ in }) async throws {
         let width = 1600, height = 1000
-        let sender = VideoSender(encoder: try VideoEncoder(width: width, height: height), channel: channel)
+        // TIPTOP_DISPLAYS=2, or 3: so many, the third one upright. The second is as large as the first one here, only darker.
+        let count = ProcessInfo.processInfo.environment["TIPTOP_DISPLAYS"].flatMap(Int.init) ?? 1
+        let desk = [(0, 0, 1600, 1000), (-1600, 200, 1600, 1000), (1600, -300, 1000, 1600)].prefix(max(1, count)).enumerated().map { Display(id: DisplayID(UInt32($0) + 1)!, x: $1.0, y: $1.1, width: $1.2, height: $1.3) }
+        if count > 1 { try channel.send(.displays, json: Displays(displays: desk)) }
+        let shown = OSAllocatedUnfairLock(initialState: 0)
+        let sender = VideoSender(encoder: try VideoEncoder(width: width, height: height), channel: channel, display: desk[0].id)
+        // The small pictures of the others are what they show when they are chosen.
+        let maker = PreviewMaker { key in
+            guard let place = Int(key), let buffer = blank(desk[place].width, desk[place].height, shade: place) else { return nil }
+            return Preview.still(of: buffer)
+        }
+        let small = PreviewAnswers(maker: maker, video: sender, channel: channel) { id in (desk.firstIndex { $0.id == id }.map(String.init), false) }
+        defer { small.stop() }
         let pointer = OSAllocatedUnfairLock(initialState: (x: 0.5, y: 0.5, down: false))
         let picture = picture(width, height)
         let painter = Task {
@@ -146,7 +173,7 @@ enum DemoComputers {
                     let at = pointer.withLock { $0 }, x = Int(at.x * Double(width - 24)), y = Int(at.y * Double(height - 24))
                     for line in y..<y + 24 { (base + line * row + x).update(repeating: at.down ? 0xFFFF_B070 : picture == nil ? 0xFFF5_EEE7 : 0xFF24_1D19, count: 24) }
                     CVPixelBufferUnlockBaseAddress(buffer, [])
-                    sender.submit(buffer)
+                    if shown.withLock({ $0 }) == 0 { sender.submit(buffer) }
                 }
                 time += 0.02
                 try? await Task.sleep(for: .milliseconds(16))
@@ -173,6 +200,13 @@ enum DemoComputers {
             case .pointer:
                 let to = try JSONDecoder().decode(Pointer.self, from: payload)
                 pointer.withLock { ($0.x, $0.y) = (inside(to.x), inside(to.y)) }
+            // TIPTOP_STUCK=1: it never comes, nor an answer.
+            case .showDisplay where count > 1 && ProcessInfo.processInfo.environment["TIPTOP_STUCK"] == nil:
+                if let id = ShowDisplay.read(payload)?.id, let place = desk.firstIndex(where: { $0.id == id }), place != shown.withLock({ $0 }), let first = blank(desk[place].width, desk[place].height, shade: place) {
+                    shown.withLock { $0 = place }
+                    try sender.show(id, width: desk[place].width, height: desk[place].height, image: first)
+                }
+            case .previewRequest where count > 1: if let id = PreviewRequest.read(payload)?.id, desk.contains(where: { $0.id == id }) { small.wish(id) }
             case .button:
                 let press = try JSONDecoder().decode(Button.self, from: payload)
                 pointer.withLock { $0 = (inside(press.x), inside(press.y), press.down) }

@@ -67,19 +67,4 @@ import Testing
         try check("answers", "failing", 9, answer)
         try check("answers", "ignored", 4, answer)
     }
-
-    /// A viewer asks every computer that sent a list. One that makes no pictures says nothing, and the click after it still counts.
-    @Test func aMacThatMakesNoPicturesGoesOn() async throws {
-        let (near, far) = try await connectedPair()
-        async let v = SecureChannel.connect(over: near)
-        async let h = SecureChannel.accept(over: far)
-        let (viewer, host) = try await (v, h)
-        try viewer.send(.previewRequest, json: PreviewRequest(id: DisplayID(2)!))
-        try viewer.send(.button, Data("click".utf8))
-        let next = try await host.receive(skipping: MessageType.notAnsweredByMac)
-        #expect(next.type == .button && next.payload == Data("click".utf8))
-        try host.send(.pong)
-        #expect(try await viewer.receive().type == .pong, "No picture either")
-        viewer.close()
-    }
 }

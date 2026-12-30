@@ -9,7 +9,9 @@ import UIKit
 final class RemoteScreenView: UIView {
     let keys: KeySender
     private let channel: SecureChannel
-    private let video = AVSampleBufferDisplayLayer()
+    private var video = AVSampleBufferDisplayLayer()
+    private var turning: PictureTurn?
+    private let displays: SessionDisplays
     private let typing = TypingView()
     private var wantsTyping = false
     /// It closed by itself.
@@ -44,8 +46,8 @@ final class RemoteScreenView: UIView {
 
     var renderer: AVSampleBufferVideoRenderer { video.sampleBufferRenderer }
 
-    init(channel: SecureChannel, controls: SessionControls) {
-        self.channel = channel; self.controls = controls
+    init(channel: SecureChannel, controls: SessionControls, displays: SessionDisplays) {
+        self.channel = channel; self.controls = controls; self.displays = displays
         keys = KeySender(channel: channel)
         shortcuts = Shortcuts(controls)
         super.init(frame: .zero)
@@ -63,6 +65,12 @@ final class RemoteScreenView: UIView {
         accessibilityIdentifier = "screen"
         accessibilityTraits = .allowsDirectInteraction
         controls.changed = { [weak self] in self?.look() }
+        keys.mayType = { [weak displays] in displays?.types(isRepeat: $0) ?? false }
+        displays.letGo = { [weak self] in
+            // What was said is still meant for the one that is there.
+            self?.typing.interrupt()
+            self?.letGo()
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -72,6 +80,7 @@ final class RemoteScreenView: UIView {
     }
 
     func stop() {
+        turning?.stop(); turning = nil
         shortcuts.forget()
         NotificationCenter.default.removeObserver(self)
         letGoOfAll()
@@ -96,11 +105,52 @@ final class RemoteScreenView: UIView {
 
     // MARK: The picture
 
+    /// Of the display that is shown already.
     func setPictureSize(_ size: CGSize) {
+        turning?.stop(); turning = nil
         guard size != viewport.picture else { return }
         viewport.setPicture(size)
         viewport.setRoom(full: viewport.full, free: viewport.free, focus: focus)
         place()
+    }
+
+    /// Pictures of another display come. `seen`: as soon as one sees them. Until then all stays as it is.
+    func change(to size: CGSize, seen: @escaping () -> Void) -> AVSampleBufferVideoRenderer {
+        turning?.stop()
+        let next = AVSampleBufferDisplayLayer()
+        next.videoGravity = .resizeAspect
+        layer.insertSublayer(next, above: video)
+        turning = PictureTurn(from: video, to: next, at: fresh(size).frame) { [weak self] in
+            guard let self else { return }
+            turning = nil
+            letGo()
+            // The whole of it, to see where one is.
+            (video, viewport, focus) = (next, fresh(size), CGPoint(x: 0.5, y: 0.5))
+            seen()
+            if isMouse { pointer.toMiddle(of: viewport) }
+            place()
+            // The other computer's pointer is still on the old one.
+            if let hover { mouseMoved(to: hover) } else if isMouse { point(at: tip) }
+        }
+        return next.sampleBufferRenderer
+    }
+    private func fresh(_ size: CGSize) -> Viewport {
+        var fresh = Viewport()
+        fresh.setPicture(size)
+        fresh.setRoom(full: viewport.full, free: viewport.free, focus: CGPoint(x: 0.5, y: 0.5))
+        return fresh
+    }
+    /// Another display comes. The keyboard stays, and fingers that are down do nothing more.
+    private func letGo() {
+        stopGliding()
+        stopPushing()
+        holding?.invalidate()
+        typing.forget()
+        buttons.forget()
+        keys.releaseAll()
+        shortcuts.covered(byQuestion: false)
+        if !fingers.isEmpty { gesture = .closed }
+        pad.forget()
     }
 
     func setRoom(full: CGRect, free: CGRect) {
@@ -401,8 +451,11 @@ final class RemoteScreenView: UIView {
         addGestureRecognizer(pinch)
     }
 
+    /// Where its pointer is over the picture.
+    private var hover: CGPoint?
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
-        guard hover.state == .began || hover.state == .changed else { return }
+        guard hover.state == .began || hover.state == .changed else { self.hover = nil; return }
+        self.hover = hover.location(in: self)
         IdleClose.touched()
         mouseMoved(to: hover.location(in: self))
     }
@@ -434,16 +487,17 @@ final class RemoteScreenView: UIView {
     // MARK: Messages
 
     private func point(at place: CGPoint) {
-        guard cover == .none else { return }
+        guard cover == .none, displays.acceptsPointer else { return }
         let to = viewport.fraction(place)
-        try? channel.send(.pointer, json: Pointer(x: to.x, y: to.y))
+        try? channel.send(.pointer, json: Pointer(x: to.x, y: to.y, display: displays.said))
     }
     private func press(_ button: Int, down: Bool, at place: CGPoint, clicks: Int) {
-        guard buttons.passes(button, down: down, isCovered: cover != .none) else { return }
+        guard buttons.passes(button, down: down, isCovered: cover != .none || !displays.acceptsPointer) else { return }
         if down { shortcuts.clicked() }
         focus = viewport.fraction(place)
         if down { typing.interrupt() }
-        try? channel.send(.button, json: Button(x: focus.x, y: focus.y, button: button, down: down, clicks: max(1, clicks), modifiers: keys.modifiers))
+        try? channel.send(.button, json: Button(x: focus.x, y: focus.y, button: button, down: down, clicks: max(1, clicks), modifiers: keys.modifiers, display: displays.said))
+        if down { displays.clicked(button) }
         if !down { keys.letGo() }
     }
     private func click(_ button: Int, at place: CGPoint, clicks: Int) {
@@ -455,10 +509,10 @@ final class RemoteScreenView: UIView {
 
     /// Points on this screen. The other computer's content moves along with the fingers: it is usually drawn at two pixels to a point.
     private func scroll(_ dx: CGFloat, _ dy: CGFloat, byItself: Bool = false) {
-        guard cover == .none, dx != 0 || dy != 0, viewport.frame.width > 0 else { return }
+        guard cover == .none, displays.acceptsPointer, dx != 0 || dy != 0, viewport.frame.width > 0 else { return }
         let scale = max(1, viewport.picture.width / 2 / viewport.frame.width)
         if !byItself { shortcuts.clicked() }
-        try? channel.send(.scroll, json: Scroll(dx: dx * scale, dy: dy * scale, precise: true, modifiers: keys.modifiers))
+        try? channel.send(.scroll, json: Scroll(dx: dx * scale, dy: dy * scale, precise: true, modifiers: keys.modifiers, display: displays.said))
     }
 
     /// Scrolling runs on a little, as everywhere on iOS.
@@ -527,6 +581,7 @@ final class RemoteScreenView: UIView {
                 // ⌘ alone doesn't close them, or the letter after it would do something over there.
                 if pressed.contains(where: { !KeySender.isModifier($0) }) { controls.closeTips() }
             } else if !isAsked, controls.isOpen, pressed.contains(KeySender.escape) { controls.close() }
+            else if !isAsked, let press = controls.pressDisplay, let digit = pressed.lazy.compactMap({ OwnKey.letter($0, written: nil) }).first { press(digit) }
             else { super.pressesBegan(presses, with: event) }
             return
         }
@@ -537,7 +592,7 @@ final class RemoteScreenView: UIView {
         }
     }
     /// So copy here, then paste there, works.
-    private func pasteFirst(_ usage: UInt16) { if usage == KeySender.v, keys.modifiers.contains(.command) { clipboard?.sendCurrent() } }
+    private func pasteFirst(_ usage: UInt16) { if usage == KeySender.v, keys.modifiers.contains(.command), displays.types() { clipboard?.sendCurrent() } }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { ended(presses, isCancelled: false) }
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { ended(presses, isCancelled: true) }
@@ -585,12 +640,12 @@ final class RemoteScreenView: UIView {
         guard passes() else { return }
         // With a Windows keyboard's keys swapped, what iOS calls ⌘ is Option.
         if KeySwap.isOn, !keys.modifiers.contains(.command) { return keys.tap(KeySender.v) }
-        clipboard?.sendCurrent()
+        if displays.types() { clipboard?.sendCurrent() }
         keys.paste()
     }
     /// The system's own paste button hands over the text without asking.
     func paste(text: String?) {
-        clipboard?.send(text)
+        if displays.types() { clipboard?.send(text) }
         keys.paste()
     }
 }

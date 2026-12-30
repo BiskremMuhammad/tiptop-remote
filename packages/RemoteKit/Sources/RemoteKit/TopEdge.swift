@@ -17,6 +17,11 @@ public enum TopEdge {
         let (first, last) = ends(size, width, left, right)
         return last > first ? max(0, min(1, (middle - first) / (last - first))) : 0.5
     }
+    /// The same place for something longer, such as the pill with two signs: where the round button would have its middle, as far as there is room.
+    public static func middle(_ place: Double, size: Double, long: Double, width: Double, left: Double = 0, right: Double = 0) -> Double {
+        let (first, last) = ends(long, width, left, right)
+        return max(first, min(last, middle(place, size: size, width: width, left: left, right: right)))
+    }
     private static func ends(_ size: Double, _ width: Double, _ left: Double, _ right: Double) -> (Double, Double) {
         let first = max(margin, left) + size / 2, last = width - max(margin, right) - size / 2
         return last > first ? (first, last) : (width / 2, width / 2)

@@ -90,10 +90,10 @@ final class AppModel {
     }
 
     private func askForWallpapersInFront() {
-        viewer.pictures.isInUse(NSApp?.isActive == true)
+        viewer.isInUse = NSApp?.isActive == true
         for (name, isInUse) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.viewer.pictures.isInUse(isInUse) }
+                MainActor.assumeIsolated { self?.viewer.isInUse = isInUse }
             }
         }
     }

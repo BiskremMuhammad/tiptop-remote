@@ -131,7 +131,7 @@ final class LockKeeper {
     private func update() {
         let isOpen = isOff || !lock.isLocked
         if isOpen != self.isOpen { self.isOpen = isOpen }
-        model.viewer.pictures.isInUse(isOff ? lock.isActive : lock.isInUse)
+        model.viewer.isInUse = isOff ? lock.isActive : lock.isInUse
         if isOff { return }
         if let ticket = lock.askByItself() { ask(ticket) }
         show(lock.shows(ownQuestion: OwnQuestion.isOpen, computerIsOpen: model.viewer.session != nil))

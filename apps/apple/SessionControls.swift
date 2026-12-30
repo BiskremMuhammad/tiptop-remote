@@ -26,7 +26,7 @@ final class SessionControls {
     var cover: KeyGate.Cover { tips != nil ? .tips : isOpen || isListing ? .asks : .none }
 
     /// What a keyboard can reach in the controls, in the order they stand there.
-    enum Stop: Hashable { case zoomOut, fit, zoomIn, alt, tile(Int), leave }
+    enum Stop: Hashable { case display(Int), zoomOut, fit, zoomIn, alt, tile(Int), leave }
     /// The one with the ring. Ours and not the system's, which reaches buttons only where somebody switched that on.
     private var ring = FocusRing<Stop>()
     var focus: Stop? { ring.now }
@@ -36,14 +36,25 @@ final class SessionControls {
     private func set(_ open: Bool, _ kind: Tips.Kind?, _ stop: Stop? = nil, list: Bool = false) {
         guard open != isOpen || kind != tips || list != isListing else { return }
         (isOpen, tips, ring, isListing) = (open, kind, FocusRing(stop), list)
-        if !open { stops = [] }
+        if !open { stops = []; pressDisplay = nil }
         changed?()
+        choiceChanged?(open || list)
     }
+    /// Whether the displays can be chosen now, so that their small pictures are wanted.
+    @ObservationIgnored var choiceChanged: ((Bool) -> Void)?
     func open() { set(true, nil) }
     /// So that Return is the way out. The ring says it.
     func openByKeyboard() { set(true, nil, .leave) }
     /// Tab, and with shift back.
     func moveFocus(back: Bool) { ring.move(back: back, through: stops.map(\.stop)) }
+    /// 1 to 9 while they are open.
+    @ObservationIgnored var pressDisplay: ((Character) -> Void)?
+    /// Where the shapes of the displays stand, for the arrow keys. The controls say so as well.
+    @ObservationIgnored var shapes: [CGRect] = []
+    /// From one display to its neighbour.
+    func moveFocus(_ way: DeskShapes.Way) {
+        if case .display(let place) = focus, let next = DeskShapes.neighbour(of: place, way, in: shapes) { ring = FocusRing(.display(next)) }
+    }
     /// Return or the space bar. Nothing without a ring.
     func pressFocus() { stops.first { $0.stop == focus }?.press() }
     func close() { set(false, tips, list: isListing) }
@@ -92,17 +103,22 @@ struct ControlsButton<Sign: View>: View {
 struct ControlsSign: View {
     let session: RemoteSession
     @State private var over = false
+    var body: some View {
+        BarSign(icon: "slider.horizontal.3", isOn: session.controls.isOpen || over)
+            .overlay(alignment: .topTrailing) { FilesDot(session: session, ring: Theme.base).padding(2) }.onHover { over = $0 }
+    }
+}
+/// An icon in the bar.
+struct BarSign: View {
+    let icon: String, isOn: Bool
     #if os(macOS)
     private static let size: CGFloat = 15, side: CGFloat = 28
     #else
     private static let size: CGFloat = 18, side = Theme.tap
     #endif
     var body: some View {
-        let isOpen = session.controls.isOpen
-        Image(systemName: "slider.horizontal.3").font(.system(size: Self.size)).foregroundStyle(isOpen || over ? Theme.text : Theme.soft).padding(.horizontal, 8).frame(minWidth: Self.side, minHeight: Self.side)
-            .background(isOpen || over ? Theme.fill : .clear, in: .rect(cornerRadius: Theme.corner.inner))
-            .overlay(alignment: .topTrailing) { FilesDot(session: session, ring: Theme.base).padding(2) }
-            .contentShape(.rect).onHover { over = $0 }
+        Image(systemName: icon).font(.system(size: Self.size)).foregroundStyle(isOn ? Theme.text : Theme.soft).padding(.horizontal, 8).frame(minWidth: Self.side, minHeight: Self.side)
+            .background(isOn ? Theme.fill : .clear, in: .rect(cornerRadius: Theme.corner.inner)).contentShape(.rect)
     }
 }
 
@@ -139,7 +155,7 @@ struct ControlsLayer: View {
             if session.controls.isOpen {
                 let room = space.frame(in: .global)
                 Hanging(icon: icon.offsetBy(dx: -room.minX, dy: -room.minY), bar: bar - room.minY, width: isOnSide ? 580 : Controls.width, isBeside: isOnSide) {
-                    Controls(session: session, name: name, setZoom: setZoom, showsAlt: showsAlt, tiles: tiles, columns: Theme.isHuge ? 1 : isOnSide ? 4 : 2).environment(\.layoutDirection, direction)
+                    Controls(session: session, name: name, setZoom: setZoom, showsAlt: showsAlt, tiles: tiles, columns: Theme.isHuge ? 1 : isOnSide ? 4 : 2, isOnSide: isOnSide && !Theme.isHuge).environment(\.layoutDirection, direction)
                 }
                 // Where the icon stands is measured from the left.
                 .environment(\.layoutDirection, .leftToRight).transition(.opacity)
@@ -173,7 +189,7 @@ private struct Hanging: Layout {
     }
 }
 
-private extension View {
+extension View {
     /// 2 wide and 3 outside, on what the next Return presses.
     /// Without a corner it is a capsule.
     func ring(_ isOn: Bool, _ corner: CGFloat? = nil) -> some View {
@@ -190,7 +206,7 @@ private extension View {
 
 /// Everything one can do with an open computer besides using it.
 private struct Controls: View {
-    let session: RemoteSession, name: String?, setZoom: ((Double) -> Void)?, showsAlt: Bool, tiles: [Tile], columns: Int
+    let session: RemoteSession, name: String?, setZoom: ((Double) -> Void)?, showsAlt: Bool, tiles: [Tile], columns: Int, isOnSide: Bool
     @AppStorage(KeySwap.setting) private var altIsCommand = false
     private var controls: SessionControls { session.controls }
     @AccessibilityFocusState private var isRead: Bool
@@ -203,7 +219,7 @@ private struct Controls: View {
 
     var body: some View {
         // Always as it stands now. Closing takes it away again.
-        let _ = { if controls.isOpen { controls.stops = stops } }()
+        let _ = { if controls.isOpen { controls.stops = stops; controls.pressDisplay = { [session] digit in session.displayShortcuts.first { $0.letter == digit }?.press() }; controls.shapes = DeskShapes.places(session.displays.choice, width: Self.width - 32, height: 96, least: DisplayShapes.least) } }()
         VStack(spacing: 0) {
             FadingScroll {
                 VStack(spacing: 0) {
@@ -211,8 +227,10 @@ private struct Controls: View {
                         VStack(spacing: 0) { Text(name).fontWeight(.semibold).lineLimit(Theme.lines(1)).accessibilityAddTraits(.isHeader); SlowConnection(session: session) }.padding(.top, 10).padding(.bottom, 6)
                     }
                     #if os(iOS)
-                    hands
+                    if isOnSide { HStack(alignment: .top, spacing: 12) { DisplayShapes(session: session, isInRow: true).padding(.top, 4); hands } } else { shapes; hands }
                     Line()
+                    #else
+                    if !session.displays.choice.isEmpty { shapes.padding(.bottom, 8); Line() }
                     #endif
                     if let setZoom { ZoomRow(zoom: controls.zoom, focus: controls.focus, set: setZoom); Line() }
                     if showsAlt { alt; Line() }
@@ -238,8 +256,18 @@ private struct Controls: View {
         .onAppear { isRead = true }
     }
 
+    private var focusedDisplay: Int? { if case .display(let place) = controls.focus { place } else { nil } }
+    @ViewBuilder private var shapes: some View {
+        if !session.displays.choice.isEmpty { DisplayShapes(session: session, focus: focusedDisplay).padding(.top, 8).padding(.bottom, 8) }
+    }
+
     private var stops: [(stop: SessionControls.Stop, press: () -> Void)] {
         var all: [(stop: SessionControls.Stop, press: () -> Void)] = []
+        let displays = session.displays.choice
+        // One stop for all of them: the arrow keys go on from there.
+        if let place = focusedDisplay ?? displays.firstIndex(where: { $0.id == session.displays.shown }) ?? displays.indices.first, displays.indices.contains(place) {
+            all.append((.display(place), { session.show(displays[place].id) }))
+        }
         if let setZoom {
             if let less = ZoomSteps.further(than: controls.zoom) { all.append((.zoomOut, { setZoom(less) })) }
             all.append((.fit, { setZoom(1) }))

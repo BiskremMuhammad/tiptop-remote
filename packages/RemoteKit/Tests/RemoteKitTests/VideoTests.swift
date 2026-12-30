@@ -252,6 +252,33 @@ import VideoToolbox
         viewer.close()
     }
 
+    /// Something else took the line. What waited behind it says nothing about how good the line is.
+    @Test func picturesBesideASmallOneDoNotCount() async throws {
+        let (near, far) = try await connectedPair()
+        async let v = SecureChannel.connect(over: near)
+        async let h = SecureChannel.accept(over: far)
+        let (viewer, host) = try await (v, h)
+        viewer.allowLargeFrames(); host.allowLargeFrames()
+        let sender = VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: host)
+        sender.repeatsForEach = 0
+        func shown(_ shade: UInt8) async throws -> UInt32 {
+            sender.submit(picture(640, 360, shade: shade))
+            while true { let m = try await viewer.receive(); if m.type == .videoFrame { return try #require(VideoFrame(payload: m.payload)).sequence } }
+        }
+        let first = try await shown(60)
+        #expect(sender.timed == [first])
+        sender.beside {}
+        #expect(sender.timed == [])
+        // The next one isn't timed either, and only its answer ends it.
+        let second = try await shown(90)
+        sender.confirm(first)
+        #expect(sender.timed == [])
+        sender.confirm(second)
+        let third = try await shown(120)
+        #expect(sender.timed == [third])
+        viewer.close()
+    }
+
     /// A Windows viewer without HEVC, watching a 5K screen: the picture changes to H.264, scaled to what its decoders can show.
     @Test func aViewerCanAskForH264() async throws {
         let (near, far) = try await connectedPair()
