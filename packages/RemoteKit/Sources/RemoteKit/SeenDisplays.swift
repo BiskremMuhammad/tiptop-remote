@@ -92,8 +92,6 @@ public struct SeenDisplays: Sendable {
             shown = id
             if isFirst { home = id }
             isTypingOpen = id == home
-            // It came after all.
-            if case .cannotShow = note { note = nil }
             if let goneNumber, id != wanted { note = .disconnected(goneNumber) }
             goneNumber = nil
         }

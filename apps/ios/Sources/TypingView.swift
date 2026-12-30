@@ -78,7 +78,16 @@ final class TypingView: UIView, UITextInput, UIScribbleInteractionDelegate, Clos
     private func send(_ acts: [TypedStretch.Act]) {
         guard let keys, !acts.isEmpty else { return }
         // It goes nowhere, so nothing may count on it later: a correction would delete what somebody wrote before.
-        guard keys.mayType?(false) != false else { keys.letGo(); return forget() }
+        guard keys.mayType?(false) != false else {
+            keys.letGo()
+            forget()
+            // iOS doesn't listen while it writes itself, and would go on with the syllable it still knows.
+            return DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                inputDelegate?.textWillChange(self)
+                inputDelegate?.textDidChange(self)
+            }
+        }
         isSending = true
         defer { isSending = false }
         // Spoken words are no shortcut.

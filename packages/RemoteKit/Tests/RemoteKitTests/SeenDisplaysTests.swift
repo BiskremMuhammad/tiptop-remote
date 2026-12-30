@@ -169,11 +169,13 @@ import Testing
         yes(seen.types())
     }
 
-    @Test func oneThatCouldNotBeShownComesAfterAll() {
+    /// It comes after all, but the old one was asked for by then and follows. The message says why one is back there.
+    @Test func aPictureThatComesTooLateDoesNotTakeTheMessageAway() {
         var seen = seen(list(1, 2))
         _ = seen.ask(id(2), at: 0)
         yes(seen.look(piece: nil, at: 5) == id(1) && seen.note == .cannotShow(2))
-        yes(seen.sees(id(2)) && seen.note == nil)
+        yes(seen.sees(id(2)) && seen.sees(id(1)) && seen.note == .cannotShow(2))
+        yes(seen.types())
     }
 
     // MARK: Against the other side
