@@ -21,18 +21,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.isolated
+import com.biskremer.tiptop.screen.SeenDisplays
 import com.biskremer.tiptop.screen.SharedFiles
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
 
 /** One line about files: what is moving, how it ended, what can be saved, or how to copy it. Nothing when there is nothing to say. `isSlow`: then that the connection is slow, where no bar says it. */
 @Composable
-fun FileLine(files: SharedFiles, isMouse: Boolean, modifier: Modifier, isSlow: Boolean = false, save: (SharedFiles.Copied) -> Unit) {
+fun FileLine(files: SharedFiles, displays: SeenDisplays, isMouse: Boolean, modifier: Modifier, isSlow: Boolean = false, save: (SharedFiles.Copied) -> Unit) {
     val now = files.moving.firstOrNull()
     val ended = files.ended
     val note = files.note
     val copied = files.copied
+    val about = displays.note
     when {
+        about != null -> Pill(modifier.said(), hasButton = about is SeenDisplays.Note.ClickFirst) {
+            Said(words(about), Modifier.weight(1f, fill = false))
+            if (about is SeenDisplays.Note.ClickFirst) Box(Modifier.size(48.dp).tap(CircleShape, label = "Close", action = displays::close), Alignment.Center) { Icon(Icon.Close, 16.dp, Theme.colors.soft) }
+        }
         now != null -> Pill(modifier, hasButton = true) {
             Ring(if (now.total > 0u) now.bytes.toFloat() / now.total.toFloat() else 0f)
             Said("${if (now.isSending) "Sending" else "Saving"} ${name(now)}", Modifier.weight(1f, fill = false))
@@ -63,6 +69,16 @@ fun FileLine(files: SharedFiles, isMouse: Boolean, modifier: Modifier, isSlow: B
         isSlow -> Pill(modifier.said()) { Text("Slow connection", size = Theme.small, color = Theme.colors.soft, lines = 1) }
     }
 }
+
+private fun words(about: SeenDisplays.Note) = when (about) {
+    is SeenDisplays.Note.CannotShow -> "Can’t show Display ${about.number}"
+    is SeenDisplays.Note.Gone -> "Display ${about.number} was disconnected"
+    SeenDisplays.Note.ClickFirst -> "Tap where you want to type"
+}
+
+/** The next display takes longer than usual. */
+@Composable
+fun DisplayWait(number: Int) = Pill(Modifier.said()) { Busy(Modifier.size(16.dp)); Text("Display $number…", size = Theme.small, lines = 1) }
 
 /** Some sentences begin with it. */
 internal fun name(progress: FileProgress) = if (progress.count > 1u) "${progress.count} items" else "“${isolated(progress.name)}”"

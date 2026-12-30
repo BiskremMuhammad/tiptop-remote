@@ -112,6 +112,22 @@ import os
         same(turns.take("a", at: 2), .go)
     }
 
+    @Test func onlyOneThatIsBusyTheWholeTimeHangs() {
+        var patience = PreviewPatience()
+        same(patience.after(.busy, at: 0), .pause(0.05))
+        same(patience.after(.busy, at: 2.9), .pause(0.05))
+        // The other viewer's picture is done, and then it has its turn again.
+        same(patience.after(.wait(until: 4), at: 2.95), .pause(4 - 2.95))
+        same(patience.after(.busy, at: 4), .pause(0.05))
+        same(patience.after(.busy, at: 6.9), .pause(0.05))
+        same(patience.after(.busy, at: 7), .answer(nil))
+        // The next wish begins anew.
+        same(patience.after(.busy, at: 7.1), .pause(0.05))
+        same(patience.after(.picture(Data([1])), at: 7.2), .answer(Data([1])))
+        same(patience.after(.busy, at: 10.2), .pause(0.05))
+        same(patience.after(.wait(until: 1), at: 11), .pause(0.001))
+    }
+
     @Test(arguments: [8_192, 16_384, 32_768]) func theyFitWhatTheLineTakes(most: Int) throws {
         for (image, longest) in [(Self.image(2560, 1440), 480), (Self.image(600, 1600), 480), (Self.image(300, 200), 300), (Self.image(1600, 1000, noisy: true), nil)] {
             let file = try #require(Preview.made(of: image, atMost: most)), size = try #require(Preview.size(of: file))
@@ -195,30 +211,6 @@ import os
         #expect(try await host.receive().type == .button)
         let picked = try await answer(viewer)
         #expect(picked.id == id(2) && picked.image?.width == 320)
-        small.stop(); viewer.close()
-    }
-
-    /// Another viewer has its turn, then this one waits for the two seconds, then the other one again. Together that is longer than a picture may hang.
-    @Test func waitingForOthersTwiceIsNotHanging() async throws {
-        let (viewer, host) = try await pair()
-        let picture = Self.image(320, 200)
-        let painted = OSAllocatedUnfairLock(initialState: [String]())
-        let maker = PreviewMaker(late: 30) { key in
-            let isFirst = painted.withLock { $0.append(key); return $0.count == 1 }
-            if key == "other" { try? await Task.sleep(for: .seconds(2.8)) } else if isFirst { try? await Task.sleep(for: .seconds(0.5)) }
-            return picture
-        }
-        let video = VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: host)
-        let small = PreviewAnswers(maker: maker, video: video, channel: host) { _ in ("same", false) }
-        async let first = maker.make("same", atMost: 32_768)
-        while painted.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(5)) }
-        small.wish(id(2))
-        _ = await first
-        try await Task.sleep(for: .milliseconds(600))
-        async let other = maker.make("other", atMost: 32_768)
-        #expect(try await answer(viewer).picture != nil)
-        _ = await other
-        #expect(painted.withLock { $0 } == ["same", "other", "same"])
         small.stop(); viewer.close()
     }
 

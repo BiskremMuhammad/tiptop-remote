@@ -16,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
+import com.biskremer.tiptop.screen.DemoComputer
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
 import com.biskremer.tiptop.screen.Usages
@@ -244,6 +245,26 @@ class BehindTest {
                 assertTrue(name, places().any { it == place })
             }
         } finally { test.runOnMainSync { reset() } }
+    }
+
+    @Test fun theOneButtonHasTheNextDisplayToo() {
+        val settings = model.settings
+        test.runOnMainSync { settings.smallControls = true; DemoComputer.displays = 2 }
+        try {
+            computer()
+            val displays = model.viewer.session!!.displays
+            until("No next display") { "Next display" in read() }
+            assertFalse("The bar is still there", "Leave" in read() || "Keyboard" in read())
+            fun box(name: String) = Rect().also { button(name).getBoundsInScreen(it) }
+            assertTrue("Not beside each other", box("Next display").right <= box("Controls").left)
+            choose("Next display")
+            until("Still the old one") { displays.shown == 2u }
+            assertFalse("It opened the controls", "Zoom" in read())
+            choose("Controls")
+            until("No choice in the controls") { read().keys.containsAll(setOf("Zoom", "Display 1, main", "Leave")) }
+            choose("Display 1, main")
+            until("Not back") { displays.shown == 1u && "Zoom" !in read() }
+        } finally { test.runOnMainSync { settings.smallControls = false; DemoComputer.displays = 1 } }
     }
     private fun assertEquals(what: String, expected: Int, actual: Int, within: Int) = assertTrue("$what: $actual instead of $expected", kotlin.math.abs(expected - actual) <= within)
 

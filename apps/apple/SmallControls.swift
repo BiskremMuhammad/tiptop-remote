@@ -93,14 +93,16 @@ struct SmallButton: View {
     }
 
     private var hasNext: Bool { !session.displays.choice.isEmpty }
+    /// Something of `SmallMessages` hangs below it.
+    private var hasMessage: Bool { session.displays.note != nil || !session.files.isQuiet || controls.saysSlow }
     private func button(_ wide: CGFloat, _ high: CGFloat, _ drop: @escaping (CGFloat) -> Void) -> some View {
         let look: RoundSign.Look = controls.tips != nil ? .main : .usual, way = isOnSide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return way {
             if hasNext {
-                RoundSign.sign(NextDisplaySign.icon, look).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(grip(drop) { session.showNextDisplay() }).says("Next display", "D", always: true)
+                RoundSign.sign(NextDisplaySign.icon, look).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(grip(drop) { session.showNextDisplay() }).says("Next display", "D", always: true, isOff: hasMessage)
                     .accessibilityElement(children: .ignore).accessibilityLabel("Next display").accessibilityAddTraits(.isButton).accessibilityAction { session.showNextDisplay() }
             }
-            RoundSign.sign("slider.horizontal.3", look).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(grip(drop) { controls.toggle() }).says("Controls", "C")
+            RoundSign.sign("slider.horizontal.3", look).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(grip(drop) { controls.toggle() }).says("Controls", "C", isOff: hasMessage)
                 #if os(iOS)
                 .modifier(SendsFiles(files: session.files, chooses: $sends))
                 #endif
@@ -178,7 +180,7 @@ struct SmallMessages: View {
     let session: RemoteSession
     /// Of the button, in the window.
     let icon: CGRect
-    @State private var saysSlow = false
+    private var saysSlow: Bool { session.controls.saysSlow }
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
@@ -199,8 +201,9 @@ struct SmallMessages: View {
         .environment(\.layoutDirection, .leftToRight)
         .animation(.easeOut(duration: 0.25), value: session.files.isQuiet && !saysSlow)
         .task(id: session.isSlow) {
-            saysSlow = session.isSlow
-            if saysSlow { try? await Task.sleep(for: .seconds(4)); saysSlow = false }
+            session.controls.saysSlow = session.isSlow
+            // Cancelled: whoever comes next says it anew.
+            if saysSlow, (try? await Task.sleep(for: .seconds(4))) != nil { session.controls.saysSlow = false }
         }
     }
 }

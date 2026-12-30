@@ -11,9 +11,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.biskremer.tiptop.screen.DemoComputer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -117,6 +119,28 @@ class ShortcutTest {
         send(KeyEvent.ACTION_DOWN, alt); press(KeyEvent.KEYCODE_L)
         until("Still open") { viewer.session == null }
         send(KeyEvent.ACTION_UP, alt)
+    }
+
+    /** Held all the time: also while the display changes, and after it. */
+    @Test fun everyDGoesToTheNextDisplay() {
+        val alt = KeyEvent.KEYCODE_ALT_RIGHT
+        test.runOnMainSync { viewer.closeAll(); app.model!!.settings.ownKey = "alt"; DemoComputer.displays = 3; DemoComputer.displayDelay = 1500 }
+        try {
+            until("Not closed") { viewer.session == null }
+            test.runOnMainSync { viewer.open(viewer.devices.first { it.id == "a" }) }
+            until("Not opened") { viewer.session?.hasPicture == true && viewer.session!!.displays.list.size == 3 }
+            SystemClock.sleep(3000)
+            val session = viewer.session!!
+            send(KeyEvent.ACTION_DOWN, alt)
+            press(KeyEvent.KEYCODE_D); press(KeyEvent.KEYCODE_D)
+            until("The second one did nothing") { session.displays.shown == 3u }
+            press(KeyEvent.KEYCODE_D)
+            until("The third one did nothing") { session.displays.shown == 1u }
+            send(KeyEvent.ACTION_UP, alt)
+            // What is typed after a change and before a click would be noted.
+            assertNull("A letter got to the computer", session.displays.note)
+            assertEquals(0, session.keys.modifiers)
+        } finally { DemoComputer.displays = 1; DemoComputer.displayDelay = 400 }
     }
 
     /** The tips are there, and our key is asked first. */
