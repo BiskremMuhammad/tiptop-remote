@@ -100,12 +100,15 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         } catch {
             log.info("Session ended: \(error.forLog, privacy: .public)")
         }
+        // Also when the viewer left by itself: a capture that starts only now stops again.
+        end()
         let captures = lock.withLock { () -> [Capture] in
             guard let old = desk else { return [] }
             old.input.releaseAll()
             desk?.isClosed = true
             desk?.sender = nil
             desk?.small?.stop()
+            desk?.small = nil
             return [old.live, old.next?.capture].compactMap { $0 }
         }
         await isSending(false)

@@ -84,6 +84,8 @@ final class SessionDisplays {
     @ObservationIgnored var live: (() -> CVPixelBuffer?)?
     @ObservationIgnored private var asking = AskedPreviews()
     @ObservationIgnored private var asker: Task<Void, Never>?
+    @ObservationIgnored private var taken: (id: DisplayID, round: Int)?
+    @ObservationIgnored private var isTaking = false
 
     /// `isNew`: another list, or another display is shown.
     private func choiceChanged(isNew: Bool = false) {
@@ -111,15 +113,18 @@ final class SessionDisplays {
         }
     }
 
-    /// The one that is shown needs no question.
+    /// The one that is shown needs no question. Once when the choice opens and once for every other display, however often a list comes, and never two at a time.
     private func takeLive() {
-        guard let shown, let buffer = live?() else { return }
-        nonisolated(unsafe) let still = buffer
         let round = asking.round
+        guard !isTaking, asking.isOpen, let shown, taken?.id != shown || taken?.round != round, let buffer = live?() else { return }
+        (isTaking, taken) = (true, (shown, round))
+        nonisolated(unsafe) let still = buffer
         Task { [weak self] in
             let image = await Task.detached(priority: .userInitiated) { Preview.still(of: still) }.value
-            guard let self, asking.isOpen, asking.round == round, self.shown == shown else { return }
-            pictures[shown] = image
+            guard let self else { return }
+            isTaking = false
+            if asking.isOpen, asking.round == round, self.shown == shown { pictures[shown] = image }
+            takeLive()
         }
     }
 

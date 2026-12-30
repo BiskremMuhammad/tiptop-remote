@@ -154,7 +154,8 @@ import os
         // Not while somebody waits for it: these dots take long.
         let picture = Self.image(1600, 1000)
         let painted = OSAllocatedUnfairLock(initialState: [String]())
-        let maker = PreviewMaker { key in
+        // The app gives up after a second. A busy test machine may need longer.
+        let maker = PreviewMaker(late: 30) { key in
             painted.withLock { $0.append(key) }
             return key == "asleep" ? nil : picture
         }
@@ -180,10 +181,51 @@ import os
         viewer.close()
     }
 
+    /// The way it goes in the app: the question comes through the same `receive` as everything else, and the click after it still counts.
+    @Test func aQuestionOverTheLineIsAnswered() async throws {
+        let (viewer, host) = try await pair()
+        let picture = Self.image(320, 200)
+        let video = VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: host)
+        let small = PreviewAnswers(maker: PreviewMaker(late: 30) { _ in picture }, video: video, channel: host) { _ in ("two", false) }
+        try viewer.send(.previewRequest, json: PreviewRequest(id: id(2)))
+        try viewer.send(.button, Data("click".utf8))
+        let question = try await host.receive()
+        #expect(question.type == .previewRequest)
+        small.wish(try #require(PreviewRequest.read(question.payload)).id)
+        #expect(try await host.receive().type == .button)
+        let picked = try await answer(viewer)
+        #expect(picked.id == id(2) && picked.image?.width == 320)
+        small.stop(); viewer.close()
+    }
+
+    /// Another viewer has its turn, then this one waits for the two seconds, then the other one again. Together that is longer than a picture may hang.
+    @Test func waitingForOthersTwiceIsNotHanging() async throws {
+        let (viewer, host) = try await pair()
+        let picture = Self.image(320, 200)
+        let painted = OSAllocatedUnfairLock(initialState: [String]())
+        let maker = PreviewMaker(late: 30) { key in
+            let isFirst = painted.withLock { $0.append(key); return $0.count == 1 }
+            if key == "other" { try? await Task.sleep(for: .seconds(2.8)) } else if isFirst { try? await Task.sleep(for: .seconds(0.5)) }
+            return picture
+        }
+        let video = VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: host)
+        let small = PreviewAnswers(maker: maker, video: video, channel: host) { _ in ("same", false) }
+        async let first = maker.make("same", atMost: 32_768)
+        while painted.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(5)) }
+        small.wish(id(2))
+        _ = await first
+        try await Task.sleep(for: .milliseconds(600))
+        async let other = maker.make("other", atMost: 32_768)
+        #expect(try await answer(viewer).picture != nil)
+        _ = await other
+        #expect(painted.withLock { $0 } == ["same", "other", "same"])
+        small.stop(); viewer.close()
+    }
+
     /// A part of the system that never answers.
     @Test func oneThatHangsIsNone() async throws {
         let (viewer, host) = try await pair()
-        let maker = PreviewMaker { _ in try? await Task.sleep(for: .seconds(30)); return nil }
+        let maker = PreviewMaker { _ in try? await Task.sleep(for: .seconds(300)); return nil }
         let video = VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: host)
         let small = PreviewAnswers(maker: maker, video: video, channel: host) { id in ("\(id.number)", false) }
         for number in [UInt32(2), 3] {

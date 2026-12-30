@@ -142,10 +142,12 @@ struct PreviewTurns {
 public final class PreviewMaker: Sendable {
     enum Made { case picture(Data?), wait(until: Double), busy }
     private let turns = OSAllocatedUnfairLock(initialState: PreviewTurns())
+    private let late: Double
     private let paint: @Sendable (String) async -> CGImage?
 
     /// `paint` gets the `key` of a display and gives a picture of it as it is now, upright and without the pointer. It may take its time.
-    public init(_ paint: @escaping @Sendable (String) async -> CGImage?) { self.paint = paint }
+    public convenience init(_ paint: @escaping @Sendable (String) async -> CGImage?) { self.init(late: PreviewPace.late, paint) }
+    init(late: Double, _ paint: @escaping @Sendable (String) async -> CGImage?) { self.late = late; self.paint = paint }
 
     func make(_ key: String, atMost most: Int) async -> Made {
         switch turns.withLock({ $0.take(key, at: PreviewAnswers.now) }) {
@@ -153,7 +155,7 @@ public final class PreviewMaker: Sendable {
         case .wait(let until): return .wait(until: until)
         case .go: break
         }
-        let made = try? await giveUp(after: .seconds(PreviewPace.late)) { [self] () -> Data? in
+        let made = try? await giveUp(after: .seconds(late)) { [self] () -> Data? in
             // Also when nobody waits for it any more.
             defer { turns.withLock { $0.done() } }
             return await paint(key).flatMap { Preview.made(of: $0, atMost: most) }
@@ -199,7 +201,11 @@ public final class PreviewAnswers: Sendable {
             if let key {
                 switch await maker.make(key, atMost: video.mostForPreview) {
                 case .picture(let made): picture = made
-                case .wait(let until): await pause(max(0.001, until - Self.now)); continue
+                case .wait(let until):
+                    // The one before is done, so nothing hangs.
+                    stuckSince = nil
+                    await pause(max(0.001, until - Self.now))
+                    continue
                 case .busy:
                     let since = stuckSince ?? Self.now
                     stuckSince = since
