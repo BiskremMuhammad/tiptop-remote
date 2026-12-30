@@ -208,6 +208,7 @@ static partial class Demo
                     case "leaves": await Leaves(window, model, value); break;
                     case "closer": await Closer(window, model, value); break;
                     case "tips": await Tips(window, model); break;
+                    case "pan": await Pan(window); break;
                     case "fingers": await Hands(window, model, value); break;
                     case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;
                     case "moving": await Moving(window, model, isSending: value == "there"); break;
@@ -765,6 +766,19 @@ static partial class Demo
         Press(window, "Leave");
         await Task.Delay(1500);
         Must(model.Viewer.Session == null, "“Leave” leaves");
+    }
+
+    /// Tips that don't fit are scrolled by a finger, and that doesn't close them.
+    static async Task Pan(MainWindow window)
+    {
+        var list = Find<ScrollViewer>(Find<SessionTips>(window).Single()).First();
+        var at = list.TransformToVisual(window.Content).TransformPoint(new(list.ActualWidth / 2, list.ActualHeight - 40));
+        Must(list.ScrollableHeight > 0 && list.VerticalOffset == 0, "there is more below");
+        window.ComeForward();
+        await Task.Delay(700);
+        await Touch(window, [(0, at.X, at.Y), (0.05, at.X, at.Y), (0.5, at.X, at.Y - 160), (0.6, at.X, at.Y - 160)]);
+        await Task.Delay(700);
+        Must(Find<SessionTips>(window).Any() && list.VerticalOffset > 50, "a finger scrolls them, and they stay");
     }
 
     /// Fingers on the picture in both ways, with real touches. Started with `--touch --tips`.
