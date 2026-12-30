@@ -92,7 +92,7 @@ struct SmallButton: View {
             .frame(width: SmallControls.tap, height: SmallControls.tap).contentShape(.rect)
             #if os(macOS)
             // At the top of a window the system would move the window instead.
-            .overlay { Grip { move($0, $1) } up: { up(drop) } }
+            .overlay { Grip { move($0, $1) } up: { up(drop) } }.says("Controls", "C")
             #else
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global).updating($isDown) { _, isDown, _ in isDown = true }
                 .onChanged { IdleClose.touched(); move($0.translation.width, $0.translation.height) }.onEnded { move($0.translation.width, $0.translation.height); up(drop) })

@@ -13,6 +13,9 @@ final class RemoteScreenView: UIView {
     private let typing = TypingView()
     private var wantsTyping = false
     private let controls: SessionControls
+    private let shortcuts: Shortcuts
+    /// The left Option and Command that are down. What the system says about a key doesn't tell left from right.
+    private var lefts: Set<UInt16> = []
     private var buttons = ButtonGate()
     /// By a question of this device. Then the keys are for that.
     var isAsked = false { didSet { if isAsked != oldValue { look() } } }
@@ -28,7 +31,9 @@ final class RemoteScreenView: UIView {
             gesture = .closed
             pad.forget()
         }
-        if isAsked { typing.resignFirstResponder(); resignFirstResponder() } else { takeKeys() }
+        if cover != .none { shortcuts.covered(byQuestion: isAsked) }
+        if !controls.isListing { shortcuts.listClosed() }
+        if isAsked { typing.resignFirstResponder(); resignFirstResponder() } else if !controls.isListing { takeKeys() }
     }
     private var clipboard: ClipboardSync?
     private var viewport = Viewport()
@@ -40,7 +45,10 @@ final class RemoteScreenView: UIView {
     init(channel: SecureChannel, controls: SessionControls) {
         self.channel = channel; self.controls = controls
         keys = KeySender(channel: channel)
+        shortcuts = Shortcuts(controls)
         super.init(frame: .zero)
+        shortcuts.send = { [keys] usage, isDown in if isDown { keys.press(usage) } else { keys.release(usage) } }
+        shortcuts.now = { [weak self] in self?.now(nil) ?? .init(own: nil) }
         isMultipleTouchEnabled = true
         video.videoGravity = .resizeAspect
         layer.addSublayer(video)
@@ -61,6 +69,7 @@ final class RemoteScreenView: UIView {
     }
 
     func stop() {
+        shortcuts.forget()
         NotificationCenter.default.removeObserver(self)
         letGoOfAll()
     }
@@ -71,11 +80,14 @@ final class RemoteScreenView: UIView {
         holding?.invalidate()
         buttons.forget()
         keys.releaseAll()
+        // The list stays only as long as the screen hears of its key.
+        guard !controls.isListing else { return }
+        lefts = []
         typing.resignFirstResponder()
         resignFirstResponder()
     }
 
-    @objc private func lookedAway() { buttons.forget(); keys.releaseAll() }
+    @objc private func lookedAway() { shortcuts.forget(); lefts = []; buttons.forget(); keys.releaseAll() }
 
     // MARK: The picture
 
@@ -423,6 +435,7 @@ final class RemoteScreenView: UIView {
     }
     private func press(_ button: Int, down: Bool, at place: CGPoint, clicks: Int) {
         guard buttons.passes(button, down: down, isCovered: cover != .none) else { return }
+        if down { shortcuts.clicked() }
         focus = viewport.fraction(place)
         try? channel.send(.button, json: Button(x: focus.x, y: focus.y, button: button, down: down, clicks: max(1, clicks), modifiers: keys.modifiers))
         if !down { keys.letGo() }
@@ -435,9 +448,10 @@ final class RemoteScreenView: UIView {
     }
 
     /// Points on this screen. The other computer's content moves along with the fingers: it is usually drawn at two pixels to a point.
-    private func scroll(_ dx: CGFloat, _ dy: CGFloat) {
+    private func scroll(_ dx: CGFloat, _ dy: CGFloat, byItself: Bool = false) {
         guard cover == .none, dx != 0 || dy != 0, viewport.frame.width > 0 else { return }
         let scale = max(1, viewport.picture.width / 2 / viewport.frame.width)
+        if !byItself { shortcuts.clicked() }
         try? channel.send(.scroll, json: Scroll(dx: dx * scale, dy: dy * scale, precise: true, modifiers: keys.modifiers))
     }
 
@@ -450,7 +464,7 @@ final class RemoteScreenView: UIView {
     private func stopGliding() { gliding?.invalidate(); gliding = nil }
     fileprivate func glideOn(_ link: CADisplayLink) {
         let passed = link.targetTimestamp - link.timestamp, slower = pow(0.135, passed / 0.5)
-        scroll(speed.dx * passed, speed.dy * passed)
+        scroll(speed.dx * passed, speed.dy * passed, byItself: true)
         speed = CGVector(dx: speed.dx * slower, dy: speed.dy * slower)
         if hypot(speed.dx, speed.dy) < 20 { stopGliding() }
     }
@@ -477,8 +491,32 @@ final class RemoteScreenView: UIView {
     /// Shows or hides the on-screen keyboard.
     func setTyping(_ on: Bool) { wantsTyping = on; takeKeys() }
 
+    /// `flags`: as the system has them with a key. They don't tell left from right.
+    private func now(_ flags: UIKeyModifierFlags?) -> OwnKey.Now {
+        let own = ShortcutKey.now, mine: UIKeyModifierFlags = own == .command ? .command : .alternate, left: UInt16 = own == .command ? 0xE3 : 0xE2
+        let others = UIKeyModifierFlags([.shift, .control, .alternate, .command]).subtracting(mine)
+        return .init(own: own.usage, isAlone: !lefts.contains(left) && (flags ?? []).isDisjoint(with: others), isHeld: flags.map { $0.contains(mine) } == false ? false : nil,
+                     cover: isAsked ? .question : cover == .none ? .none : .ours)
+    }
+    /// The shortcuts come first: with their key held, nothing else may hear of our letters.
+    private func isOurs(_ key: UIKey) -> Bool {
+        IdleClose.touched()
+        let usage = UInt16(key.keyCode.rawValue)
+        if usage == 0xE2 || usage == 0xE3 { lefts.insert(usage) }
+        return shortcuts.down(usage, written: key.charactersIgnoringModifiers, now(key.modifierFlags))
+    }
+    /// The same for what the system hands over as a whole, because Command is held. It never says that the key went up.
+    private func isOurs(_ usage: UInt16, _ written: String, _ flags: UIKeyModifierFlags) -> Bool {
+        defer { _ = shortcuts.up(usage, now(nil)) }
+        return shortcuts.down(usage, written: written, now(flags))
+    }
+
     // What a connected keyboard calls its keys is what the protocol calls them.
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    override func pressesBegan(_ all: Set<UIPress>, with event: UIPressesEvent?) {
+        // Of keys that come together, those that change others come first.
+        let changes = all.filter { $0.key.map { KeySender.isModifier(UInt16($0.keyCode.rawValue)) } ?? false }
+        let presses = Set((Array(changes) + all.subtracting(changes)).filter { $0.key.map { !isOurs($0) } ?? true })
+        guard !presses.isEmpty else { return }
         guard cover == .none else {
             let pressed = presses.compactMap { $0.key.map { UInt16($0.keyCode.rawValue) } }
             if cover == .tips {
@@ -497,13 +535,22 @@ final class RemoteScreenView: UIView {
     /// So copy here, then paste there, works.
     private func pasteFirst(_ usage: UInt16) { if usage == KeySender.v, keys.modifiers.contains(.command) { clipboard?.sendCurrent() } }
 
-    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { for key in presses.compactMap(\.key) { keys.release(UInt16(key.keyCode.rawValue)) } }
-    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { pressesEnded(presses, with: event) }
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { ended(presses, isCancelled: false) }
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { ended(presses, isCancelled: true) }
+    private func ended(_ presses: Set<UIPress>, isCancelled: Bool) {
+        for key in presses.compactMap(\.key) {
+            let usage = UInt16(key.keyCode.rawValue)
+            lefts.remove(usage)
+            if !shortcuts.up(usage, isCancelled: isCancelled, now(nil)) { keys.release(usage) }
+        }
+    }
 
     // iOS would use many ⌘ shortcuts for this app's own menus. They belong to the other computer.
     // It keeps a few to itself whatever an app says: ⌘Tab, ⌘Space, ⌘H, ⌘M and ⌘Q.
-    override var keyCommands: [UIKeyCommand]? { cover == .asks ? nil : Self.shortcuts }
-    private static let shortcuts: [UIKeyCommand] = {
+    override var keyCommands: [UIKeyCommand]? { cover == .asks ? nil : ShortcutKey.now == .command ? Self.withOurLetters : Self.commands }
+    private static let commands = allCommands(ours: false), withOurLetters = allCommands(ours: true)
+    /// `ours`: right Command is the key of the shortcuts. Holding one of our letters must not do it again and again.
+    private static func allCommands(ours: Bool) -> [UIKeyCommand] {
         let special = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, "\r", "\u{8}"]
         return ("abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./".map(String.init) + special).flatMap { input in
             ([.command, [.command, .shift], [.command, .alternate], [.command, .control], [.command, .alternate, .shift]] as [UIKeyModifierFlags]).map { flags in
@@ -511,20 +558,20 @@ final class RemoteScreenView: UIView {
                 let isPaste = input == "v" && flags == .command
                 let command = UIKeyCommand(input: input, modifierFlags: flags, action: isPaste ? #selector(paste(_:)) : #selector(shortcut))
                 command.wantsPriorityOverSystemBehavior = true
-                command.repeatBehavior = .repeatable
+                command.repeatBehavior = ours && flags == .command && "dsgmcl123456789".contains(input) ? .nonRepeatable : .repeatable
                 return command
             }
         }
-    }()
+    }
     /// A shortcut closes the tips and does nothing else, like any key.
     private func passes() -> Bool {
         if cover == .tips { controls.closeTips(); return false }
         return cover == .none
     }
     @objc private func shortcut(_ command: UIKeyCommand) {
-        guard passes(), let input = command.input else { return }
+        guard let input = command.input else { return }
         let special: [String: UInt16] = [UIKeyCommand.inputLeftArrow: 0x50, UIKeyCommand.inputRightArrow: 0x4F, UIKeyCommand.inputUpArrow: 0x52, UIKeyCommand.inputDownArrow: 0x51, "\r": 0x28, "\u{8}": 0x2A]
-        guard let usage = special[input] ?? input.first.flatMap(TypedKeys.key)?.usage else { return }
+        guard let usage = special[input] ?? input.first.flatMap(TypedKeys.key)?.usage, !isOurs(usage, input, command.modifierFlags), passes() else { return }
         pasteFirst(usage)
         keys.tap(usage)
     }
@@ -533,7 +580,7 @@ final class RemoteScreenView: UIView {
         action == #selector(UIResponderStandardEditActions.paste) || super.canPerformAction(action, withSender: sender)
     }
     override func paste(_ sender: Any?) {
-        guard passes() else { return }
+        guard !isOurs(KeySender.v, "v", .command), passes() else { return }
         // With a Windows keyboard's keys swapped, what iOS calls ⌘ is Option.
         if KeySwap.isOn, !keys.modifiers.contains(.command) { return keys.tap(KeySender.v) }
         clipboard?.sendCurrent()

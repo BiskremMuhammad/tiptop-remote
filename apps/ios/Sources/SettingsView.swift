@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(IdleClose.setting) private var idleMinutes = 0
     @AppStorage(ClipboardSync.setting) private var clipboard = true
     @AppStorage(KeySwap.setting) private var altIsCommand = false
+    @AppStorage(ShortcutKey.setting) private var shortcutKey = ShortcutKey.option
     @AppStorage(SmallControls.setting) private var hasSmallControls = false
 
     var body: some View {
@@ -36,6 +37,8 @@ struct SettingsView: View {
                     Row("Share the clipboard", "Copy on one computer, paste on the other") { Switch("Share the clipboard", $clipboard) }
                     Line()
                     Row("Alt works as Command", "For a Windows keyboard on this \(ThisDevice.name)") { Switch("Alt works as Command", $altIsCommand) }
+                    Line()
+                    wide("Shortcuts", "Hold this key to see them") { Choice(ShortcutKey.choices, $shortcutKey) }
                     Line()
                     Row("Small controls", "One icon instead of the bar") { Switch("Small controls", $hasSmallControls) }
                 }
