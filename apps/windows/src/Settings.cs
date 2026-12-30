@@ -14,6 +14,8 @@ sealed class Settings
     public bool HomeIsList { get; set; }
     public bool ShareClipboard { get; set; } = true;
     public bool AltIsCommand { get; set; }
+    /// Closed the tips about zoom once. Until then they come over the first picture.
+    public bool SawZoomTips { get; set; }
     /// Minutes, or 0 for never.
     [JsonPropertyName("CloseAfter")] public int IdleMinutes { get; set; }
     /// The name it had when 15 was the default. That one was saved for everybody, so it isn't anybody's choice. Only read, never written.

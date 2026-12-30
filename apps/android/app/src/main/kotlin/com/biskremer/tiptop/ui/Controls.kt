@@ -10,19 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -42,10 +37,13 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -65,22 +63,26 @@ import kotlin.math.roundToInt
 
 /**
  * What one can do while a computer is open. `step`: larger, smaller, or without either back to all of the picture.
- * `isLow`: a phone on its side, where it is wide so that nothing has to scroll.
+ * `isLow`: a phone on its side, where it is wide so that nothing has to scroll. `saysName`: no bar does.
  */
 @Composable
 fun Controls(
-    session: RemoteSession, settings: Settings, zoom: Float, step: (Boolean?) -> Unit, isLow: Boolean, send: () -> Unit, save: (SharedFiles.Copied) -> Unit,
+    session: RemoteSession, settings: Settings, zoom: Float, step: (Boolean?) -> Unit, isLow: Boolean, saysName: Boolean, modifier: Modifier, send: () -> Unit, save: (SharedFiles.Copied) -> Unit,
     type: () -> Unit, tips: () -> Unit, close: () -> Unit,
 ) {
     val shape = RoundedCornerShape(26.dp)
     val hasLargeText = LocalDensity.current.fontScale > 1.3f
     Column(
-        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 12.dp).widthIn(max = if (isLow) 580.dp else 320.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).border(1.dp, Theme.colors.line, shape)
+        modifier.widthIn(max = if (isLow) 580.dp else 320.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).border(1.dp, Theme.colors.line, shape)
             // A press between the buttons isn't one outside.
             .pointerInput(Unit) {}.takesKeys { if (it.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_ESCAPE) false else { if (it.isDown) close(); true } }
             .semantics { paneTitle = "Controls"; dismiss { close(); true } }.padding(16.dp),
     ) {
         Column(Modifier.weight(1f, fill = false).scrolls(rememberScrollState())) {
+            if (saysName) Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(session.computer.name, Modifier.semantics { heading() }, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = if (hasLargeText) 2 else 1)
+                if (session.isSlow) Text("Slow connection", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, size = Theme.small, color = Theme.colors.soft)
+            }
             if (LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH) {
                 val isMouse = settings.fingerIsMouse
                 Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {

@@ -20,7 +20,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     readonly ClipboardSync clipboard;
     readonly DispatcherQueueTimer ticker;
     RemoteScreen? screen;
-    bool takesKeys = true, isAsked, hasControls;
+    bool takesKeys = true, isAsked, hasControls, hasTips;
     readonly Slowness slowness = new();
     /// Of the newest answer, and when that came.
     TimeSpan? roundTrip;
@@ -48,12 +48,17 @@ sealed class RemoteSession : Observable, ScreenEvents
     public void Show(long panel, nint window, uint width, uint height, float scale)
     {
         if (isOver) return;
-        if (screen != null) { screen.Resize(width, height, scale); return; }
+        if (screen != null)
+        {
+            screen.Resize(width, height, scale);
+            AskZoom();
+            return;
+        }
         try { screen = new(session, panel, window, width, height, scale, settings.AltIsCommand, this); screen.TakeKeys(takesKeys); }
         catch (EngineException) { End(OpeningProblem.Failed); }
     }
 
-    void ScreenEvents.Sized(uint width, uint height) => Queue.TryEnqueue(() => { Size = (width, height); HasPicture = true; Notify(); });
+    void ScreenEvents.Sized(uint width, uint height) => Queue.TryEnqueue(() => { Size = (width, height); HasPicture = true; AskZoom(); Notify(); });
     /// Somebody pressed the shortcut for Controls.
     public event Action? ControlsAsked;
     void ScreenEvents.Controls() => Queue.TryEnqueue(() => { if (!isOver) ControlsAsked?.Invoke(); });
@@ -94,6 +99,20 @@ sealed class RemoteSession : Observable, ScreenEvents
         Ended?.Invoke(reason);
     }
 
+    /// 1 shows all of the picture. What is at `x`, `y` in the panel stays there.
+    public double Zoom { get; private set; } = 1;
+    public void ZoomTo(double to, double x, double y) { if (screen != null && !isOver) Zoom = screen.Zoom(to, x, y); }
+    /// In a very large window the most is a little less, and the engine doesn't tell. Where nothing had to change, this changes nothing.
+    void AskZoom() { if (Zoom > 1) ZoomTo(Zoom, 0, 0); }
+    /// Moves a zoomed picture right and down. How far it really went: exactly nothing where its edge is there already.
+    public (double X, double Y) Move(double dx, double dy) => screen != null && !isOver && screen.MovePicture(dx, dy) is var moved ? (moved.X, moved.Y) : (0, 0);
+    /// The place on the other computer's screen that is drawn here.
+    public (double X, double Y) Spot(double x, double y) => screen != null && !isOver && screen.Spot(x, y) is var spot ? (spot.X, spot.Y) : (0, 0);
+
+    /// As they are printed, whatever Alt works as. Windows itself doesn't know, because these keys go to the other computer.
+    public bool HoldsZoomKeys => screen?.IsZoomHeld() ?? false;
+    public bool HoldsControl => (Modifiers & 2) != 0;
+
     public void Pointer(double x, double y) { if (takesKeys) session.Pointer(x, y); }
     public void Button(double x, double y, byte button, bool down, uint clicks) { if (takesKeys) session.Button(x, y, button, down, clicks, Modifiers); }
     public void Scroll(double dx, double dy, bool precise) { if (takesKeys) session.Scroll(dx, dy, precise, Modifiers); }
@@ -101,16 +120,20 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     /// This PC asks something in front of the picture: its keys stay here, and nothing stays pressed there.
     public bool IsAsked { set { isAsked = value; TakeKeys(); } }
-    /// The same while Controls is open. Each of the two may end while the other goes on.
+    /// The same while Controls is open, and while the tips show. Each of the three may end while another goes on.
     public bool HasControls { set { hasControls = value; TakeKeys(); } }
+    public bool HasTips { set { hasTips = value; TakeKeys(); } }
 
     void TakeKeys()
     {
-        var on = !isAsked && !hasControls;
+        var on = !isAsked && !hasControls && !hasTips;
         if (takesKeys == on) return;
         takesKeys = on;
         screen?.TakeKeys(on);
     }
+
+    public bool SawTips => settings.SawZoomTips;
+    public void TipsSeen() { if (settings.SawZoomTips) return; settings.SawZoomTips = true; settings.Save(); }
 
     public bool AltIsCommand => settings.AltIsCommand;
     /// The same as in Settings, and at once.

@@ -122,6 +122,11 @@ impl KeyboardHook {
             .map_or(0, |target| target.modifiers(is_caps_lock_on()))
     }
 
+    /// Ctrl and Alt are held, as they are printed and nothing else with them: the wheel zooms then.
+    pub fn is_zoom_held() -> bool {
+        target().as_ref().is_some_and(Target::is_zoom_held)
+    }
+
     /// Since the last key that went to the other computer. Windows may not count those as use of this PC.
     pub fn quiet() -> Duration {
         target()
@@ -303,6 +308,14 @@ impl Target {
             && ![0xE3, 0xE4, 0xE6, 0xE7, T].into_iter().any(has)
     }
 
+    /// Only the left Alt, as above: with the right one and Ctrl many keyboards write letters.
+    fn is_zoom_held(&self) -> bool {
+        let has = |usage| self.held.contains(&usage);
+        has(0xE2)
+            && (has(0xE0) || has(0xE4))
+            && ![0xE1, 0xE3, 0xE5, 0xE6, 0xE7].into_iter().any(has)
+    }
+
     fn change(&self, usage: u16) -> u16 {
         if self.alt_is_command {
             swap(usage)
@@ -457,6 +470,32 @@ mod tests {
             let sent: Vec<_> = sent.try_iter().collect();
             assert!(!sent.contains(&None), "{why}");
             assert_eq!(sent.last(), Some(&Some((T, true))), "{why}");
+        }
+    }
+
+    #[test]
+    fn only_ctrl_and_the_left_alt_zoom() {
+        for (keys, zooms) in [
+            (&[(CONTROL, false), (ALT, false)][..], true),
+            (&[(ALT, false), (CONTROL, true)], true),
+            (&[(CONTROL, false)], false),
+            (&[(ALT, false)], false),
+            (&[(CONTROL, false), (ALT, true)], false),
+            (&[(0x21D, false), (ALT, true)], false),
+            (&[(CONTROL, false), (ALT, false), (SHIFT, false)], false),
+            (&[(CONTROL, false), (ALT, false), (0x5B, true)], false),
+        ] {
+            let (mut target, sent) = listening();
+            // As they are printed, whatever Alt works as.
+            target.set_alt_is_command(true);
+            for (code, extended) in keys {
+                target.take(*code, *extended, true, false);
+            }
+            assert_eq!(target.is_zoom_held(), zooms, "{keys:?}");
+            // They still go there, so nothing is missing when the wheel isn't turned.
+            assert!(sent.try_iter().all(|key| key.is_some_and(|(_, down)| down)));
+            target.switch(false);
+            assert!(!target.is_zoom_held());
         }
     }
 

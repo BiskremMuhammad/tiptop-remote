@@ -103,7 +103,7 @@ static class Ui
 
     // MARK: Buttons
 
-    const string Namespaces = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
+    public const string Namespaces = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
     static ControlTemplate Template(string type, string inside) => (ControlTemplate)XamlReader.Load($"<ControlTemplate {Namespaces} TargetType=\"{type}\">{inside}</ControlTemplate>");
 
     static readonly Lazy<ControlTemplate> plain = new(() => Template("Button", """
@@ -115,6 +115,9 @@ static class Ui
 
     public static ControlTemplate PlainTemplate => plain.Value;
 
+    /// Windows' ring lies outside of this and is 2 thick, so 3 stay free around a button.
+    static readonly Thickness Ring = new(-5);
+
     /// Nothing but what is inside, with a radius for the background and the focus ring.
     public static Button Bare(object content, Action pressed, double radius = 0) => Bare(new Button(), content, pressed, radius);
 
@@ -122,7 +125,7 @@ static class Ui
     {
         (button.Template, button.Content, button.Background, button.Foreground, button.CornerRadius, button.Padding) = (plain.Value, content, Theme.Clear, Theme.Text, new CornerRadius(radius), new Thickness(0));
         (button.HorizontalContentAlignment, button.VerticalContentAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
-        (button.FocusVisualPrimaryBrush, button.FocusVisualSecondaryBrush, button.FocusVisualMargin, button.MinWidth, button.MinHeight) = (Theme.Accent, Theme.Clear, new Thickness(-3), 0, 0);
+        (button.FocusVisualPrimaryBrush, button.FocusVisualSecondaryBrush, button.FocusVisualMargin, button.MinWidth, button.MinHeight) = (Theme.Accent, Theme.Clear, Ring, 0, 0);
         button.Click += (_, _) => pressed();
         return button;
     }
@@ -210,6 +213,8 @@ static class Ui
         {
             var item = Bare(Line(name, 14, isAlert ? Theme.Accent : null), () => { chosen = act; menu.Hide(); }, 9).Named(name);
             (item.Height, item.Padding, item.HorizontalAlignment, item.HorizontalContentAlignment) = (36, new Thickness(12, 0, 12, 1), HorizontalAlignment.Stretch, HorizontalAlignment.Left);
+            // Close to the edge of the menu, which would cut off a wider ring.
+            item.FocusVisualMargin = new Thickness(-3);
             item.PointerEntered += (_, _) => item.Background = Theme.Fill;
             item.PointerExited += (_, _) => item.Background = Theme.Clear;
             list.Children.Add(item);
@@ -234,9 +239,9 @@ static class Ui
         return box;
     }
 
-    public static Button Link(string text, Action pressed)
+    public static Button Link(object content, Action pressed)
     {
-        var button = Bare(text, pressed, 6);
+        var button = Bare(content, pressed, 6);
         (button.Foreground, button.FontSize, button.Padding, button.HorizontalAlignment) = (Theme.Accent, 13, new Thickness(10, 5, 10, 5), HorizontalAlignment.Center);
         button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => button.Opacity = 0.6), true);
         // Pressing it may have turned it off.
@@ -326,7 +331,7 @@ static class Ui
         {
             Template = slide.Value, IsChecked = on, Width = width, Height = height, MinWidth = height - 4, MinHeight = 0, Padding = new Thickness(0),
             Background = Theme.Accent, BorderBrush = Theme.Track, Foreground = Theme.Knob, VerticalAlignment = VerticalAlignment.Center,
-            CornerRadius = new CornerRadius(height / 2), FocusVisualPrimaryBrush = Theme.Accent, FocusVisualSecondaryBrush = Theme.Clear, FocusVisualMargin = new Thickness(-3),
+            CornerRadius = new CornerRadius(height / 2), FocusVisualPrimaryBrush = Theme.Accent, FocusVisualSecondaryBrush = Theme.Clear, FocusVisualMargin = Ring,
         }.Named(name);
         void Show(bool still)
         {
@@ -385,7 +390,7 @@ static class Ui
             var option = new RadioButton
             {
                 Template = tile.Value, GroupName = group, Content = box, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, IsChecked = id == chosen,
-                CornerRadius = new CornerRadius(14), FocusVisualPrimaryBrush = Theme.Accent, FocusVisualSecondaryBrush = Theme.Clear, FocusVisualMargin = new Thickness(-3),
+                CornerRadius = new CornerRadius(14), FocusVisualPrimaryBrush = Theme.Accent, FocusVisualSecondaryBrush = Theme.Clear, FocusVisualMargin = Ring,
             }.Named(name);
             void Show()
             {

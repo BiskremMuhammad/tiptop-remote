@@ -198,8 +198,8 @@ sealed partial class MainWindow : Window
         Ui.InFront = cards.Children.Count > 0 ? cards : null;
         // Otherwise the open computer would get the answer.
         if (viewer.Session is { } open) open.IsAsked = Ui.InFront != null;
-        // A menu belongs to what is behind, and so does Controls.
-        if (Ui.InFront != null) home.CloseControls();
+        // A menu belongs to what is behind, and so do Controls and the tips.
+        if (Ui.InFront != null) home.CloseControls(); else home.OfferTips();
         if (Ui.InFront != null && behind is { IsCovered: false } && root.XamlRoot is { } shown)
             foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(shown)) popup.IsOpen = false;
         if (behind != null) behind.IsCovered = Ui.InFront != null;

@@ -1,9 +1,12 @@
 package com.biskremer.tiptop
 
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
@@ -100,9 +103,11 @@ class BehindTest {
     }
     private fun choose(name: String) {
         until("Not there: $name") { name in read() }
-        assertTrue(name, generateSequence(read().getValue(name)) { it.parent }.first { it.isClickable }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        assertTrue(name, button(name).performAction(AccessibilityNodeInfo.ACTION_CLICK))
         settle()
     }
+    /** The name may be on something inside it. */
+    private fun button(name: String) = generateSequence(read().getValue(name)) { it.parent }.first { it.isClickable }
 
     @Test fun aScreenReaderFindsNothingBehindACard() {
         choose("Settings")
@@ -206,6 +211,41 @@ class BehindTest {
             assertTrue(view.isInFront)
         } finally { test.runOnMainSync { model.settings.fingerIsMouse = false } }
     }
+
+    @Test fun oneButtonInsteadOfTheBar() {
+        val settings = model.settings
+        fun reset() { settings.smallControls = false; settings.smallPlace = -1f; settings.smallPlaceOnSide = -1f }
+        fun places() = listOf(settings.smallPlace, settings.smallPlaceOnSide)
+        test.runOnMainSync { reset(); settings.smallControls = true }
+        try {
+            val view = computer()
+            assertFalse("The bar is still there", "Leave" in read() || "Keyboard" in read())
+            choose("Controls")
+            until("The controls aren't there") { read().keys.containsAll(setOf("Zoom", "Leave", "Keyboard")) }
+            choose("Controls")
+            until("The button didn't close them") { "Zoom" !in read() }
+            // Dragged it moves, opens nothing, and the computer hears nothing.
+            val box = Rect().also { read().getValue("Controls").getBoundsInScreen(it) }
+            val start = SystemClock.uptimeMillis()
+            fun touch(action: Int, x: Int, after: Int) = MotionEvent.obtain(start, start + after, action, x.toFloat(), box.exactCenterY(), 0).let { it.source = InputDevice.SOURCE_TOUCHSCREEN; test.uiAutomation.injectInputEvent(it, true); it.recycle() }
+            touch(MotionEvent.ACTION_DOWN, box.centerX(), 0)
+            for (step in 1..10) touch(MotionEvent.ACTION_MOVE, box.centerX() + step * box.width() / 5, step * 16)
+            touch(MotionEvent.ACTION_UP, box.centerX() + 2 * box.width(), 176)
+            settle()
+            assertTrue("It didn't move", places().any { it > 0 })
+            val moved = Rect().also { read().getValue("Controls").getBoundsInScreen(it) }
+            assertEquals("It isn't where it was let go", box.centerX() + 2 * box.width(), moved.centerX(), 3)
+            assertFalse("Dragging opened the controls", "Zoom" in read())
+            assertTrue(view.isInFront)
+            // Without dragging.
+            for ((name, place) in listOf("Move right" to 1f, "Move left" to 0.5f, "Move left" to 0f)) {
+                val node = button("Controls")
+                assertTrue(name, node.performAction(node.actionList.first { it.label == name }.id)); settle()
+                assertTrue(name, places().any { it == place })
+            }
+        } finally { test.runOnMainSync { reset() } }
+    }
+    private fun assertEquals(what: String, expected: Int, actual: Int, within: Int) = assertTrue("$what: $actual instead of $expected", kotlin.math.abs(expected - actual) <= within)
 
     @Test fun filesToGetAreOfferedOnceAndStayInTheControls() {
         computer()
