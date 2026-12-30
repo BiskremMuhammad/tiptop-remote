@@ -11,7 +11,7 @@ set -euo pipefail
 unread() {
     case $1 in
     apple) echo '^apps/(windows|android)/|\.md$';;
-    android) echo '^apps/(windows|ios|apple)/|^apps/mac/(Sources|Tests)/|\.md$';;
+    android) echo '^apps/(windows|apple)/|^apps/(mac|ios)/(Sources|Tests)/|\.md$';;
     windows) echo "${UNREAD:?}";;
     *) echo '(?!)';;
     esac
