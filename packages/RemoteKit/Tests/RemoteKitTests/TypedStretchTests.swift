@@ -270,6 +270,13 @@ struct TypedStretchTests {
         paper.stretch.select(6..<11)
         paper.take(paper.stretch.insert("\n\nabd"))
         #expect(paper.text == "xabd")
+        // Several that come back one by one.
+        paper = Paper("x")
+        paper.take(paper.stretch.insert("ㅎ"))
+        paper.stretch.select(6..<9)
+        paper.take(paper.stretch.delete())
+        for one in ["\n", "\n", "하"] { paper.take(paper.stretch.insert(one)) }
+        #expect(paper.text == "x하")
         // Nothing known: the key still deletes one.
         paper = Paper("xy")
         paper.stretch.select(5..<8)
