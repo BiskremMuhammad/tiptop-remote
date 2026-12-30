@@ -111,11 +111,23 @@ enum DemoComputers {
         return WallpaperStore(folder: folder.appending(path: "Wallpapers"), sealingKey: key, hosts: hosts, settings: WallpaperSettings(defaults))
     }
 
-    /// Slow warm bands, enough to see that the picture is alive, and a light square wherever the pointer is.
+    /// TIPTOP_PICTURE=<file>: the open computer shows that instead of the bands, stretched to its screen.
+    nonisolated static func picture(_ width: Int, _ height: Int) -> [UInt32]? {
+        guard let path = ProcessInfo.processInfo.environment["TIPTOP_PICTURE"], let source = CGImageSourceCreateWithURL(URL(filePath: path) as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        var all = [UInt32](repeating: 0xFF00_0000, count: width * height)
+        all.withUnsafeMutableBytes {
+            CGContext(data: $0.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)?
+                .draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return all
+    }
+
+    /// Slow warm bands, enough to see that the picture is alive, and a square wherever the pointer is.
     nonisolated static func play(on channel: SecureChannel, heard: @escaping @Sendable (MessageType, Data) -> Void = { _, _ in }) async throws {
         let width = 1600, height = 1000
         let sender = VideoSender(encoder: try VideoEncoder(width: width, height: height), channel: channel)
         let pointer = OSAllocatedUnfairLock(initialState: (x: 0.5, y: 0.5, down: false))
+        let picture = picture(width, height)
         let painter = Task {
             var pool: CVPixelBufferPool?
             CVPixelBufferPoolCreate(nil, nil, [kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height, kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA, kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pool)
@@ -126,12 +138,13 @@ enum DemoComputers {
                 if let buffer {
                     CVPixelBufferLockBaseAddress(buffer, [])
                     let row = CVPixelBufferGetBytesPerRow(buffer) / 4, base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt32.self)
-                    for y in 0..<height {
+                    if let picture { picture.withUnsafeBufferPointer { for y in 0..<height { (base + y * row).update(from: $0.baseAddress! + y * width, count: width) } } }
+                    else { for y in 0..<height {
                         let wave = 0.5 + 0.5 * sin(Double(y) / 160 + time), color = UInt32(40 + 130 * wave) << 16 | UInt32(24 + 70 * wave) << 8 | UInt32(18 + 40 * wave) | 0xFF00_0000
                         (base + y * row).update(repeating: color, count: width)
-                    }
+                    } }
                     let at = pointer.withLock { $0 }, x = Int(at.x * Double(width - 24)), y = Int(at.y * Double(height - 24))
-                    for line in y..<y + 24 { (base + line * row + x).update(repeating: at.down ? 0xFFFF_B070 : 0xFFF5_EEE7, count: 24) }
+                    for line in y..<y + 24 { (base + line * row + x).update(repeating: at.down ? 0xFFFF_B070 : picture == nil ? 0xFFF5_EEE7 : 0xFF24_1D19, count: 24) }
                     CVPixelBufferUnlockBaseAddress(buffer, [])
                     sender.submit(buffer)
                 }

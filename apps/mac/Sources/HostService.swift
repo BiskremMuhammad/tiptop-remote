@@ -94,6 +94,10 @@ final class HostService {
     /// The task ends when the owner has answered.
     @discardableResult func setOn(_ on: Bool) -> Task<Void, Never>? {
         guard on else { control.turnOff(); return nil }
+        #if DEBUG
+        // The demo only looks turned on. The real app may run beside it, with the same port.
+        if Demo.folder != nil { (control.listen, control.isChosenChanged) = (nil, nil); return control.turnOn { true } isSaved: { LoginItem.set(true) } }
+        #endif
         // Being reachable after a restart is the point. It can be turned off right below.
         return control.turnOn { await ThisDevice.ownerIsHere("let your devices open this Mac") } isSaved: { LoginItem.set(true) }
     }
@@ -102,11 +106,19 @@ final class HostService {
         // Also when it fails twice in a row, the switch has to go back.
         sharingProblem = nil
         do { try WallpaperSharingSetting().set(on); sharesWallpaper = on } catch { sharingProblem = error.localizedDescription }
+        #if DEBUG
+        if Demo.folder != nil { return }
+        #endif
         // While this Mac is turned off, nobody could get it. `isChosenChanged` says it then.
         wallpaper.isOn = control.isChosen && sharesWallpaper
     }
 
-    func settingsChanged() { awake.update(hosting: control.isChosen) }
+    func settingsChanged() {
+        #if DEBUG
+        if Demo.folder != nil { return }
+        #endif
+        awake.update(hosting: control.isChosen)
+    }
 
     func refreshPermissions() {
         #if DEBUG
@@ -137,11 +149,17 @@ final class HostService {
 
     /// Recent macOS versions often leave Tiptop off the list in System Settings after this. The row then says how to add it.
     func askForCapture() {
+        #if DEBUG
+        if Demo.folder != nil { (pretends, canCapture) = (true, true); return }
+        #endif
         guard !CGRequestScreenCaptureAccess() else { return refreshPermissions() }
         askedForCapture = true
         openSettings("Privacy_ScreenCapture")
     }
     func askForControl() {
+        #if DEBUG
+        if Demo.folder != nil { (pretends, canControl) = (true, true); return }
+        #endif
         if !AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) { openSettings("Privacy_Accessibility") }
     }
     private func openSettings(_ pane: String) {
