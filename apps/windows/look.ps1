@@ -119,7 +119,7 @@ foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
     See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look late:300 shot:session-slow-$look press:Leave wait:1800 shot:left-$look"
     # Esc goes back one page at a time, and Done too.
-    See "help-$look" @('--look', $look) "press:Help wait:900 shot:help-$look helps focus:Privacy shot:help-focus-$look press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look escape says:Contact_support shot:help-back-$look press:Licences wait:700 press:Done wait:700 says:Contact_support escape silent:Contact_support press:Settings wait:700 press:Experience wait:700 silent:Licences press:Done wait:700 narrow:bar-narrow-$look"
+    See "help-$look" @('--look', $look) "press:Help wait:900 shot:help-$look helps focus:Privacy shot:help-focus-$look press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look escape says:Contact_support marked:Licences shot:help-back-$look press:Licences wait:700 press:Done wait:700 says:Contact_support escape silent:Contact_support press:Settings wait:700 press:Experience wait:700 silent:Licences press:Done wait:700 narrow:bar-narrow-$look"
 }
 # The keyboard's ring around a computer, one step to the right and in another shape.
 foreach ($look in 'light', 'dark') { See "ring-$look" @('--look', $look) "focus:Studio_Mac shot:ring-$look press:Studio_Mac wait:900 focus:MacBook_Air shot:ring-laptop-$look" }
@@ -255,7 +255,7 @@ try {
         See "hint-large-$look" @('--look', $look) "over small wait:700 press:Open open press:Controls wait:700 press:Get_files_from_MacBook_Air wait:700 shot:hint-large-$look press:Leave wait:1500"
         See "tips-large-$look" @('--look', $look, '--tips', '--touchpad') "over small wait:700 press:Open open shot:tips-large-$look press:Leave wait:1500"
         See "fingers-large-$look" @('--look', $look, '--touch', '--fingers') "over small wait:700 press:Open open press:Controls wait:700 shot:controls-touch-large-$look press:Tips wait:700 shot:tips-touch-large-$look pan press:Tap_anywhere_to_start wait:700 press:Controls wait:700 press:Mouse press:Tips wait:700 shot:tips-mouse-large-$look press:Leave wait:1500"
-        See "round-large-$look" @('--look', $look) "press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 small wait:700 press:Open open shot:small-large-$look press:Controls wait:700 press:Tips wait:700 shot:small-tips-large-$look press:Controls wait:700 press:Leave wait:1500"
+        See "round-large-$look" @('--look', $look) "press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 small wait:700 press:Open open shot:small-large-$look press:Controls wait:700 shot:small-controls-large-$look press:Tips wait:700 shot:small-tips-large-$look press:Controls wait:700 press:Leave wait:1500"
         See "help-large-$look" @('--look', $look) "small wait:700 shot:home-large-$look press:Help wait:900 shot:help-large-$look scroll:9000 wait:700 shot:help-large-end-$look"
     }
 }
