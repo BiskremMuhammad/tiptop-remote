@@ -340,6 +340,7 @@ mod tests {
             down: true,
             clicks: 1,
             modifiers: 1,
+            display: None,
         });
         seen.lock().unwrap().clear();
         injector.release_all();
@@ -395,6 +396,7 @@ mod tests {
                 dy: 0.1,
                 precise: true,
                 modifiers: 0,
+                display: None,
             });
         }
         assert_eq!(seen.lock().unwrap().len(), 1);
@@ -403,6 +405,7 @@ mod tests {
             dy: 1.0,
             precise: true,
             modifiers: 0,
+            display: None,
         });
         assert_eq!(seen.lock().unwrap().len(), 1);
     }

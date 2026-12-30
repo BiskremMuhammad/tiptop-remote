@@ -23,6 +23,8 @@ What this doesn't cover is a device of yours that somebody has taken over. If yo
 | 3. Helping someone | Not built. Off until it has its own design and review |
 | 4. A computer's wallpaper, and nothing else | A device on the list, without its owner. It can't lead to the other doors |
 
+A device that may open a computer sees every display that is on, not only the main one, also one that is connected while it is inside, such as an iPad or a TV. It can change between them, and nobody there is asked. Before opening it learns nothing about them, not even how many there are. Right after opening, what you type can go to a window on a display you don't see.
+
 ## Who might try
 
 ### Someone on the same network

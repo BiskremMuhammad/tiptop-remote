@@ -151,15 +151,22 @@ impl ViewerSession {
     }
 
     pub fn pointer(&self, x: f64, y: f64) {
-        if let Some(pointer) = (Pointer { x, y }).bounded() {
+        if let Some(pointer) = (Pointer {
+            x,
+            y,
+            display: None,
+        })
+        .bounded()
+        {
             self.post(MessageType::Pointer, &pointer);
         }
     }
 
     pub fn button(&self, button: Button) {
-        if let Some(Pointer { x, y }) = (Pointer {
+        if let Some(Pointer { x, y, .. }) = (Pointer {
             x: button.x,
             y: button.y,
+            display: None,
         })
         .bounded()
         {
@@ -293,6 +300,8 @@ async fn keep_reading(
                     Ok(())
                 }
             }
+            // This viewer offers no choice yet.
+            MessageType::Displays => Ok(()),
             _ => {
                 about_files(files, kind, payload)?;
                 Ok(())
@@ -453,9 +462,10 @@ fn apply<P: Send + Sync + 'static>(
         }
         MessageType::Button => {
             let button: Button = decode(payload)?;
-            let Pointer { x, y } = (Pointer {
+            let Pointer { x, y, .. } = (Pointer {
                 x: button.x,
                 y: button.y,
+                display: None,
             })
             .bounded()
             .ok_or_else(outside)?;
@@ -472,6 +482,8 @@ fn apply<P: Send + Sync + 'static>(
             }
         }
         MessageType::Ping => sender.send(MessageType::Pong, payload)?,
+        // Not on a list, because this host sends none yet.
+        MessageType::ShowDisplay => {}
         _ => return Err(Error::unexpected(kind)),
     }
     Ok(())
@@ -482,6 +494,7 @@ impl Pointer {
         (self.x.is_finite() && self.y.is_finite()).then(|| Self {
             x: self.x.clamp(0.0, 1.0),
             y: self.y.clamp(0.0, 1.0),
+            ..self
         })
     }
 }

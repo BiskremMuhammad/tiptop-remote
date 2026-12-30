@@ -234,6 +234,7 @@ impl Encoder for Numbers {
             width: 640,
             height: 360,
             parameter_sets: vec![vec![1], vec![2], vec![3]],
+            display: None,
         };
         Some(EncodedPicture {
             is_keyframe: keyframe,
