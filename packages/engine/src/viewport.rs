@@ -143,7 +143,7 @@ impl Viewport {
             (self.room.0 / 2.0 - left) / width,
             (self.room.1 / 2.0 - top) / height,
         );
-        // Nothing beyond the edges is kept, or the way back would begin with nothing.
+        // Nothing beyond the edges is kept, or another size would show another part than the one that was on the screen.
         let ((left, top), _) = self.exact();
         self.middle = (
             (self.room.0 / 2.0 - left) / width,
@@ -328,6 +328,21 @@ mod tests {
         viewport.set_picture((3840, 2160));
         let now = viewport.spot((640.0, 360.0));
         assert!((now.0 - middle.0).abs() < 0.002 && (now.1 - middle.1).abs() < 0.002);
+    }
+
+    /// How far somebody pushed beyond an edge doesn't matter afterwards.
+    #[test]
+    fn another_size_after_a_push_beyond_the_edge_shows_the_same() {
+        for side in [1.0, -1.0] {
+            let [pushed, stopped] = [(1e6, 1e6), (500.0, 750.0)].map(|by| {
+                let mut viewport = viewport((1000, 1000), (1000, 500));
+                viewport.zoom(4.0, (500.0, 250.0));
+                viewport.move_by(side * by.0, side * by.1);
+                viewport.set_room((500, 500));
+                viewport.place()
+            });
+            assert_eq!(pushed, stopped);
+        }
     }
 
     #[test]
