@@ -10,14 +10,14 @@ sealed class SmallPictures
 {
     readonly SeenDisplays displays;
     readonly Action<bool> ask;
-    readonly Func<Task<SmallPicture?>> own;
+    readonly Func<Task<StillPicture?>> own;
     readonly Dictionary<uint, WriteableBitmap> all = [];
     bool isOpen;
     /// How often it was opened or closed: what was begun before doesn't count.
     int round;
     uint? making;
 
-    public SmallPictures(SeenDisplays displays, Action<bool> ask, Func<Task<SmallPicture?>> own)
+    public SmallPictures(SeenDisplays displays, Action<bool> ask, Func<Task<StillPicture?>> own)
     {
         (this.displays, this.ask, this.own) = (displays, ask, own);
         displays.Changed += Look;
@@ -60,10 +60,11 @@ sealed class SmallPictures
         if (displays.Shown is not { } shown || !IsThere(shown) || all.ContainsKey(shown) || making == shown) return;
         making = shown;
         var now = round;
-        var picture = await own();
+        var still = await own();
         if (now != round) return;
         making = null;
-        if (displays.Shown == shown) Arrived(shown, picture);
+        // While it changes, the screen may already show the next one.
+        if (displays.Shown == shown && still is { } made && made.Display == shown) Arrived(shown, made.Picture);
     }
 
     static WriteableBitmap Bitmap(SmallPicture picture)

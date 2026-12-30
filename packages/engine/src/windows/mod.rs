@@ -190,6 +190,14 @@ fn draw(
     })
 }
 
+/// A small still of what is on the screen.
+#[derive(uniffi::Record)]
+pub struct StillPicture {
+    /// Whose picture it is. It can be another one than a moment ago. `None`: the other computer knows only its main one.
+    pub display: Option<u32>,
+    pub picture: SmallPicture,
+}
+
 /// Keeps this PC from sleeping until it is let go. The screen still turns off.
 #[derive(uniffi::Object)]
 pub struct KeepAwake(#[allow(dead_code)] Option<host::Awake>);
@@ -650,9 +658,10 @@ impl RemoteScreen {
     }
 
     /// A small still of the whole picture on the screen, for the choice between displays: nobody asks the other computer for that one. It
-    /// takes a moment, so not on the window's thread. `None`: there is no picture yet.
-    pub fn still(&self) -> Option<SmallPicture> {
-        self.glass.still(PREVIEW_SIDE)
+    /// takes a moment, so not on the window's thread. `None`: there is no picture yet, or the graphics card is too busy.
+    pub fn still(&self) -> Option<StillPicture> {
+        let (display, picture) = self.glass.still(PREVIEW_SIDE)?;
+        Some(StillPicture { display, picture })
     }
 
     /// The window lost the keyboard: nothing may stay pressed there.

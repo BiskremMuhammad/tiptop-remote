@@ -128,6 +128,14 @@ static partial class Demo
         await Wide(1280, "2 never came");
         Press(window, "Controls");
         await Task.Delay(700);
+        // The ring of the keyboard lies over the neighbours.
+        var before = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as Microsoft.UI.Xaml.Controls.Control;
+        var chosen = Find<ButtonBase>(Find<DisplayPicker>(window).Single()).Single(shape => NameOf(shape) == DisplayShapes.Spoken(2));
+        chosen.Focus(FocusState.Keyboard);
+        await Until(model.Viewer, () => Has(1, 2, 3), "The small pictures never came for the ring");
+        await Task.Delay(500);
+        await Picture(window, "displays-ring-" + look);
+        before?.Focus(FocusState.Programmatic);
         Desk("1,3");
         await Until(model.Viewer, () => Shapes() == 2, "The shape of the unplugged one never went");
         await Until(model.Viewer, () => session.Size.Width == 1600 && Says(window, "Display 2 was disconnected"), "The main one never came by itself");
@@ -167,6 +175,7 @@ static partial class Demo
         await Click(window, at - 18, y);
         await Until(model.Viewer, () => session.Size.Width == 1280, "The left sign never brought the next one");
         await Letter();
+        Must(Find<ButtonBase>(Pill()).All(button => Microsoft.UI.Xaml.Controls.ToolTipService.GetToolTip(button) == null), "nothing covers the words below it");
         await Picture(window, "small-displays-type-" + look);
         await Click(window, at + 18, y);
         Must(Find<SessionControls>(window).Any(), "the right sign opens Controls");

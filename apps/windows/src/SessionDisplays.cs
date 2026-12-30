@@ -1,7 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
 
 namespace Tiptop;
 
@@ -13,8 +12,6 @@ sealed partial class SessionView
     readonly TextBlock waitWords = Ui.Line("", Theme.Small);
     /// Nothing to see: a screen reader hears here which one it is.
     readonly TextBlock voice = new() { IsHitTestVisible = false };
-    /// The new picture comes out of the dark.
-    readonly Rectangle dark = new() { Fill = Theme.Black, Opacity = 0, IsHitTestVisible = false };
 
     // MARK: For shortcuts
 
@@ -40,7 +37,6 @@ sealed partial class SessionView
         (ring.Width, ring.Height) = (14, 14);
         wait.Child = Ui.Across(8, ring.With(down: VerticalAlignment.Center), waitWords);
         Children.Add(voice);
-        Children.Add(dark);
         Children.Add(wait);
         Loaded += (_, _) => { session.Displays.Changed += ShowDisplays; session.Displays.Switched += Switched; session.LetsGo += LetGo; ShowDisplays(); };
         Unloaded += (_, _) => { session.Displays.Changed -= ShowDisplays; session.Displays.Switched -= Switched; session.LetsGo -= LetGo; };
@@ -74,7 +70,6 @@ sealed partial class SessionView
         last = default;
         hasPlace = false;
         PlaceArrow();
-        Motion.To(dark, "Opacity", 0, Motion.Quick, start: 1);
         // Over there the pointer is still on the old one, and scrolling would go there.
         if (session.TouchIsMouse && !hasOwnPointer) session.Pointer(pointer.There.X, pointer.There.Y);
         else if (hasOwnPointer && Cursor() is { } at) PointThere(at);

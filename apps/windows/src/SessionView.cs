@@ -340,7 +340,7 @@ sealed partial class SessionView : Grid
     void Place()
     {
         var isFull = window.IsFull;
-        dark.Margin = wait.Margin = arrow.Margin = panel.Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0);
+        wait.Margin = arrow.Margin = panel.Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0);
         full.Content = isFull ? "Exit full screen" : "Full screen";
         ShowHints();
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);

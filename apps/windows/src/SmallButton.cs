@@ -99,7 +99,7 @@ sealed partial class SmallButton : Grid
 
     public void Fit(double width) { this.width = width; Stand(); }
     /// What the mouse reads when it rests on one of them.
-    public void Hint(string controls, string next) { ToolTipService.SetToolTip(this.controls, controls); ToolTipService.SetToolTip(this.next, next); }
+    public void Hint(string? controls, string? next) { ToolTipService.SetToolTip(this.controls, controls); ToolTipService.SetToolTip(this.next, next); }
     public void TakeFocus() => controls.Focus(FocusState.Pointer);
 
     /// Whether there is a next display. `stays`: its middle stays where it is.

@@ -121,6 +121,9 @@ sealed partial class DisplayPicker : StackPanel
             this.Named(DisplayShapes.Spoken(number));
             AutomationProperties.SetPositionInSet(this, number);
             Ui.Sinks(this);
+            // The ring of the keyboard is 3 outside, and the next one only 4 away.
+            GotFocus += (_, _) => Canvas.SetZIndex(this, 1);
+            LostFocus += (_, _) => Canvas.SetZIndex(this, 0);
         }
 
         public void Show(bool isChosen, int count, ImageSource? still)

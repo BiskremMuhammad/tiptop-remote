@@ -92,6 +92,9 @@ sealed partial class SessionView
         }
     }
 
+    /// Words hang below the round button.
+    bool isHanging;
+
     /// The mouse resting on a button says its shortcut too.
     void ShowHints()
     {
@@ -101,7 +104,8 @@ sealed partial class SessionView
         ToolTipService.SetToolTip(tune, Hint("Controls", 'C'));
         ToolTipService.SetToolTip(full, own == null ? null : Hint((string)full.Content, 'F'));
         ToolTipService.SetToolTip(leave, own == null ? null : Hint("Leave", 'L'));
-        round?.Hint(Hint("Controls", 'C'), Hint("Next display", 'D'));
+        // They would cover what hangs below it.
+        if (isHanging) round?.Hint(null, null); else round?.Hint(Hint("Controls", 'C'), Hint("Next display", 'D'));
     }
 }
 
@@ -136,7 +140,7 @@ sealed partial class ShortcutList : Grid
             Ui.Sinks(row);
             rows.Children.Add(row);
         }
-        var picker = new DisplayPicker(displays, pictures, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 8));
+        var picker = new DisplayPicker(displays, pictures, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 16));
         var scroll = new ScrollViewer { Content = Ui.Column(0, picker, rows), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
         var card = new Border
         {

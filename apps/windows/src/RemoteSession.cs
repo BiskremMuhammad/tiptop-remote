@@ -40,7 +40,7 @@ sealed class RemoteSession : Observable, ScreenEvents
         clipboard = new(queue, sendsCurrent: true, () => settings.ShareClipboard, text => session.SendClipboard(text));
         Files = new(queue, session, name);
         Displays = new(LetGo, session.ShowDisplay, Later, session.SecondsSincePiece);
-        Pictures = new(Displays, session.ShowPreviews, () => screen is { } now ? Task.Run(() => now.Still()) : Task.FromResult<SmallPicture?>(null));
+        Pictures = new(Displays, session.ShowPreviews, () => screen is { } now ? Task.Run(() => now.Still()) : Task.FromResult<StillPicture?>(null));
         ticker = queue.CreateTimer();
         ticker.Interval = TimeSpan.FromSeconds(1);
         ticker.Tick += (_, _) => Tick();

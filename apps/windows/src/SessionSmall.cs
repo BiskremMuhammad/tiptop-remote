@@ -17,6 +17,8 @@ sealed partial class SessionView
     /// The mouse pushed against the top edge.
     bool isPushed;
     Native.Place lastLook;
+    /// It moved to the very top, and is still there.
+    bool isAtTop;
 
     bool IsSmall => round != null;
     /// The picture has all the room, and the bar lies over it when it is there.
@@ -42,7 +44,7 @@ sealed partial class SessionView
         foreach (var part in (FrameworkElement[])[files, slow, capsule]) part.SizeChanged += (_, _) => Hang();
         (looking.Interval, saying.Interval, saying.IsRepeating) = (TimeSpan.FromSeconds(0.2), TimeSpan.FromSeconds(4), false);
         looking.Tick += (_, _) => Look();
-        saying.Tick += (_, _) => { slow.Visibility = Visibility.Collapsed; };
+        saying.Tick += (_, _) => { slow.Visibility = Visibility.Collapsed; Hang(); };
         Loaded += (_, _) => looking.Start();
         Unloaded += (_, _) => { looking.Stop(); saying.Stop(); window.ShowCaptions(true); };
     }
@@ -87,6 +89,8 @@ sealed partial class SessionView
         Put(slow, 8);
         Put(capsule, 6);
         if (filesPlace == this) Put(files, 8);
+        var hangs = slow.Visibility == Visibility.Visible || filesPlace == this && files.Visibility == Visibility.Visible;
+        if (hangs != isHanging) { isHanging = hangs; ShowHints(); }
         tips?.Below(capsule.Visibility == Visibility.Visible ? SmallButton.Top + round.Size + 6 + capsule.ActualHeight + 12 : 0);
     }
 
@@ -102,7 +106,7 @@ sealed partial class SessionView
 
     /// Where the mouse is, asked again and again. At the very top of a window it belongs to Windows, which makes the window larger there, and
     /// nobody says when it goes from the bar over the edge.
-    void Look()
+    internal void Look()
     {
         if (!IsHitTestVisible || Ui.InFront != null || controls != null || tips != null || list != null || !Native.GetCursorPos(out var now)) return;
         var corner = new Native.Place();
@@ -113,9 +117,10 @@ sealed partial class SessionView
         // A finger leaves the mouse where it is, and that means nothing.
         var isNew = now.X != lastLook.X || now.Y != lastLook.Y;
         lastLook = now;
-        if (isPushed) { if (!isInside || y > Away) Push(false); return; }
-        if (!isInside || !isNew || y >= Edge || pressed.Count > 0 || fingers.Count > 0) return;
-        // First the picture, then the bar.
+        if (isPushed) { isAtTop = false; if (!isInside || y > Away) Push(false); return; }
+        isAtTop = isInside && y < Edge && pressed.Count == 0 && fingers.Count == 0 && (isAtTop || isNew);
+        if (!isAtTop) return;
+        // First the picture, then the bar. Asked each time: that the mouse left the picture may be heard only after this began, and it stops.
         if (session.Zoom <= 1) Push(true); else { mouse = new(x, 0); Glide(); }
     }
 }
