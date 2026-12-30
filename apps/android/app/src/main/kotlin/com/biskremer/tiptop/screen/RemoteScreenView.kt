@@ -2,6 +2,7 @@ package com.biskremer.tiptop.screen
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.hardware.input.InputManager
 import android.os.Build
 import android.os.SystemClock
 import android.text.InputType
@@ -10,7 +11,6 @@ import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.PointerIcon
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
@@ -18,6 +18,9 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -47,8 +50,6 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         isFocusableInTouchMode = true
         defaultFocusHighlightEnabled = false
         keepScreenOn = true
-        // The other computer draws its own pointer.
-        pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
         contentDescription = session.computer.name
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
     }
@@ -71,6 +72,18 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         place()
     }
 
+    /** How much larger than the room there is. */
+    var zoom by mutableFloatStateOf(1f); private set
+    private fun zoomBy(factor: Float, around: Point) { viewport.zoomBy(factor, around); zoom = viewport.zoom }
+
+    /** To the next step, or without one back to all of it. */
+    fun step(larger: Boolean?) {
+        stopGliding()
+        zoomBy((if (larger == null) 1f else viewport.step(larger)) / viewport.zoom, viewport.free.middle)
+        focus = viewport.fraction(viewport.free.middle)
+        place()
+    }
+
     private fun place() = viewport.frame.let { video.layout(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) }
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = place()
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
@@ -78,19 +91,29 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         viewport.frame.let { video.measure(MeasureSpec.makeMeasureSpec(it.width.roundToInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(it.height.roundToInt(), MeasureSpec.EXACTLY)) }
     }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start(); session.closing = ::hideKeyboard }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start(); session.closing = ::hideKeyboard; devices.registerInputDeviceListener(unplugged, null) }
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(holding)
         stopGliding()
         clipboard.stop()
         session.closing = null
+        devices.unregisterInputDeviceListener(unplugged)
+        forgetHeld()
+    }
+
+    private val devices get() = context.getSystemService(InputManager::class.java)
+    /** What was held on a keyboard that is gone is never let go. */
+    private val unplugged = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(id: Int) {}
+        override fun onInputDeviceChanged(id: Int) {}
+        override fun onInputDeviceRemoved(id: Int) { forgetHeld(); keys.releaseAll() }
     }
 
     /** Nothing may stay down on the other computer when this window no longer hears about it. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) clipboard.send() else keys.releaseAll()
+        if (hasFocus) clipboard.send() else { forgetHeld(); keys.releaseAll() }
     }
 
     // MARK: Fingers
@@ -140,6 +163,8 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     @SuppressLint("ClickableViewAccessibility")   // a tap means something only on the other computer
     override fun onTouchEvent(event: MotionEvent): Boolean {
         session.touch()
+        // A finger that was still down when something came in front.
+        if (!isInFront) return true
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -197,7 +222,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
                 val to = event.middle()
                 val apart = event.apart()
                 viewport.moveBy(to.x - last.x, to.y - last.y)
-                if (lastApart > 1) viewport.zoomBy(apart / lastApart, to)
+                if (lastApart > 1) zoomBy(apart / lastApart, to)
                 focus = viewport.fraction(viewport.free.middle)
                 last = to; lastApart = apart
                 place()
@@ -222,7 +247,11 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     // MARK: A connected mouse or trackpad
 
+    /** Its button went down on the picture, not on something that lies over it. Android tells every view below the mouse about the button itself. */
+    private var isPressedHere = false
+
     private fun mouse(event: MotionEvent): Boolean {
+        when (event.actionMasked) { MotionEvent.ACTION_DOWN -> isPressedHere = true; MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> isPressedHere = false }
         if (Build.VERSION.SDK_INT >= 34 && event.actionMasked != MotionEvent.ACTION_UP) {
             // A trackpad says how far the content moves, and how much larger it gets.
             if (event.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE) {
@@ -231,7 +260,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             }
             if (event.classification == MotionEvent.CLASSIFICATION_PINCH) {
                 if (event.actionMasked == MotionEvent.ACTION_MOVE) {
-                    viewport.zoomBy(event.getAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR), event.middleOfAll())
+                    zoomBy(event.getAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR), event.middleOfAll())
                     place()
                 }
                 return true
@@ -247,17 +276,21 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(event)
+        if (!isInFront) return false
         session.touch()
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> point(event.at())
-            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
-                val button = when (event.actionButton) { MotionEvent.BUTTON_PRIMARY -> 0; MotionEvent.BUTTON_SECONDARY -> 1; MotionEvent.BUTTON_TERTIARY -> 2; else -> return true }
-                val down = event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
-                press(button, down, event.at(), if (down) count(event.at(), event.eventTime) else max(1, taps))
-            }
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> button(event.actionButton, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS, event.at(), event.eventTime)
             MotionEvent.ACTION_SCROLL -> computer.scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL) * -LINES, event.getAxisValue(MotionEvent.AXIS_VSCROLL) * LINES, false, keys.modifiers)
         }
         return true
+    }
+
+    /** Of a mouse. Not when it went down on something else. */
+    internal fun button(which: Int, down: Boolean, at: Point, time: Long) {
+        if (!isInFront || !isPressedHere) return
+        val button = when (which) { MotionEvent.BUTTON_PRIMARY -> 0; MotionEvent.BUTTON_SECONDARY -> 1; MotionEvent.BUTTON_TERTIARY -> 2; else -> return }
+        press(button, down, at, if (down) count(at, time) else max(1, taps))
     }
 
     // MARK: Messages
@@ -312,14 +345,14 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         set(value) {
             if (field == value) return
             field = value
-            if (!value) { removeCallbacks(holding); stopGliding(); keys.releaseAll(); hideKeyboard() }
+            if (!value) { removeCallbacks(holding); stopGliding(); forgetHeld(); gesture = Gesture.Finished; isPressedHere = false; keys.releaseAll(); hideKeyboard() }
             isFocusable = value
             isFocusableInTouchMode = value
             importantForAccessibility = if (value) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             if (value) requestFocus()
         }
 
-    /** From the activity, before anything on this screen sees them: they belong to the other computer. False for the phone's own buttons. */
+    /** From the activity, before anything else on this screen sees them: they belong to the other computer. False for the phone's own buttons. */
     fun key(event: KeyEvent): Boolean {
         if (!isInFront || event.keyCode in OURS || (event.isSystem && event.keyCode != KeyEvent.KEYCODE_MENU)) return false
         session.touch()
@@ -332,6 +365,21 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             keys.press(usage, event.repeatCount > 0, event.isCapsLockOn)
         } else if (event.action == KeyEvent.ACTION_UP) keys.release(usage)
         return true
+    }
+
+    /** Where shortcuts go before the on-screen keyboard sees them. Google’s keeps Alt to itself, with Shift too, and shows up. */
+    var beforeKeyboard: (KeyEvent) -> Boolean = { false }
+    private val shortcuts = ShortcutKeys { keys.altIsCommand() }
+    /** Shift went down before the shortcut began, and only the on-screen keyboard knows. The computer was told too, and is told when it goes up. */
+    private var lentShift = false
+    private fun forgetHeld() { shortcuts.forget(); lentShift = false }
+    override fun onKeyPreIme(code: Int, event: KeyEvent): Boolean {
+        val isDown = event.action == KeyEvent.ACTION_DOWN
+        val isShift = code == KeyEvent.KEYCODE_SHIFT_LEFT || code == KeyEvent.KEYCODE_SHIFT_RIGHT
+        val isShortcut = shortcuts.has(code, isDown, event.metaState)
+        if (isShortcut && isDown && !isShift && event.isShiftPressed && keys.modifiers and 1 == 0) lentShift = beforeKeyboard(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT))
+        else if (lentShift && isShift && !isDown) { lentShift = false; beforeKeyboard(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)) }
+        return isShortcut && beforeKeyboard(event)
     }
 
     private val keyboard get() = context.getSystemService(InputMethodManager::class.java)

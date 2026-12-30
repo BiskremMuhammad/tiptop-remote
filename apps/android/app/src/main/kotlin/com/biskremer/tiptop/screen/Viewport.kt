@@ -52,6 +52,9 @@ class Viewport {
         moveTo(around.x - (around.x - old.left) * change, around.y - (around.y - old.top) * change)
     }
 
+    /** The next larger or smaller of the usual steps. */
+    fun step(larger: Boolean) = if (larger) STEPS.firstOrNull { it > zoom + 0.01f } ?: FURTHEST else STEPS.lastOrNull { it < zoom - 0.01f } ?: 1f
+
     fun moveBy(dx: Float, dy: Float) = frame.let { moveTo(it.left + dx, it.top + dy) }
 
     /** A place on this screen as a place on the other one, from 0 to 1. */
@@ -65,5 +68,8 @@ class Viewport {
         frame.let { left = it.left; top = it.top }
     }
 
-    companion object { const val FURTHEST = 5f }
+    companion object {
+        const val FURTHEST = 5f
+        val STEPS = listOf(1f, 1.25f, 1.5f, 2f, 3f, 4f, FURTHEST)
+    }
 }
