@@ -40,6 +40,8 @@ final class SessionControls {
         changed?()
         choiceChanged?(open || list)
     }
+    /// "Slow connection" hangs below the small controls, for a moment.
+    var saysSlow = false
     /// Whether the displays can be chosen now, so that their small pictures are wanted.
     @ObservationIgnored var choiceChanged: ((Bool) -> Void)?
     func open() { set(true, nil) }

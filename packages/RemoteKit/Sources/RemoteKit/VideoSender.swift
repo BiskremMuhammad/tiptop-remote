@@ -39,6 +39,8 @@ public final class VideoSender: @unchecked Sendable {
         var round = 0
         /// The next keyframe is one to wait for, and then its number.
         var isAwaited = false, awaited: UInt32?
+        /// In the encoder, and not sent yet.
+        var making: Set<UInt32> = []
     }
     private let turn = OSAllocatedUnfairLock(initialState: Turn())
     private var round = 0   // the same, for the queue
@@ -105,10 +107,19 @@ public final class VideoSender: @unchecked Sendable {
     public func show(_ display: DisplayID, width: Int, height: Int, image: CVPixelBuffer) throws {
         nonisolated(unsafe) let image = image
         try queue.sync {
-            encoder = try VideoEncoder(width: width, height: height, codec: encoder.codec)
+            let new = try VideoEncoder(width: width, height: height, codec: encoder.codec)
+            // An encoder ends only when all that is in it is made. That can take seconds, so nobody waits for it here.
+            let old = Unmanaged.passRetained(encoder)
+            encoder = new
+            DispatchQueue.global(qos: .utility).async { old.release() }
             self.display = display
             round += 1
-            turn.withLock { [round] in ($0.round, $0.isAwaited, $0.awaited) = (round, true, nil) }
+            let lost = turn.withLock { [round] turn in
+                defer { (turn.round, turn.isAwaited, turn.awaited, turn.making) = (round, true, nil, []) }
+                return turn.making
+            }
+            // They go nowhere any more, so they take no place from the new ones.
+            unconfirmed.subtract(lost)
             latest = image
             needsKeyframe = true
             sendLatest()
@@ -189,6 +200,7 @@ public final class VideoSender: @unchecked Sendable {
         sequence &+= 1
         let number = sequence, keyframe = needsKeyframe, round = round, display = display
         unconfirmed.insert(number)
+        turn.withLock { _ = $0.making.insert(number) }
         needsKeyframe = false
         encoder.aim(at: bits)
         do {
@@ -197,6 +209,7 @@ public final class VideoSender: @unchecked Sendable {
                 // In one piece, so that nothing of an older display comes in between.
                 let isSent = turn.withLock { [weak self] turn in
                     guard round == turn.round else { return false }
+                    turn.making.remove(number)
                     // Before it leaves, or its answer could be quicker.
                     if let version { self?.made(number, version) }
                     if output.isKeyframe {
@@ -216,6 +229,7 @@ public final class VideoSender: @unchecked Sendable {
     }
 
     private func dropped(_ number: UInt32, _ round: Int, keyframe: Bool, isRepeat: Bool) {
+        turn.withLock { _ = $0.making.remove(number) }
         queue.async { [self] in
             unconfirmed.remove(number)
             // Of a display that isn't shown any more.
