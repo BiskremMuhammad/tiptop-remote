@@ -99,7 +99,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         clipboard.stop()
         session.closing = null
         devices.unregisterInputDeviceListener(unplugged)
-        forgetHeld()
+        shortcuts.forget()
     }
 
     private val devices get() = context.getSystemService(InputManager::class.java)
@@ -107,13 +107,13 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     private val unplugged = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(id: Int) {}
         override fun onInputDeviceChanged(id: Int) {}
-        override fun onInputDeviceRemoved(id: Int) { forgetHeld(); keys.releaseAll() }
+        override fun onInputDeviceRemoved(id: Int) { shortcuts.forget(); keys.releaseAll() }
     }
 
     /** Nothing may stay down on the other computer when this window no longer hears about it. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) clipboard.send() else { forgetHeld(); keys.releaseAll() }
+        if (hasFocus) clipboard.send() else { shortcuts.forget(); keys.releaseAll() }
     }
 
     // MARK: Fingers
@@ -345,7 +345,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         set(value) {
             if (field == value) return
             field = value
-            if (!value) { removeCallbacks(holding); stopGliding(); forgetHeld(); gesture = Gesture.Finished; isPressedHere = false; keys.releaseAll(); hideKeyboard() }
+            if (!value) { removeCallbacks(holding); stopGliding(); shortcuts.forget(); gesture = Gesture.Finished; isPressedHere = false; keys.releaseAll(); hideKeyboard() }
             isFocusable = value
             isFocusableInTouchMode = value
             importantForAccessibility = if (value) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -362,7 +362,9 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         if (event.action == KeyEvent.ACTION_DOWN) {
             // So that copy here, then paste there, works.
             if (usage == Usages.V && event.repeatCount == 0) clipboard.send()
-            keys.press(usage, event.repeatCount > 0, event.isCapsLockOn)
+            // Shift goes past the on-screen keyboard and this key didn't: typed fast, Shift is up again before this one arrives.
+            if (event.isShiftPressed && Usages.modifier(usage) == 0 && keys.modifiers and Usages.modifier(Usages.SHIFT) == 0) keys.tap(usage, shift = true)
+            else keys.press(usage, event.repeatCount > 0, event.isCapsLockOn)
         } else if (event.action == KeyEvent.ACTION_UP) keys.release(usage)
         return true
     }
@@ -370,17 +372,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     /** Where shortcuts go before the on-screen keyboard sees them. Google’s keeps Alt to itself, with Shift too, and shows up. */
     var beforeKeyboard: (KeyEvent) -> Boolean = { false }
     private val shortcuts = ShortcutKeys { keys.altIsCommand() }
-    /** Shift went down before the shortcut began, and only the on-screen keyboard knows. The computer was told too, and is told when it goes up. */
-    private var lentShift = false
-    private fun forgetHeld() { shortcuts.forget(); lentShift = false }
-    override fun onKeyPreIme(code: Int, event: KeyEvent): Boolean {
-        val isDown = event.action == KeyEvent.ACTION_DOWN
-        val isShift = code == KeyEvent.KEYCODE_SHIFT_LEFT || code == KeyEvent.KEYCODE_SHIFT_RIGHT
-        val isShortcut = shortcuts.has(code, isDown, event.metaState)
-        if (isShortcut && isDown && !isShift && event.isShiftPressed && keys.modifiers and 1 == 0) lentShift = beforeKeyboard(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT))
-        else if (lentShift && isShift && !isDown) { lentShift = false; beforeKeyboard(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)) }
-        return isShortcut && beforeKeyboard(event)
-    }
+    override fun onKeyPreIme(code: Int, event: KeyEvent) = shortcuts.has(code, event.action == KeyEvent.ACTION_DOWN, event.metaState) && beforeKeyboard(event)
 
     private val keyboard get() = context.getSystemService(InputMethodManager::class.java)
 
