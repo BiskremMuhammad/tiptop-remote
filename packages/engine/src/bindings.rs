@@ -773,6 +773,7 @@ impl Session {
             down,
             clicks,
             modifiers,
+            display: None,
         });
     }
 
@@ -783,6 +784,7 @@ impl Session {
             dy,
             precise,
             modifiers,
+            display: None,
         });
     }
 

@@ -20,7 +20,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     readonly ClipboardSync clipboard;
     readonly DispatcherQueueTimer ticker;
     RemoteScreen? screen;
-    bool takesKeys = true, isAsked, hasControls, hasTips;
+    bool takesKeys = true, isAsked, hasControls, hasTips, hasMenu;
     readonly Slowness slowness = new();
     /// Of the newest answer, and when that came.
     TimeSpan? roundTrip;
@@ -124,13 +124,14 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     /// This PC asks something in front of the picture: its keys stay here, and nothing stays pressed there.
     public bool IsAsked { set { isAsked = value; TakeKeys(); } }
-    /// The same while Controls is open, and while the tips show. Each of the three may end while another goes on.
+    /// The same while Controls or a menu is open, and while the tips show. Each of them may end while another goes on.
     public bool HasControls { set { hasControls = value; TakeKeys(); } }
     public bool HasTips { set { hasTips = value; TakeKeys(); } }
+    public bool HasMenu { set { hasMenu = value; TakeKeys(); } }
 
     void TakeKeys()
     {
-        var on = !isAsked && !hasControls && !hasTips;
+        var on = !isAsked && !hasControls && !hasTips && !hasMenu;
         if (takesKeys == on) return;
         takesKeys = on;
         screen?.TakeKeys(on);
@@ -147,6 +148,9 @@ sealed class RemoteSession : Observable, ScreenEvents
     }
 
     public bool TouchIsMouse { get => settings.TouchIsMouse; set { if (settings.TouchIsMouse == value) return; settings.TouchIsMouse = value; settings.Save(); } }
+
+    public bool IsSmall => settings.SmallControls;
+    public double SmallPlace { get => settings.SmallControlsPlace; set { settings.SmallControlsPlace = value; settings.Save(); } }
 
     public bool AltIsCommand => settings.AltIsCommand;
     /// The same as in Settings, and at once.

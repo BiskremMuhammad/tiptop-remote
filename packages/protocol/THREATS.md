@@ -23,6 +23,8 @@ What this doesn't cover is a device of yours that somebody has taken over. If yo
 | 3. Helping someone | Not built. Off until it has its own design and review |
 | 4. A computer's wallpaper, and nothing else | A device on the list, without its owner. It can't lead to the other doors |
 
+A device that may open a computer sees every display that is on, not only the main one, also one that is connected while it is inside, such as an iPad or a TV. It can change between them, and nobody there is asked. Before opening it learns nothing about them, not even how many there are. Right after opening, what you type can go to a window on a display you don't see.
+
 ## Who might try
 
 ### Someone on the same network
@@ -77,6 +79,7 @@ What this doesn't cover is a device of yours that somebody has taken over. If yo
 | Know the phone's own passcode | **Not stopped.** The system accepts it in place of the biometric, as you decided. Remove a lost device from another one |
 | Walk up to a computer you opened from afar, after you left it | A Mac locks again if its screen was locked when you opened it, or at any moment while you were inside. **Not stopped** if it never was locked, while you are inside, for up to 20 seconds after a line broke, when Tiptop is killed there, or when the system doesn't take the lock: after 10 tries the screen stays open, when quitting after 5 seconds. **Not stopped** on Windows: a PC that is unlocked when you leave stays so. A locked one can't be unlocked through Tiptop at all |
 | Turn on hosting, add a device or change the PIN on an unlocked computer | Each asks for the owner |
+| Find out later what was typed or dictated on a phone or tablet | iPhone and iPad: only what is being written right now is kept, in memory. A typed word, at most 60 characters, is dropped when it ends, with the next key or click, with another keyboard, or after 30 seconds without typing. Dictated words, at most 2,000 characters, are dropped 10 seconds after the dictation, or after a minute of silence. Leaving, a card, the lock or another app in front drop everything at once, also what wasn’t sent. Nothing is logged. Dropped means that Tiptop no longer holds it, not that the memory is wiped. **Not stopped:** the keyboard belongs to the system or to another maker. It sees what is typed with it and may learn it, although correction and suggestions are off. Depending on language and settings Apple may get what is spoken |
 
 ### A device on your list that was taken over
 | Attack | What stops it |

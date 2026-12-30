@@ -80,6 +80,7 @@ struct SessionView: View {
         .task(id: [isThere && !isCovered, isMouse, controls.isOpen, isTyping, sends]) { if isThere, !isCovered, !isTyping, !sends, !session.isOver { controls.showOnce(isMouse ? .mouse : .touch) } }
         .onAppear {
             hasKeyboard = GCKeyboard.coalesced != nil
+            session.screen.keyboardWent = { setTyping(false) }
             controls.shortcuts = { [session, controls, sends = $sends, isMouse = $isMouse] in
                 Tile.shortcuts(session) { sends.wrappedValue = true } + [
                     Shortcut(letter: "M", words: "Touch or mouse") { isMouse.wrappedValue.toggle() },

@@ -12,6 +12,8 @@ final class RemoteScreenView: UIView {
     private let video = AVSampleBufferDisplayLayer()
     private let typing = TypingView()
     private var wantsTyping = false
+    /// It closed by itself.
+    var keyboardWent: (() -> Void)?
     private let controls: SessionControls
     private let shortcuts: Shortcuts
     /// The left Option. What the system says beside a key doesn't tell left from right.
@@ -54,6 +56,7 @@ final class RemoteScreenView: UIView {
         layer.addSublayer(video)
         layer.addSublayer(arrow)
         typing.keys = keys
+        keys.interrupts = { [weak self] in self?.typing.interrupt() }
         addSubview(typing)
         addMouse()
         isAccessibilityElement = true
@@ -72,12 +75,14 @@ final class RemoteScreenView: UIView {
         shortcuts.forget()
         NotificationCenter.default.removeObserver(self)
         letGoOfAll()
+        keyboardWent = nil
     }
 
     private func letGoOfAll() {
         stopGliding()
         stopPushing()
         holding?.invalidate()
+        typing.forget()
         buttons.forget()
         keys.releaseAll()
         // The list stays only as long as the screen hears of its key.
@@ -87,7 +92,7 @@ final class RemoteScreenView: UIView {
         resignFirstResponder()
     }
 
-    @objc private func lookedAway() { shortcuts.forget(); isLeftDown = false; buttons.forget(); keys.releaseAll() }
+    @objc private func lookedAway() { shortcuts.forget(); isLeftDown = false; if typing.leave() { keyboardWent?() }; buttons.forget(); keys.releaseAll() }
 
     // MARK: The picture
 
@@ -437,6 +442,7 @@ final class RemoteScreenView: UIView {
         guard buttons.passes(button, down: down, isCovered: cover != .none) else { return }
         if down { shortcuts.clicked() }
         focus = viewport.fraction(place)
+        if down { typing.interrupt() }
         try? channel.send(.button, json: Button(x: focus.x, y: focus.y, button: button, down: down, clicks: max(1, clicks), modifiers: keys.modifiers))
         if !down { keys.letGo() }
     }
@@ -489,7 +495,12 @@ final class RemoteScreenView: UIView {
     }
 
     /// Shows or hides the on-screen keyboard.
-    func setTyping(_ on: Bool) { wantsTyping = on; takeKeys() }
+    func setTyping(_ on: Bool) {
+        // What was said is still meant for the other computer.
+        if !on, cover == .none { typing.interrupt() }
+        wantsTyping = on
+        takeKeys()
+    }
 
     /// `flags`: as the system has them with a key. They don't tell left from right.
     private func now(_ flags: UIKeyModifierFlags?) -> OwnKey.Now {
@@ -582,39 +593,6 @@ final class RemoteScreenView: UIView {
         clipboard?.send(text)
         keys.paste()
     }
-}
-
-/// Brings up the on-screen keyboard. Nothing typed is kept, corrected or suggested.
-private final class TypingView: UIView, UIKeyInput, ClosesKeyboard {
-    weak var keys: KeySender?
-    /// The screen gets the keys back, for a connected keyboard.
-    func closeKeyboard() { superview?.becomeFirstResponder() }
-
-    override var canBecomeFirstResponder: Bool { true }
-    let hasText = true   // so the delete key always works
-    func insertText(_ text: String) { keys?.type(text) }
-    func deleteBackward() { keys?.tap(0x2A) }
-
-    var keyboardType = UIKeyboardType.default   // every language
-    var autocorrectionType = UITextAutocorrectionType.no
-    var autocapitalizationType = UITextAutocapitalizationType.none
-    var spellCheckingType = UITextSpellCheckingType.no
-    var smartQuotesType = UITextSmartQuotesType.no
-    var smartDashesType = UITextSmartDashesType.no
-    var smartInsertDeleteType = UITextSmartInsertDeleteType.no
-    var inlinePredictionType = UITextInlinePredictionType.no
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        inputAssistantItem.leadingBarButtonGroups = []
-        inputAssistantItem.trailingBarButtonGroups = []
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    // A connected keyboard sends keys, not text.
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) { next?.pressesBegan(presses, with: event) }
-    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { next?.pressesEnded(presses, with: event) }
-    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { next?.pressesCancelled(presses, with: event) }
 }
 
 struct RemoteScreen: UIViewRepresentable {

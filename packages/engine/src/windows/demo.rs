@@ -257,6 +257,7 @@ pub fn demo_press(window: i64, x: f64, y: f64) -> bool {
         down,
         clicks: 1,
         modifiers: modifier::CONTROL,
+        display: None,
     };
     let mut is_in_front = true;
     let mut act = |act: &dyn Fn(&mut super::input::Injector)| {
@@ -272,7 +273,13 @@ pub fn demo_press(window: i64, x: f64, y: f64) -> bool {
     act(&|hands| hands.key(key(0xE2, false, 0)));
     act(&|hands| hands.key(key(0xE3, true, modifier::COMMAND)));
     act(&|hands| hands.key(key(0xE3, false, 0)));
-    act(&|hands| hands.pointer(Pointer { x, y }));
+    act(&|hands| {
+        hands.pointer(Pointer {
+            x,
+            y,
+            display: None,
+        })
+    });
     act(&|hands| hands.key(key(0xE0, true, modifier::CONTROL)));
     act(&|hands| hands.button(click(true)));
     act(&|hands| hands.button(click(false)));
@@ -283,6 +290,7 @@ pub fn demo_press(window: i64, x: f64, y: f64) -> bool {
             dy: -3.0,
             precise: false,
             modifiers: 0,
+            display: None,
         })
     });
     // Stopped halfway, something may still be held.

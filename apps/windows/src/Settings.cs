@@ -14,6 +14,9 @@ sealed class Settings
     public bool HomeIsList { get; set; }
     public bool ShareClipboard { get; set; } = true;
     public bool AltIsCommand { get; set; }
+    /// One round button instead of the bar over an open computer, and where it stands: 0 at the left end of the top edge, 1 at the right one.
+    public bool SmallControls { get; set; }
+    public double SmallControlsPlace { get; set; } = 0.5;
     /// A finger on another computer's picture moves a pointer, instead of being on what it means.
     public bool TouchIsMouse { get; set; }
     /// Closed these tips once. Until then they come over the first picture, those about fingers with the first finger.

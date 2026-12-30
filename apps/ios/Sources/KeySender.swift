@@ -11,6 +11,8 @@ final class KeySender {
     private(set) var held: [UInt16] = []
     /// Something lies over the picture. Nothing goes to the other computer then, whoever asks for it.
     @ObservationIgnored var isCovered = false
+    /// Before a key that doesn't come from the on-screen keyboard's text.
+    @ObservationIgnored var interrupts: (() -> Void)?
     @ObservationIgnored private let channel: SecureChannel
     /// What is down on a connected keyboard.
     @ObservationIgnored private var down: [UInt16] = []
@@ -32,6 +34,7 @@ final class KeySender {
     func press(_ key: UInt16, capsLock: Bool? = nil) {
         guard !isCovered else { return }
         IdleClose.touched()
+        interrupts?()
         if let capsLock { hasCapsLock = capsLock }
         if key == Self.capsLock { send(key, down: true); send(key, down: false); return }
         let usage = KeySwap.isOn ? KeySwap.swap(key) : key
@@ -68,6 +71,7 @@ final class KeySender {
     func tap(_ usage: UInt16, shift: Bool = false) {
         guard !isCovered else { return }
         IdleClose.touched()
+        interrupts?()
         if shift { held.append(Self.shift); send(Self.shift, down: true) }
         send(usage, down: true)
         send(usage, down: false)
@@ -97,6 +101,7 @@ final class KeySender {
     func toggle(_ usage: UInt16) {
         guard !isCovered else { return }
         IdleClose.touched()
+        interrupts?()
         if held.contains(usage) { held.removeAll { $0 == usage }; send(usage, down: false) }
         else { held.append(usage); send(usage, down: true) }
     }

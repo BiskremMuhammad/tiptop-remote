@@ -89,7 +89,7 @@ sealed partial class SessionControls : Grid
         };
         var leave = Ui.Primary("Leave", session.Leave).With(across: HorizontalAlignment.Stretch);
         SetRow(leave, 1);
-        var inside = new Grid { Children = { above, leave } };
+        var inside = new Grid { Children = { Ui.Fades(above), leave } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
@@ -134,6 +134,8 @@ sealed partial class SessionControls : Grid
     /// False once it is on its way out, and the keyboard may leave.
     public bool IsOpen = true;
     double right;
+    /// It hangs below the round button, whose middle is here. Nothing: below its icon in the bar.
+    public double? Below;
 
     /// `captions`: how much of the bar is Windows' own.
     public void Place(double captions)
@@ -145,7 +147,8 @@ sealed partial class SessionControls : Grid
 
     void Fit()
     {
-        place.Margin = new Thickness(0, Top, right, 0);
+        if (Below is { } middle) (place.HorizontalAlignment, place.Margin) = (HorizontalAlignment.Left, new Thickness(TopEdge.Below(middle, place.Width, ActualWidth), Top, 0, 0));
+        else place.Margin = new Thickness(0, Top, right, 0);
         panel.MaxHeight = Math.Max(ActualHeight - Top - Around, 160);
     }
 

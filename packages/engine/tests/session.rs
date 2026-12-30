@@ -155,6 +155,7 @@ fn config() -> VideoConfig {
         width: 640,
         height: 360,
         parameter_sets: vec![vec![1], vec![2, 2], vec![3]],
+        display: None,
     }
 }
 
@@ -277,12 +278,14 @@ async fn a_whole_session() {
         down: true,
         clicks: 2,
         modifiers: modifier::SHIFT,
+        display: None,
     });
     viewer.scroll(Scroll {
         dx: -1.5,
         dy: 2.0,
         precise: true,
         modifiers: 0,
+        display: None,
     });
     viewer.key(Key {
         usage: 4,
@@ -299,9 +302,9 @@ async fn a_whole_session() {
     assert_eq!(
         *typed.lock().unwrap(),
         [
-            "Pointer { x: 0.25, y: 1.0 }",
-            "Button { x: 1.0, y: 0.5, button: 1, down: true, clicks: 2, modifiers: 1 }",
-            "Scroll { dx: -1.5, dy: 2.0, precise: true, modifiers: 0 }",
+            "Pointer { x: 0.25, y: 1.0, display: None }",
+            "Button { x: 1.0, y: 0.5, button: 1, down: true, clicks: 2, modifiers: 1, display: None }",
+            "Scroll { dx: -1.5, dy: 2.0, precise: true, modifiers: 0, display: None }",
             "Key { usage: 4, down: true, is_repeat: false, modifiers: 8 }",
             "typed é مرحبا 👩‍👩‍👧",
             "release all",
@@ -1208,6 +1211,45 @@ async fn malformed_video_ends_the_session() {
         );
         while soon(heard.recv()).await.unwrap() != Event::Ended {}
     }
+}
+
+/// A newer computer may send its list of displays, and a newer viewer may ask for one. Neither ends a session with this version.
+#[tokio::test]
+async fn displays_are_skipped_by_who_offers_no_choice() {
+    let list = br#"{"displays":[{"id":1,"x":0,"y":0,"width":640,"height":360}]}"#;
+    let (viewer, host) = opened(1 << 20).await;
+    let viewer = ViewerSession::start(viewer, Events::new().0);
+    let host = host.into_channel();
+    for payload in [&list[..], b"{}", b""] {
+        host.sender.send(MessageType::Displays, payload).unwrap();
+    }
+    let shown = VideoConfig {
+        display: Some(1),
+        ..config()
+    };
+    host.sender
+        .send_json(MessageType::VideoConfig, &shown)
+        .unwrap();
+    let picture = [0, 0, 0, 0, 1, 0, 0, 0, 1, 7];
+    host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    assert_eq!(picture.config, Some(shown));
+
+    let (viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let (inputs, video) = (Inputs::default(), studio.video.clone());
+    let typed = inputs.0.clone();
+    tokio::spawn(async move { host.run(&video, &mut { inputs }).await });
+    let viewer = viewer.into_channel();
+    for payload in [&br#"{"id":1}"#[..], b"{}", b""] {
+        (viewer.sender.send(MessageType::ShowDisplay, payload)).unwrap();
+    }
+    let pointer = br#"{"x":0.5,"y":2,"display":1}"#;
+    viewer.sender.send(MessageType::Pointer, pointer).unwrap();
+    until(|| typed.lock().unwrap().len() == 1).await;
+    let there = "Pointer { x: 0.5, y: 1.0, display: Some(1) }";
+    assert_eq!(*typed.lock().unwrap(), [there]);
 }
 
 /// A host that ignores the window can't fill the viewer's memory.
