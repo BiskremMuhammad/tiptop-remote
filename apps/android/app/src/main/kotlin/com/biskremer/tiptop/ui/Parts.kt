@@ -62,10 +62,12 @@ import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -246,13 +248,13 @@ fun Panel(title: String = "", content: @Composable ColumnScope.() -> Unit) = Col
 fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.colors.line))
 
 @Composable
-fun SettingRow(title: String, note: String = "", control: @Composable () -> Unit = {}) = Row(
+fun SettingRow(title: String, note: String = "", noteColor: Color = Theme.colors.soft, isSaid: Boolean = false, control: @Composable () -> Unit = {}) = Row(
     Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 4.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
 ) {
     // 12 from the lines, also when the words need more room. The control may come nearer: what one can press there is larger than what one sees.
     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
         Text(title, weight = FontWeight.Medium)
-        if (note.isNotEmpty()) Text(note, size = Theme.small, color = Theme.colors.soft)
+        if (note.isNotEmpty()) Text(note, if (isSaid) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier, size = Theme.small, color = noteColor)
     }
     control()
 }

@@ -1,12 +1,17 @@
 package com.biskremer.tiptop.ui
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,11 +50,12 @@ import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.BuildConfig
 import com.biskremer.tiptop.R
 import com.biskremer.tiptop.TiptopLink
+import com.biskremer.tiptop.Updates
 import com.biskremer.tiptop.account.SignIn
 
-/** Which version this is, and where to turn. The store brings updates, so nothing here looks for them. */
+/** Which version this is, and where to turn. `updates`: null for a copy that no store brings a newer one for. */
 @Composable
-internal fun HelpView(licences: () -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
+internal fun HelpView(updates: Updates?, licences: () -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     val activity = LocalActivity.current
     var hasNoBrowser by remember { mutableStateOf(false) }
     fun open(page: String, mayBeApp: Boolean = false) { hasNoBrowser = activity != null && !SignIn.showsPage(activity, page, mayBeApp) }
@@ -60,7 +66,7 @@ internal fun HelpView(licences: () -> Unit, done: () -> Unit) = Backdrop(Modifie
                 Text("Tiptop Remote", Modifier.padding(top = 16.dp).semantics { heading() }, size = Theme.heading, weight = FontWeight.SemiBold, align = TextAlign.Center)
                 Text("Your desktops at your fingertips", Modifier.padding(top = 4.dp), size = Theme.small, color = Theme.colors.soft, align = TextAlign.Center)
             }
-            Panel { HelpRow("Version ${BuildConfig.VERSION_NAME}") }
+            Panel { if (updates == null) HelpRow("Version ${BuildConfig.VERSION_NAME}") else VersionRow(updates) }
             Panel {
                 HelpLink("Contact support", "WhatsApp", "Opens WhatsApp") { open(TiptopLink.SUPPORT, mayBeApp = true) }
                 Line()
@@ -89,6 +95,30 @@ private fun HelpRow(title: String, modifier: Modifier = Modifier, end: @Composab
     end()
 }
 
+/** The newest one that is known, or how the look for it went. */
+@Composable
+private fun VersionRow(updates: Updates) = BoxWithConstraints {
+    // With large letters the button takes two lines, before the version has to break in the middle of a word.
+    val half = Modifier.widthIn(max = maxWidth / 2)
+    val newer = updates.newer
+    val note = when (updates.note) {
+        Updates.Note.NoInternet -> "No internet"
+        Updates.Note.Failed -> "The update didn’t work"
+        Updates.Note.Checking if newer == null -> "Checking…"
+        Updates.Note.UpToDate if newer == null -> "Up to date"
+        else -> newer?.let { "$it is here" }
+    }
+    val isProblem = updates.note == Updates.Note.NoInternet || updates.note == Updates.Note.Failed
+    SettingRow("Version ${BuildConfig.VERSION_NAME}", note.orEmpty(), if (isProblem) Theme.colors.accent else Theme.colors.soft, isSaid = true) {
+        when {
+            isProblem -> LinkButton("Try again", half, action = updates::tryAgain)
+            newer != null -> LinkButton("Update", half, action = updates::open)
+            updates.note == Updates.Note.Checking -> Busy()
+            else -> LinkButton("Check for updates", half, action = updates::check)
+        }
+    }
+}
+
 @Composable
 private fun EndWords(words: String) = Text(words, size = Theme.small, color = Theme.colors.soft)
 
@@ -107,7 +137,10 @@ private fun HelpLink(title: String, end: String = "", leads: String? = null, nam
 // MARK: The way in
 
 @Composable
-internal fun HelpButton(action: () -> Unit) = Box(Modifier.size(48.dp).tap(CircleShape, label = "Help", action = action), Alignment.Center) { Icon(Icon.Help, 20.dp, Theme.colors.soft) }
+internal fun HelpButton(hasUpdate: Boolean, action: () -> Unit) = Box(Modifier.size(48.dp).tap(CircleShape, label = if (hasUpdate) "Help, update waiting" else "Help", action = action), Alignment.Center) {
+    Icon(Icon.Help, 20.dp, Theme.colors.soft)
+    AnimatedVisibility(hasUpdate, Modifier.align(Alignment.TopEnd).padding(8.dp), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { Dot(Modifier) }
+}
 
 /** Whether light or dark still has room in the top row. It leaves first, because Settings has it too. All in the same measure. */
 internal fun fitsTheme(room: Float, words: List<Float>, icons: Int, icon: Float) = words.sum() + (icons + 1) * icon <= room

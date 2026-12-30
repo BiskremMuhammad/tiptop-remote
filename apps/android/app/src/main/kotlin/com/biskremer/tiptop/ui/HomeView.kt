@@ -263,7 +263,7 @@ internal class MainAction(val name: String, val isOn: Boolean, val isSignIn: Boo
 
 /** One computer centre stage, its name and one button. Swipe for the next one. `welcome`: the first page of all, instead of the computers. */
 @Composable
-internal fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: DeviceArt, wallpapers: RealWallpapers, page: Page, isBlocked: Boolean, welcome: SigningIn?, askForNetwork: () -> Unit, sendLink: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
+internal fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: DeviceArt, wallpapers: RealWallpapers, page: Page, isBlocked: Boolean, hasUpdate: Boolean, welcome: SigningIn?, askForNetwork: () -> Unit, sendLink: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val still = remember { Global.getFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
@@ -586,7 +586,7 @@ internal fun HomeView(viewer: ViewerService, settings: Settings, account: Accoun
                 val words = listOfNotNull("Change look".takeIf { device != null && !isList }, "Settings")
                 if (hasList) HomeStyleButton(settings)
                 if (welcome != null || themeFits(rowRoom, words, if (hasList) 2 else 1)) ThemeSwitch(settings)
-                if (welcome == null) HelpButton { go(Page.Help) }
+                if (welcome == null) HelpButton(hasUpdate) { go(Page.Help) }
             }
             if (welcome != null) QuietButton("Not now") { welcome.stop(); settings.skippedWelcome = true } else QuietButton("Settings") { go(Page.Settings) }
         }
