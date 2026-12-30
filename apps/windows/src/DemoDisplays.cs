@@ -190,8 +190,6 @@ static partial class Demo
         await Picture(window, "small-displays-touch-" + look);
         await Touch(window, [(0, at + 20, 46), (0.06, at + 20, 46)]);
         await Task.Delay(700);
-        Log($"{at:0.0} was the middle, now {Pill().Middle:0.0}, tips {Find<SessionTips>(window).Any()}, front {Ui.InFront}, picture takes presses {view.IsHitTestVisible}");
-        if (!Find<SessionControls>(window).Any()) await Picture(window, "small-displays-why-" + look);
         Must(Find<SessionControls>(window).Any() && !Heard().Contains(" down "), "and beside the right sign it opens Controls");
         Press(window, "Tips");
         await Task.Delay(700);

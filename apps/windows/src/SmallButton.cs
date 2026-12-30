@@ -39,8 +39,8 @@ sealed partial class SmallButton : Grid
         (this.place, this.keep) = (place, keep);
         under = Ui.Lift(new Border(), down: 8, blur: 36);
         // Without round corners of its own: those would cut off the dot and the shadow.
-        controls = Ui.Bare(new Handle(this), new Grid { Children = { sign, dot } }, () => { if (!wasDrag) pressed(); }, 0);
-        next = Ui.Bare(nextSign, () => { if (!wasDrag) further(); }, 0).Named("Next display");
+        controls = Ui.Bare(new Handle(this), new Grid { Children = { sign, dot } }, () => { if (!wasDrag && !isBeside) pressed(); }, 0);
+        next = Ui.Bare(nextSign, () => { if (!wasDrag && !isBeside) further(); }, 0).Named("Next display");
         (controls.HorizontalContentAlignment, controls.VerticalContentAlignment, controls.HorizontalAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch, HorizontalAlignment.Right);
         (next.HorizontalAlignment, next.Visibility) = (HorizontalAlignment.Left, Visibility.Collapsed);
         foreach (var part in (UIElement[])[under, circle, next, controls]) Children.Add(part);
@@ -62,8 +62,11 @@ sealed partial class SmallButton : Grid
         // The buttons keep these for themselves.
         AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
-            isBeside = false;
-            press = new(e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch ? TopEdge.StillToTouch : TopEdge.StillWithMouse);
+            var isFinger = e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch;
+            var at = e.GetCurrentPoint(this).Position;
+            // Windows gives a finger a little below it to the button too, and that calls it no click when it lifts out there.
+            (isBeside, startsLeft) = (isFinger && (at.X < 0 || at.X > Wide || at.Y < 0 || at.Y > Size), at.X < Wide / 2);
+            press = new(isFinger ? TopEdge.StillToTouch : TopEdge.StillWithMouse);
             start = e.GetCurrentPoint(null).Position;
         }), true);
         AddHandler(PointerMovedEvent, new PointerEventHandler((_, e) =>
@@ -80,21 +83,12 @@ sealed partial class SmallButton : Grid
         AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) =>
         {
             var act = isBeside && press is { IsDrag: false } ? hasNext && startsLeft ? further : pressed : null;
-#if DEMO
-            Demo.Note($"button let go: beside {isBeside}, left {startsLeft}, held {press != null}, drag {press?.IsDrag}");
-#endif
             LetGo();
             act?.Invoke();
         }), true);
-        AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) =>
-        {
-#if DEMO
-            Demo.Note($"button lost the finger or mouse: held {press != null}");
-#endif
-            LetGo();
-        }), true);
+        AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => LetGo()), true);
         // Taken away by Windows: back to where it was.
-        AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => { (press, dragged, wasDrag) = (null, 0, false); Stand(); }), true);
+        AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => { (press, dragged, wasDrag, isBeside) = (null, 0, false, false); Stand(); }), true);
         Look(byFinger: false, onTips: false, hasFiles: false);
     }
 
@@ -135,9 +129,6 @@ sealed partial class SmallButton : Grid
     {
         var at = e.GetCurrentPoint(this).Position;
         var more = (ForFinger - Size) / 2;
-#if DEMO
-        Demo.Note($"finger near the button: {at.X:0.0}, {at.Y:0.0} of {Wide} x {Size}, {Visibility}, held {press != null}");
-#endif
         if (Visibility != Visibility.Visible || press != null || at.X < -more || at.X > Wide + more || at.Y < -more || at.Y > Size + more || !CapturePointer(e.Pointer)) return false;
         (isBeside, startsLeft, press, start) = (true, at.X < Wide / 2, new(TopEdge.StillToTouch), e.GetCurrentPoint(null).Position);
         return true;
@@ -149,7 +140,7 @@ sealed partial class SmallButton : Grid
     void LetGo()
     {
         var isDrag = press is { IsDrag: true };
-        (press, dragged) = (null, 0);
+        (press, dragged, isBeside) = (null, 0, false);
         // The button may hear of it only after this.
         if (wasDrag) DispatcherQueue.TryEnqueue(() => wasDrag = false);
         if (!isDrag) return;
