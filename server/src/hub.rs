@@ -1,4 +1,5 @@
 //! Who is connected right now. All of it is in memory: after a restart devices connect again.
+use crate::store::{WAITING_BY_ADDRESS, WAITING_PER_ACCOUNT};
 use axum::extract::ws::WebSocket;
 use std::{
     collections::HashMap,
@@ -19,8 +20,24 @@ const CALLS_AT_ONCE: usize = 8;
 const RELAYS_PER_ACCOUNT: usize = 4;
 /// With those that were told to end, which takes a few seconds.
 const RELAYS_WITH_ENDING: usize = 2 * RELAYS_PER_ACCOUNT;
-/// Connections of devices that signed in but aren't on the list.
-const WAITING_PER_ACCOUNT: usize = 16;
+
+/// Whose place a live connection takes. Those that wait have as many as in the database, each kind its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Listed,
+    Waiting,
+    WaitingByAddress,
+}
+
+impl Place {
+    fn most(self) -> Option<usize> {
+        match self {
+            Place::Listed => None,
+            Place::Waiting => Some(WAITING_PER_ACCOUNT as usize),
+            Place::WaitingByAddress => Some(WAITING_BY_ADDRESS as usize),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Hub(Mutex<HashMap<Id, Room>>);
@@ -35,6 +52,8 @@ struct Room {
 struct Live {
     /// Tells this connection from an older one of the same device.
     connection: Arc<Outbox>,
+    /// When it connected.
+    place: Place,
     /// On the list. Others only hear about their own join.
     active: bool,
     hosting: bool,
@@ -138,12 +157,13 @@ impl Hub {
     }
 
     /// Puts a device online. An older connection of the same device ends: it is usually a dead one.
-    /// Refuses when too many devices that aren't `listed` are connected already.
-    pub fn connect(&self, account: Id, device: Id, listed: bool) -> Option<(Arc<Outbox>, Closed)> {
+    /// Refuses when all places of its kind are taken.
+    pub fn connect(&self, account: Id, device: Id, place: Place) -> Option<(Arc<Outbox>, Closed)> {
         let (close, closed) = watch::channel(None);
         let connection = Arc::new(Outbox::default());
         let live = Live {
             connection: connection.clone(),
+            place,
             active: false,
             hosting: false,
             close,
@@ -152,8 +172,8 @@ impl Hub {
             let others = room
                 .live
                 .iter()
-                .filter(|(id, live)| !live.active && **id != device);
-            if !listed && others.count() >= WAITING_PER_ACCOUNT {
+                .filter(|(id, live)| live.place == place && !live.active && **id != device);
+            if place.most().is_some_and(|most| others.count() >= most) {
                 return None;
             }
             Some(room.live.insert(device, live))
