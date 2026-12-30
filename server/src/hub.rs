@@ -169,10 +169,13 @@ impl Hub {
             close,
         };
         let older = self.change(account, |room| {
-            let others = room
-                .live
-                .iter()
-                .filter(|(id, live)| live.place == place && !live.active && **id != device);
+            // Those that were told to end are gone in a moment, and one of them may have made room for this device.
+            let others = room.live.iter().filter(|(id, live)| {
+                live.place == place
+                    && !live.active
+                    && **id != device
+                    && live.close.borrow().is_none()
+            });
             if place.most().is_some_and(|most| others.count() >= most) {
                 return None;
             }
