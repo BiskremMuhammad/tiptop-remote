@@ -206,6 +206,9 @@ impl SessionEvents for Quiet {
     fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
         Ok(())
     }
+    fn displays(&self, _: Vec<Display>) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
         Ok(())
     }
@@ -234,6 +237,7 @@ impl Encoder for Numbers {
             width: 640,
             height: 360,
             parameter_sets: vec![vec![1], vec![2], vec![3]],
+            display: None,
         };
         Some(EncodedPicture {
             is_keyframe: keyframe,

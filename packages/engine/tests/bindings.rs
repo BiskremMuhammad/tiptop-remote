@@ -23,6 +23,9 @@ impl SessionEvents for Log {
     fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
         Ok(())
     }
+    fn displays(&self, _: Vec<Display>) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
         Ok(())
     }
@@ -116,6 +119,7 @@ async fn an_app_pairs_watches_and_leaves() {
         width: 64,
         height: 32,
         parameter_sets: vec![vec![1], vec![2]],
+        display: None,
     };
     host.sender
         .send_json(MessageType::VideoConfig, &config)

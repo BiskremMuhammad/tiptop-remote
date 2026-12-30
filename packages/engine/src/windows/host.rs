@@ -408,6 +408,9 @@ mod tests {
         fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
             Ok(())
         }
+        fn displays(&self, _: Vec<crate::Display>) -> Result<(), PlatformError> {
+            Ok(())
+        }
         fn files_moved(&self, _: crate::FileProgress) -> Result<(), PlatformError> {
             Ok(())
         }

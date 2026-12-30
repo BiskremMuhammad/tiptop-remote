@@ -1,7 +1,7 @@
 //! Wire messages. The byte values and JSON names are shared by every platform: change them only together with
 //! `packages/protocol/PROTOCOL.md` and `Messages.swift`.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     b64,
@@ -34,7 +34,7 @@ message_types! {
     HostAuth = 1, PairRequest = 2, PairConfirm = 3, Unlock = 4, Accepted = 5, Denied = 6,
     PinRequest = 7, PinChallenge = 8, PinProof = 9, PinWrong = 10,
     VideoConfig = 16, VideoFrame = 17, VideoAck = 18, KeyframeRequest = 19, VideoRequest = 20,
-    NoPicture = 21,
+    NoPicture = 21, Displays = 22, ShowDisplay = 23,
     Pointer = 32, Button = 33, Scroll = 34, Key = 35, ReleaseAll = 36, Clipboard = 37,
     Text = 38,
     Ping = 48, Pong = 49,
@@ -197,6 +197,13 @@ pub struct VideoConfig {
     /// VPS (only for `hevc`), SPS, PPS, without start codes.
     #[serde(with = "b64::list")]
     pub parameter_sets: Vec<Vec<u8>>,
+    /// The [`Display`] that the pictures from here on show.
+    #[serde(
+        default,
+        deserialize_with = "display_id::given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -221,11 +228,92 @@ impl NoPicture {
     pub const FAILED: &str = "failed";
 }
 
-/// Positions are fractions of the shared display, origin top left.
+/// One display of the host. `id` means something only in this session. The place is seen from the main one's top left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct Display {
+    #[serde(deserialize_with = "display_id::read")]
+    pub id: u32,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// All displays that are on, the main one first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Displays {
+    pub displays: Vec<Display>,
+}
+
+impl Displays {
+    pub const MOST: usize = 16;
+    pub const LIMIT: usize = 4096;
+    const FARTHEST: u32 = 1_000_000;
+
+    /// `None`: ignore it, and keep the list from before.
+    pub fn read(payload: &[u8]) -> Option<Self> {
+        let list: Self = small(payload, Self::LIMIT)?;
+        let place = |at: i32| at.unsigned_abs() <= Self::FARTHEST;
+        let side = |long: u32| (1..=Self::FARTHEST).contains(&long);
+        let all = &list.displays;
+        let is_good = (1..=Self::MOST).contains(&all.len())
+            && all.iter().enumerate().all(|(at, one)| {
+                (place(one.x) && place(one.y) && side(one.width) && side(one.height))
+                    && all[..at].iter().all(|other| other.id != one.id)
+            });
+        is_good.then_some(list)
+    }
+}
+
+/// The viewer wants to see this one of [`Displays`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShowDisplay {
+    #[serde(deserialize_with = "display_id::read")]
+    pub id: u32,
+}
+
+impl ShowDisplay {
+    pub const LIMIT: usize = 4096;
+
+    /// `None`: ignore it.
+    pub fn read(payload: &[u8]) -> Option<Self> {
+        small(payload, Self::LIMIT)
+    }
+}
+
+/// Looks at the size first.
+fn small<T: DeserializeOwned>(payload: &[u8], limit: usize) -> Option<T> {
+    (payload.len() <= limit).then(|| serde_json::from_slice(payload).ok())?
+}
+
+/// From 1 to the largest `u32`.
+mod display_id {
+    use std::num::NonZeroU32;
+
+    use serde::{Deserialize, Deserializer};
+
+    pub fn read<'de, D: Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
+        NonZeroU32::deserialize(from).map(NonZeroU32::get)
+    }
+
+    /// One that is there but can't be read, also `null`, never counts as missing.
+    pub fn given<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+        read(from).map(Some)
+    }
+}
+
+/// Positions are fractions of `display`, origin top left. It is the one in the picture that the person sees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Pointer {
     pub x: f64,
     pub y: f64,
+    #[serde(
+        default,
+        deserialize_with = "display_id::given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display: Option<u32>,
 }
 
 /// `button`: 0 left, 1 right, 2 middle, then extra buttons. `modifiers`: see [`modifier`].
@@ -237,6 +325,12 @@ pub struct Button {
     pub down: bool,
     pub clicks: u32,
     pub modifiers: u8,
+    #[serde(
+        default,
+        deserialize_with = "display_id::given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display: Option<u32>,
 }
 
 /// `precise`: pixels, else lines.
@@ -246,6 +340,12 @@ pub struct Scroll {
     pub dy: f64,
     pub precise: bool,
     pub modifiers: u8,
+    #[serde(
+        default,
+        deserialize_with = "display_id::given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display: Option<u32>,
 }
 
 /// `usage` is a USB HID keyboard-page usage, so every platform means the same physical key.
@@ -351,7 +451,47 @@ pub struct FileStop {
 
 #[cfg(test)]
 mod tests {
-    use super::Text;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// `packages/protocol/vectors/displays-v1.json`, which Swift reads too.
+    #[test]
+    fn displays_are_read_as_everywhere() {
+        fn again<T: DeserializeOwned + Serialize>(payload: &[u8]) -> Option<Value> {
+            let message: T = serde_json::from_slice(payload).ok()?;
+            Some(json!(message))
+        }
+        let list = |payload: &[u8]| Displays::read(payload).map(|list| json!(list));
+        let choice = |payload: &[u8]| ShowDisplay::read(payload).map(|choice| json!(choice));
+        let text = include_str!("../../protocol/vectors/displays-v1.json");
+        let all: Value = serde_json::from_str(text).unwrap();
+        let check =
+            |group: &str, kind: &str, count, read: &dyn Fn(&Value, &[u8]) -> Option<Value>| {
+                let examples = all[group][kind].as_array().unwrap();
+                assert_eq!(examples.len(), count, "{group} {kind}");
+                for example in examples {
+                    let said = read(example, example["message"].as_str().unwrap().as_bytes());
+                    // Whole numbers may be written as 1 or 1.0.
+                    let plain = |value: &Value| value.to_string().replace(".0", "");
+                    let should = example.get("says").map(plain);
+                    assert_eq!(said.as_ref().map(plain), should, "{}", example["name"]);
+                }
+            };
+        check("lists", "good", 6, &|_, payload| list(payload));
+        check("lists", "ignored", 33, &|_, payload| list(payload));
+        check("choices", "good", 4, &|_, payload| choice(payload));
+        check("choices", "ignored", 11, &|_, payload| choice(payload));
+        let message = |example: &Value, payload: &[u8]| match example["type"].as_u64() {
+            Some(16) => again::<VideoConfig>(payload),
+            Some(32) => again::<Pointer>(payload),
+            Some(33) => again::<Button>(payload),
+            Some(34) => again::<Scroll>(payload),
+            _ => panic!("{example}"),
+        };
+        check("messages", "good", 12, &message);
+        check("messages", "refused", 32, &message);
+    }
 
     #[test]
     fn long_text_goes_in_parts_and_arrives_whole() {

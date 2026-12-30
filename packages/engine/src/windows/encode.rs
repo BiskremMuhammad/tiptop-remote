@@ -858,6 +858,7 @@ impl Running {
                 width: self.size.0,
                 height: self.size.1,
                 parameter_sets: pieces.sets,
+                display: None,
             },
             data: pieces.data,
         }))

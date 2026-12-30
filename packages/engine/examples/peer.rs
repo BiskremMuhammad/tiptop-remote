@@ -55,6 +55,9 @@ impl SessionEvents for Listening {
         let _ = self.0.send(FileNews::Copied { id, count, name });
         Ok(())
     }
+    fn displays(&self, _: Vec<Display>) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn files_moved(&self, progress: FileProgress) -> Result<(), PlatformError> {
         let _ = self.0.send(FileNews::Moved(progress));
         Ok(())
@@ -74,6 +77,9 @@ struct Silent;
 
 impl SessionEvents for Silent {
     fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn displays(&self, _: Vec<Display>) -> Result<(), PlatformError> {
         Ok(())
     }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
@@ -307,6 +313,7 @@ async fn show(opened: Opened, count: u32) -> Vec<String> {
                 width: 640,
                 height: 360,
                 parameter_sets: vec![vec![1], vec![2], vec![3]],
+                display: None,
             };
             Some(EncodedPicture {
                 is_keyframe: keyframe,
@@ -367,6 +374,8 @@ async fn say_back(mut channel: Channel) {
             MessageType::Scroll => again::<Scroll>(&payload),
             MessageType::Key => again::<Key>(&payload),
             MessageType::Clipboard => again::<Clipboard>(&payload),
+            MessageType::Displays => again::<Displays>(&payload),
+            MessageType::ShowDisplay => again::<ShowDisplay>(&payload),
             _ => payload.to_vec(),
         };
         channel.sender.send(kind, &answer).unwrap();

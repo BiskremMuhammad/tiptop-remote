@@ -22,6 +22,7 @@ class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
         @Synchronized set(value) { field = value; copied?.let { value?.filesCopied(it) }; list?.let { value?.displays(it) } }
     @Synchronized override fun displays(displays: List<Display>) { list = displays; listener?.displays(displays) }
     @Synchronized override fun filesCopied(id: UInt, count: UInt, name: String) { SharedFiles.Copied(id, count.toInt(), name).let { copied = it; listener?.filesCopied(it) } }
+    override fun displays(displays: List<Display>) = Unit // This app offers no choice yet.
     override fun filesMoved(progress: FileProgress) {
         val state = progress.state
         if (state is FileState.Done && state.places.isNotEmpty()) saved(state.places)
