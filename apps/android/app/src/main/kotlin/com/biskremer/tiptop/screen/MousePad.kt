@@ -12,6 +12,8 @@ class MousePad {
     sealed interface Act {
         /** Of the pointer, on this screen. */
         data class Move(val x: Float, val y: Float) : Act
+        /** To where it was when the finger came down: what the finger did since was no sliding. */
+        data object Back : Act
         data class Click(val count: Int) : Act
         data object RightClick : Act
         /** The first button goes down where the pointer is, and up again. */
@@ -29,7 +31,7 @@ class MousePad {
     private sealed interface State {
         data object None : State
         /** One finger, not decided yet. The pointer already goes along, so that small ways are exact. */
-        data class Touching(val start: Point, val since: Long, val count: Int, val furthest: Float = 0f, val pointer: Point = NOWHERE) : State
+        data class Touching(val start: Point, val since: Long, val count: Int, val furthest: Float = 0f) : State
         data object Moving : State
         data object Dragging : State
         /** Two fingers, not decided yet. */
@@ -52,8 +54,8 @@ class MousePad {
 
     /** Whether the first button is down over there. */
     val isDragging get() = state == State.Dragging
-    /** The pointer goes where one finger goes. Only then it pushes the picture at the edges. */
-    val isPointing get() = state is State.Touching || state == State.Moving || state == State.Dragging
+    /** One finger slides, and is no tap any more. Only then the pointer pushes the picture at the edges, or a tap would click what came under it. */
+    val isPointing get() = state == State.Moving || state == State.Dragging
     /** `held` is worth asking after `HOLD`. */
     val mayHold get() = state is State.Touching
 
@@ -69,13 +71,13 @@ class MousePad {
             val isTap = now.furthest <= TAP
             pair(fingers, now.since, isTap)
             // Two fingers never land together. What the first did meanwhile was nothing.
-            if (isTap) return back(now.pointer)
+            if (isTap) return back(now.furthest)
         } else if (fingers.size == 2 && (now == State.Moving || now == State.Finished)) pair(fingers, time, isTap = false)
         else if (fingers.size > 2 && now is State.Pair) state = State.Finished
         return emptyList()
     }
     private fun pair(fingers: List<Point>, time: Long, isTap: Boolean) { state = State.Pair(middle(fingers), apart(fingers), time, isTap) }
-    private fun back(pointer: Point) = if (pointer == NOWHERE) emptyList() else listOf(Act.Move(-pointer.x, -pointer.y))
+    private fun back(furthest: Float) = if (furthest > 0) listOf(Act.Back) else emptyList()
 
     fun moved(fingers: List<Point>, time: Long): List<Act> {
         val first = fingers.firstOrNull() ?: return emptyList()
@@ -83,7 +85,7 @@ class MousePad {
         if (now is State.Touching) {
             val way = slide(first, time) ?: return emptyList()
             val far = max(now.furthest, distance(now.start, first))
-            state = if (far > TAP) State.Moving else now.copy(furthest = far, pointer = Point(now.pointer.x + way.x, now.pointer.y + way.y))
+            state = if (far > TAP) State.Moving else now.copy(furthest = far)
             return listOf(Act.Move(way.x, way.y))
         }
         if (now == State.Moving || now == State.Dragging) return slide(first, time)?.let { listOf(Act.Move(it.x, it.y)) }.orEmpty()
@@ -119,7 +121,7 @@ class MousePad {
         if (now.furthest > STILL) return emptyList()
         state = State.Dragging
         // It takes hold of what the pointer was on.
-        return back(now.pointer) + Act.Hold
+        return back(now.furthest) + Act.Hold
     }
 
     /**
@@ -130,7 +132,7 @@ class MousePad {
         val now = state
         var acts = emptyList<Act>()
         when {
-            now is State.Touching -> if (!isCancelled && time - now.since <= HOLD) { acts = back(now.pointer) + Act.Click(now.count); tapTime = time; taps = now.count }
+            now is State.Touching -> if (!isCancelled && time - now.since <= HOLD) { acts = back(now.furthest) + Act.Click(now.count); tapTime = time; taps = now.count }
             now == State.Dragging && first -> { acts = listOf(Act.LetGo); state = State.Finished }
             now == State.Moving && first -> state = State.Finished
             now is State.Pair -> { if (now.isTap && !isCancelled && time - now.since <= PAIR) acts = listOf(Act.RightClick); state = State.Finished }
@@ -171,5 +173,53 @@ class MousePad {
             fun near(distance: Float) = if (distance >= 32) 0f else 200 + 1000 * (1 - max(0f, distance) / 32)
             return if (at < length - at) -near(at) else near(length - at)
         }
+    }
+}
+
+/** Where that pointer is, on the other screen and on this one. `unit`: how many pixels a dp has. */
+class GlassPointer(private val unit: Float) {
+    /** On the other screen, from 0 to 1. */
+    var place = Point(0.5f, 0.5f); private set
+    /** When the finger came down. */
+    private var start = place
+
+    /** On this screen. */
+    fun tip(view: Viewport) = view.place(place)
+    /** Of the arrow, which lies to the right of its tip and below it. All of it stays in sight, or one loses it. */
+    private fun reach(view: Viewport) = view.reach(16 * unit, 24 * unit)
+
+    fun toMiddle(view: Viewport) { if (!view.seen.isEmpty) place = view.fraction(view.seen.middle) }
+    fun put(point: Point, view: Viewport) { place = view.fraction(point); stay(view) }
+    fun began() { start = place }
+    fun back(view: Viewport) { place = start; stay(view) }
+    /** `x` and `y` in dp. */
+    fun move(x: Float, y: Float, view: Viewport) = tip(view).let { put(Point(it.x + x * unit, it.y + y * unit), view) }
+    /** The picture was moved or zoomed, or the room changed. Never out of sight, and not a hair away while it is in sight. */
+    fun stay(view: Viewport) {
+        if (view.seen.isEmpty) return
+        val tip = tip(view)
+        val near = reach(view).let { Point(tip.x.coerceIn(it.left, it.right), tip.y.coerceIn(it.top, it.bottom)) }
+        if (hypot(near.x - tip.x, near.y - tip.y) > 0.01f) place = view.fraction(near)
+    }
+
+    /**
+     * Pixels a second, of the picture: near an edge the pointer pushes one that goes on there. As close to the edge as it gets it is fastest, on every side.
+     * Not only when it is zoomed: with the keyboard up all of the picture may be higher than its room.
+     */
+    private fun push(view: Viewport): Point {
+        val tip = tip(view)
+        val room = reach(view)
+        return Point(-MousePad.push((tip.x - room.left) / unit, room.width / unit) * unit, -MousePad.push((tip.y - room.top) / unit, room.height / unit) * unit)
+    }
+    fun isAtEdge(view: Viewport) = push(view).let { it.x != 0f || it.y != 0f }
+    /** The next bit of that. The pointer stays where it is here, so something else comes under it. False: it isn't near an edge, or the picture is at its end. */
+    fun push(view: Viewport, seconds: Float): Boolean {
+        val speed = push(view)
+        val before = view.frame
+        val here = tip(view)
+        view.moveBy(speed.x * seconds, speed.y * seconds)
+        if (view.frame == before) return false
+        put(here, view)
+        return true
     }
 }

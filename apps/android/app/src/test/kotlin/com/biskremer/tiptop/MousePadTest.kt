@@ -1,8 +1,11 @@
 package com.biskremer.tiptop
 
+import com.biskremer.tiptop.screen.Box
+import com.biskremer.tiptop.screen.GlassPointer
 import com.biskremer.tiptop.screen.MousePad
 import com.biskremer.tiptop.screen.MousePad.Act
 import com.biskremer.tiptop.screen.Point
+import com.biskremer.tiptop.screen.Viewport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,7 +36,7 @@ class MousePadTest {
         assertEquals("Held, and nobody asked in time", nothing, tap(3000, 600))
         // A thumb rolls a little. The click is where the pointer was.
         val rolled = pad.began(listOf(here), 5000) + pad.moved(listOf(Point(105f, 103f)), 5050) + pad.ended(first = true, left = 0, 5100)
-        assertEquals(Act.Click(1), rolled.last()); assertEquals(Point(0f, 0f), way(rolled))
+        assertEquals(listOf(Act.Back, Act.Click(1)), rolled.takeLast(2))
         // Slid in between: it is another place.
         pad.began(listOf(here), 5200); pad.moved(listOf(Point(140f, 100f)), 5250); pad.ended(first = true, left = 0, 5300)
         assertEquals(listOf(Act.Click(1)), tap(5400))
@@ -112,6 +115,65 @@ class MousePadTest {
                 if (fingers.isEmpty()) assertTrue(!isDown)
             }
         }
+    }
+
+    /** What a view does with all of that, on a room of 800 x 500 with a picture of the same shape. */
+    private class Glass(zoom: Float, at: Point) {
+        val pad = MousePad()
+        val view = Viewport().apply { setPicture(1600, 1000); Box(0f, 0f, 800f, 500f).let { setRoom(it, it, Point(0.5f, 0.5f)) }; zoomBy(zoom, Point(400f, 250f)) }
+        val pointer = GlassPointer(1f).apply { put(at, view) }
+        var time = 0L
+        /** Where on the other screen it was clicked or taken hold of. */
+        val pressed = mutableListOf<Point>()
+        fun act(acts: List<Act>) {
+            for (act in acts) when (act) {
+                is Act.Move -> pointer.move(act.x, act.y, view)
+                Act.Back -> pointer.back(view)
+                is Act.Click, Act.RightClick, Act.Hold -> pressed += pointer.place
+                else -> {}
+            }
+        }
+        /** Down, and rolling this far in as many steps, 60 a second, with the picture pushed in between. */
+        fun finger(x: Float, y: Float, steps: Int) {
+            pointer.began()
+            act(pad.began(listOf(Point(100f, 100f)), time))
+            for (step in 1..steps) {
+                time += 1000 / 60
+                act(pad.moved(listOf(Point(100 + x * step / steps, 100 + y * step / steps)), time))
+                if (pad.isPointing) pointer.push(view, 1 / 60f)
+            }
+        }
+    }
+
+    @Test fun `a tap clicks where the pointer was`() {
+        for (zoom in listOf(1f, 2f, 5f)) for (tip in listOf(Point(400f, 250f), Point(800f, 500f), Point(0f, 0f), Point(764f, 456f), Point(20f, 480f), Point(799f, 3f))) for ((x, y) in listOf(4.5f to 0f, -4.5f to 0f, 3f to 3f, 0f to -4.5f)) {
+            val tap = Glass(zoom, tip)
+            val was = tap.pointer.place
+            val frame = tap.view.frame
+            tap.finger(x, y, 6)
+            tap.act(tap.pad.ended(first = true, left = 0, tap.time))
+            assertEquals("A tap at $tip, $zoom x", listOf(was), tap.pressed); assertEquals(frame, tap.view.frame)
+            val held = Glass(zoom, tip)
+            held.finger(x, y, 24)
+            held.act(held.pad.held())
+            assertEquals("Held at $tip, $zoom x", listOf(was), held.pressed); assertEquals(frame, held.view.frame)
+            val both = Glass(zoom, tip)
+            both.finger(x, y, 3)
+            both.act(both.pad.began(listOf(Point(100 + x, 100 + y), Point(150f, 100f)), both.time))
+            both.act(both.pad.ended(first = true, left = 0, both.time + 100))
+            assertEquals("With two at $tip, $zoom x", listOf(was), both.pressed)
+        }
+    }
+
+    /** Sliding to an edge and staying there brings the picture's end. Then the tip gets to its very last point, and what was under it goes along. */
+    @Test fun `sliding to an edge goes on to the end`() {
+        val glass = Glass(3f, Point(400f, 250f))
+        glass.finger(300f, 200f, 30)
+        assertTrue(glass.pointer.tip(glass.view).x <= 784.01f || glass.view.frame.right < 800.5f)
+        repeat(600) { glass.pointer.push(glass.view, 1 / 60f) }
+        assertEquals(800f, glass.view.frame.right, 0.01f); assertEquals(500f, glass.view.frame.bottom, 0.01f)
+        glass.finger(200f, 200f, 20)
+        assertEquals(1f, glass.pointer.place.x, 0.0001f); assertEquals(1f, glass.pointer.place.y, 0.0001f)
     }
 
     @Test fun `the pointer pushes near an edge, faster closer to it`() {

@@ -91,7 +91,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     private fun place() {
         viewport.frame.let { video.layout(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) }
-        movePointer(tip)
+        if (isMouse) { pointer.stay(viewport); invalidate() }
     }
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = place()
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
@@ -276,29 +276,21 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             if (field == value) return
             field = value
             isPointerShown = true
-            movePointer(viewport.seen.middle)
+            pointer.toMiddle(viewport)
+            invalidate()
         }
     private val pad = MousePad()
     /** These fingers, the oldest first. */
     private var isOnPad = false
     private val fingers = mutableListOf<Int>()
-    /** On the other screen, from 0 to 1. */
-    private var pointer = Point(0.5f, 0.5f)
-    private val tip get() = viewport.place(pointer)
+    private val pointer = GlassPointer(unit)
+    private val tip get() = pointer.tip(viewport)
     /** A connected mouse has a pointer of its own. Ours goes along unseen until a finger comes back. */
     private var isPointerShown = true
 
     /** They have an arrow of their own, and this one would shine through. */
     var isUnderTips = false
         set(value) { if (field != value) { field = value; invalidate() } }
-
-    /** The whole arrow stays in sight, or one loses it. */
-    private val reach get() = viewport.reach(16 * unit, 24 * unit)
-    private fun movePointer(to: Point) {
-        if (!isMouse || viewport.seen.isEmpty) return
-        pointer = reach.let { viewport.fraction(Point(to.x.coerceIn(it.left, it.right), to.y.coerceIn(it.top, it.bottom))) }
-        invalidate()
-    }
 
     private val padHolding = Runnable { act(pad.held(), SystemClock.uptimeMillis()) }
     private fun leavePad() { removeCallbacks(padHolding); stopPushing(); pad.forget() }
@@ -309,7 +301,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         val finger = event.getPointerId(event.actionIndex)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) { stopGliding(); fingers.clear() }
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) { stopGliding(); fingers.clear(); pointer.began() }
                 fingers += finger
                 isPointerShown = true
                 act(pad.began(places(), time), time)
@@ -329,14 +321,15 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         if (!pad.isPointing) stopPushing()
     }
 
+    private fun showPointer() { focus = pointer.place; invalidate(); point(tip) }
     private fun act(acts: List<MousePad.Act>, time: Long) {
         for (act in acts) when (act) {
             is MousePad.Act.Move -> {
-                movePointer(tip.let { Point(it.x + act.x * unit, it.y + act.y * unit) })
-                focus = pointer
-                point(tip)
-                startPushing()
+                pointer.move(act.x, act.y, viewport)
+                showPointer()
+                if (pad.isPointing) startPushing()
             }
+            MousePad.Act.Back -> { pointer.back(viewport); showPointer() }
             is MousePad.Act.Click -> click(0, tip, act.count)
             MousePad.Act.RightClick -> click(1, tip, 1)
             MousePad.Act.Hold -> {
@@ -355,14 +348,8 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     /** Near an edge the pointer pushes a picture larger than its room that way, for as long as the finger is down. */
     private var pushing: Choreographer.FrameCallback? = null
-    private fun push(): Point {
-        if (!isInFront || !pad.isPointing) return Point(0f, 0f)
-        // As close to the edge as the pointer gets it is fastest, on every side.
-        val room = reach
-        return Point(MousePad.push((tip.x - room.left) / unit, room.width / unit) * unit, MousePad.push((tip.y - room.top) / unit, room.height / unit) * unit)
-    }
     private fun startPushing() {
-        if (pushing != null || push() == Point(0f, 0f)) return
+        if (pushing != null || !pointer.isAtEdge(viewport)) return
         var before = SystemClock.uptimeMillis()
         pushing = object : Choreographer.FrameCallback {
             override fun doFrame(nanos: Long) {
@@ -370,15 +357,13 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
                 val now = SystemClock.uptimeMillis()
                 val passed = (now - before).coerceIn(0, 50) / 1000f
                 before = now
-                val (speed, here, old) = Triple(push(), tip, viewport.frame)
-                viewport.moveBy(-speed.x * passed, -speed.y * passed)
-                // At its end, or the pointer is away from the edge.
-                if (passed > 0 && viewport.frame == old) return stopPushing()
-                // The pointer stays where it is here. Something else is under it now, and what is dragged comes along.
-                pointer = viewport.fraction(here)
-                focus = pointer
-                place()
-                point(tip)
+                if (!isInFront || !pad.isPointing) return stopPushing()
+                if (passed > 0) {
+                    if (!pointer.push(viewport, passed)) return stopPushing()
+                    // What is dragged comes along.
+                    place()
+                    showPointer()
+                }
                 Choreographer.getInstance().postFrameCallback(this)
             }
         }.also(Choreographer.getInstance()::postFrameCallback)
@@ -395,7 +380,10 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     // MARK: A connected mouse or trackpad
 
-    private fun mouseMoved(to: Point) { isPointerShown = false; movePointer(to); point(to) }
+    private fun mouseMoved(to: Point) {
+        if (isMouse) { isPointerShown = false; pointer.put(to, viewport); invalidate() }
+        point(to)
+    }
 
     /** Its button went down on the picture, not on something that lies over it. Android tells every view below the mouse about the button itself. */
     private var isPressedHere = false

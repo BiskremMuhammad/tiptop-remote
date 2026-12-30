@@ -84,10 +84,10 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     val isMouse = settings.fingerIsMouse
     fun explain() { if (isMouse) settings.sawMouseTips = true else settings.sawTouchTips = true; isTyping = false; controls = false; tips = true }
     // Once for each way to use the fingers, over the first picture or when it was chosen and the controls are closed. Never in pictures of the demo.
-    LaunchedEffect(session.hasPicture, isReachable, isMouse, controls) {
-        // The controls close for other reasons too: to leave, or to choose files.
+    LaunchedEffect(session.hasPicture, isReachable, isMouse, controls, isTyping) {
+        // The controls close for other reasons too: to leave, to choose files, or to type. Then the tips wait until the keyboard is gone.
         if (isMouse) delay(300)
-        if (session.hasPicture && isReachable && !controls && !tips && !session.isOver && !(if (isMouse) settings.sawMouseTips else settings.sawTouchTips) && !RemoteScreenView.showsInPictures) explain()
+        if (session.hasPicture && isReachable && !controls && !tips && !isTyping && !session.isOver && !(if (isMouse) settings.sawMouseTips else settings.sawTouchTips) && !RemoteScreenView.showsInPictures) explain()
     }
     BackHandler(isReachable && covered, ::uncover)
 

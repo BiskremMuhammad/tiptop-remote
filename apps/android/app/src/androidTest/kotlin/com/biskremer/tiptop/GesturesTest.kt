@@ -143,6 +143,28 @@ class GesturesTest {
         assertEquals(emptyList<String>(), heard)
     }
 
+    /** A finger rolls a little while it taps. At an edge the pointer can't go along, and near one the picture must not come. */
+    @Test fun aTapNearAnEdgeClicksWhereThePointerWas() = onScreen {
+        view.isMouse = true
+        var time = 0L
+        for (zoom in listOf(1, 2)) {
+            for (at in listOf(800 to 500, 764 to 456, 0 to 0, 20 to 480, 799 to 3)) {
+                view.onGenericMotionEvent(fingers(MotionEvent.ACTION_HOVER_MOVE, time, at, source = InputDevice.SOURCE_MOUSE))
+                fun tap(x: Int, y: Int): List<String> {
+                    heard.clear(); time += 1000
+                    touch(MotionEvent.ACTION_DOWN, time, 100 to 400)
+                    for (step in 1..4) touch(MotionEvent.ACTION_MOVE, time + step * 20, 100 + x * step / 4 to 400 + y * step / 4)
+                    touch(MotionEvent.ACTION_UP, time + 100, 100 + x to 400 + y)
+                    return heard.filter { "down" in it || "up" in it }
+                }
+                val still = tap(0, 0)
+                assertEquals(2, still.size)
+                for ((x, y) in listOf(4 to 0, -4 to 0, 3 to 3, 0 to -4)) assertEquals("At $at, $zoom times as large, rolling $x $y", still, tap(x, y))
+            }
+            repeat(3) { view.step(larger = true) }
+        }
+    }
+
     @Test fun aMouseWorksLikeAMouse() = onScreen {
         val mouse = InputDevice.SOURCE_MOUSE
         view.onGenericMotionEvent(fingers(MotionEvent.ACTION_HOVER_MOVE, 0, 200 to 125, source = mouse))
