@@ -53,12 +53,13 @@ final class SessionControls {
     #endif
     /// The first time on this device.
     func showOnce(_ kind: Tips.Kind) {
+        guard cover == .none else { return }
         #if DEBUG
         // Not in the pictures of the demo. TIPTOP_TIPS=1 shows them there too.
         let demo = ProcessInfo.processInfo.environment
         if demo["TIPTOP_DEMO"] != nil { if demo["TIPTOP_TIPS"] != nil, Self.shownInDemo.insert(kind).inserted { show(kind) }; return }
         #endif
-        guard cover == .none, !UserDefaults.standard.bool(forKey: kind.setting) else { return }
+        guard !UserDefaults.standard.bool(forKey: kind.setting) else { return }
         show(kind)
     }
 }
