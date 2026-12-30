@@ -646,6 +646,11 @@ impl RemoteScreen {
         KeyboardHook::modifiers()
     }
 
+    /// Ctrl and Alt are held, as they are printed: the wheel zooms then, instead of turning there.
+    pub fn is_zoom_held(&self) -> bool {
+        KeyboardHook::is_zoom_held()
+    }
+
     /// Since the last key that went to the other computer.
     pub fn quiet_seconds(&self) -> f64 {
         KeyboardHook::quiet().as_secs_f64()

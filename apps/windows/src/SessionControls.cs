@@ -2,6 +2,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -14,16 +15,18 @@ namespace Tiptop;
 sealed partial class SessionControls : Grid
 {
     /// 8 below the bar, and the width for a mouse.
-    const double Top = 56, Wide = 300, Around = 16;
+    const double Top = 56, Wide = 300, Around = 16, Step = 32;
     readonly RemoteSession session;
     readonly MainWindow window;
     readonly Grid place;
     readonly Border panel;
-    readonly Tile send, get, full;
+    readonly Tile send, get, full, tips;
+    readonly Button further, closer;
+    readonly ZoomNumber number;
 
     /// `chooses`: they want to pick files. Both that and getting files close the panel first. `byKeyboard`: "Leave" has the keyboard and its ring
-    /// from the start, so Enter leaves.
-    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, Action close, Action chooses)
+    /// from the start, so Enter leaves. `zoom` brings the picture that close. `shows`: they want the tips, and those close the panel.
+    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, Action close, Action chooses, Action<double> zoom, Action shows)
     {
         (this.session, this.window) = (session, window);
         // Side by side, two long words would be cut in large text.
@@ -31,6 +34,31 @@ sealed partial class SessionControls : Grid
         send = new(isLarge, chooses);
         get = new(isLarge, () => { close(); session.Files.Get(); });
         full = new(isLarge, window.ToggleFullScreen);
+        tips = new(isLarge, shows);
+
+        void To(double? to)
+        {
+            if (to is not { } value) return;
+            zoom(value);
+            Refresh();
+            Ui.Say(number!, ZoomSteps.Spoken(session.Zoom));
+        }
+        Button Small(string glyph, string spoken, Func<double, double?> next)
+        {
+            var button = Ui.Bare(Ui.Glyph(glyph, 12, Theme.Text), () => To(next(session.Zoom)), Theme.Corner.Field).Named(spoken);
+            (button.Background, button.Width, button.Height) = (Theme.Fill, Step, Step);
+            Ui.Sinks(button);
+            void Dim() => button.Opacity = button.IsEnabled ? 1 : 0.35;
+            button.IsEnabledChanged += (_, _) => Dim();
+            // It says nothing about a change before it is on the screen.
+            button.Loaded += (_, _) => Dim();
+            return button;
+        }
+        (further, closer, number) = (Small("\uE738", "Zoom out", ZoomSteps.Further), Small("\uE710", "Zoom in", ZoomSteps.Closer), new ZoomNumber { Set = value => To(value) });
+        Ui.Bare(number, Ui.Line("", Theme.Body, null, FontWeights.Medium), () => To(1), Theme.Corner.Field);
+        (number.MinWidth, number.MinHeight) = (66, Step);
+        var zoomName = Ui.Line("Zoom", Theme.Body, null, FontWeights.Medium);
+        var zoomRow = Ui.Sides(zoomName, Ui.Across(0, further, number, closer).With(down: VerticalAlignment.Center), 8, 44);
 
         const string command = "Alt works as Command";
         var name = Ui.Text(command, Theme.Body, null, FontWeights.Medium);
@@ -40,20 +68,19 @@ sealed partial class SessionControls : Grid
 
         var tiles = new Grid { RowSpacing = 8, ColumnSpacing = 8, Margin = new Thickness(0, 12, 0, 12) };
         for (var i = 0; i < (isLarge ? 1 : 2); i++) tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (var i = 0; i < (isLarge ? 3 : 2); i++) tiles.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        foreach (var (tile, line, column) in ((Tile, int, int)[])[(send, 0, 0), (get, isLarge ? 1 : 0, isLarge ? 0 : 1), (full, isLarge ? 2 : 1, 0)])
+        for (var i = 0; i < (isLarge ? 4 : 2); i++) tiles.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        foreach (var (tile, line, column) in ((Tile, int, int)[])[(send, 0, 0), (get, isLarge ? 1 : 0, isLarge ? 0 : 1), (full, isLarge ? 2 : 1, 0), (tips, isLarge ? 3 : 1, isLarge ? 0 : 1)])
         {
             SetRow(tile.Button, line);
             SetColumn(tile.Button, column);
             tiles.Children.Add(tile.Button);
         }
-        if (!isLarge) SetColumnSpan(full.Button, 2);
 
-        // The ring of the keyboard is 3 outside, and a list that scrolls cuts off what is outside of it.
-        const double ring = 4;
+        // The ring of the keyboard ends 5 outside, and a list that scrolls cuts off what is outside of it.
+        const double ring = 6;
         var above = new ScrollViewer
         {
-            Content = Ui.Column(0, row, Ui.Rule(), tiles).With(new Thickness(ring, 0, ring, 0)), Margin = new Thickness(-ring, -8, -ring, 0),
+            Content = Ui.Column(0, zoomRow, Ui.Rule(), row, Ui.Rule(), tiles).With(new Thickness(ring, 0, ring, 0)), Margin = new Thickness(-ring, -8, -ring, 0),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false,
         };
         var leave = Ui.Primary("Leave", session.Leave).With(across: HorizontalAlignment.Stretch);
@@ -118,6 +145,9 @@ sealed partial class SessionControls : Grid
         get.Show("\uE896", title, note, spoken, isOn: !files.IsGetting, isReady: files.Offer != null);
         var words = window.IsFull ? "Exit full screen" : "Full screen";
         full.Show(window.IsFull ? "\uE73F" : "\uE740", words, null, words);
+        tips.Show("\uE82F", "Tips", null, "Tips");
+        (further.IsEnabled, closer.IsEnabled) = (ZoomSteps.Further(session.Zoom) != null, ZoomSteps.Closer(session.Zoom) != null);
+        number.Show(session.Zoom);
     }
 
     /// Something to press, with its sign above its words.
@@ -154,5 +184,34 @@ sealed partial class SessionControls : Grid
             title.FontWeight = isReady ? FontWeights.SemiBold : FontWeights.Medium;
             Button.Named(spoken).IsEnabled = isOn;
         }
+    }
+}
+
+/// How close the picture is. Pressing it shows all of it again. A screen reader can turn it up and down.
+sealed partial class ZoomNumber : Button
+{
+    double zoom = 1;
+    public required Action<double> Set { get; init; }
+
+    public void Show(double now)
+    {
+        zoom = now;
+        ((TextBlock)Content).Text = ZoomSteps.Words(now);
+        this.Named(ZoomSteps.Spoken(now));
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+    sealed partial class Peer(ZoomNumber owner) : ButtonAutomationPeer(owner), IRangeValueProvider
+    {
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Spinner;
+        protected override object GetPatternCore(PatternInterface pattern) => pattern == PatternInterface.RangeValue ? this : base.GetPatternCore(pattern);
+        public bool IsReadOnly => false;
+        public double Minimum => 100;
+        public double Maximum => 100 * ZoomSteps.Most;
+        public double Value => ZoomSteps.Percent(owner.zoom);
+        public double SmallChange => 25;
+        public double LargeChange => 100;
+        public void SetValue(double value) => owner.Set(Math.Clamp(value, Minimum, Maximum) / 100);
     }
 }
