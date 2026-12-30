@@ -796,6 +796,9 @@ final class TiptopUITests: XCTestCase {
         picture("mouse-zoomed")
         at(0.3, 0.6).press(forDuration: 0.05, thenDragTo: at(0.6, 0.6))
         picture("mouse-moved")
+        // The picture glides to its end, and all of the arrow stays in sight.
+        for _ in 0..<2 { at(0.1, 0.6).press(forDuration: 0.05, thenDragTo: at(0.95, 0.7), withVelocity: .fast, thenHoldForDuration: 0.4) }
+        picture("mouse-edge")
         press("Controls")
         press("Touch")
         XCTAssert(app.staticTexts["Tap where you want to click"].waitForExistence(timeout: 5))

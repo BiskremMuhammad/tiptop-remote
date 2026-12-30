@@ -40,3 +40,33 @@ public struct PressOrDrag: Sendable {
         return isDrag ? x : nil
     }
 }
+
+/// When the bar over the picture comes and goes, with a mouse. Pushing against the top edge brings it, so the top of the other screen stays reachable.
+public struct TopBar: Equatable, Sendable {
+    /// This close to the top is pushing. The system puts the mouse right at the edge in full screen, not in a window.
+    public static let push = 6.0, pushInFullScreen = 2.0
+    /// Below this it goes again.
+    public static let away = 80.0
+    /// So often `look` is asked while the bar is there, in seconds.
+    public static let every = 0.2
+
+    public private(set) var isShown = false
+    private var pushes = false
+    public init() {}
+
+    /// The mouse is over the picture, this far below the top of the window. First the picture goes to its top, then the bar comes.
+    public mutating func moved(to y: Double, isFull: Bool, isAtTop: Bool, isOpen: Bool) {
+        pushes = y < (isFull ? Self.pushInFullScreen : Self.push)
+        if pushes { if isAtTop { isShown = true } } else if y > Self.away, !isOpen { isShown = false }
+    }
+    /// The picture got to its top while the mouse still pushes.
+    public mutating func pictureIsAtTop() { if pushes { isShown = true } }
+    /// The mouse isn't over the picture any more. That may be the window's own buttons, so the bar stays.
+    public mutating func left() { pushes = false }
+    /// Where the mouse is, asked again and again: nobody says when it goes from the window's buttons over the edge.
+    /// Both on the whole screen. The very edge is still inside, there the mouse is in full screen.
+    public mutating func look(mouse: CGPoint, window: CGRect, isOpen: Bool) {
+        let isInside = mouse.x >= window.minX && mouse.x <= window.maxX && mouse.y >= window.minY && mouse.y <= window.maxY
+        if !isInside, !isOpen { self = TopBar() }
+    }
+}
