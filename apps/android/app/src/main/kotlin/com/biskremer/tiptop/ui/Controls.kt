@@ -81,6 +81,14 @@ fun Controls(
             .semantics { paneTitle = "Controls"; dismiss { close(); true } }.padding(16.dp),
     ) {
         Column(Modifier.weight(1f, fill = false).scrolls(rememberScrollState())) {
+            if (LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH) {
+                val isMouse = settings.fingerIsMouse
+                Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                    Choice(listOf(false to "Touch", true to "Mouse"), isMouse, Modifier.fillMaxWidth(), isWide = true) { settings.fingerIsMouse = it }
+                    Text(if (isMouse) "Your finger moves the pointer" else "Tap where you want to click", size = Theme.small, color = Theme.colors.soft, align = TextAlign.Center)
+                }
+                Line()
+            }
             ZoomRow(zoom, step)
             Line()
             if (hasKeyboard()) {

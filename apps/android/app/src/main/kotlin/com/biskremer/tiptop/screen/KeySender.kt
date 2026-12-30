@@ -42,7 +42,7 @@ class KeySender(private val computer: Computer, val altIsCommand: () -> Boolean)
     // MARK: On screen
 
     fun tap(usage: Int, shift: Boolean = false) {
-        if (shift) { held += Usages.SHIFT; send(Usages.SHIFT, true) }
+        if (shift && modifiers and 1 == 0) { held += Usages.SHIFT; send(Usages.SHIFT, true) }
         send(usage, true)
         send(usage, false)
         letGo()
@@ -59,6 +59,18 @@ class KeySender(private val computer: Computer, val altIsCommand: () -> Boolean)
         }
         send()
     }
+
+    /** Takes back what an on-screen keyboard typed. Shift, held for the next letter, isn't meant for that: some programs delete more with it. */
+    fun erase(count: Int) {
+        if (count <= 0) return
+        val shifts = down.filter { Usages.modifier(it) == Usages.modifier(Usages.SHIFT) }
+        for (shift in shifts) { down -= shift; send(shift, false) }
+        repeat(count) { tap(Usages.BACKSPACE) }
+        for (shift in shifts) { down += shift; send(shift, true) }
+    }
+
+    /** A word being typed became another one. */
+    fun replace(old: String, new: String) = Typing.difference(old, new).let { (count, add) -> erase(count); type(add) }
 
     fun toggle(usage: Int) { if (held.remove(usage)) send(usage, false) else { held += usage; send(usage, true) } }
 

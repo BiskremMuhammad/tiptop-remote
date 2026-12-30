@@ -187,6 +187,26 @@ class BehindTest {
         assertFalse("The tips lie beside a request", "Tap anywhere to start" in read())
     }
 
+    @Test fun choosingTheMouseExplainsItOnce() {
+        test.runOnMainSync { model.settings.fingerIsMouse = false; model.settings.sawMouseTips = false }
+        try {
+            val view = computer()
+            choose("Controls")
+            until("No choice") { read().keys.containsAll(setOf("Touch", "Mouse", "Tap where you want to click")) }
+            choose("Mouse")
+            until("Nothing says what it does") { "Your finger moves the pointer" in read() }
+            assertTrue(view.isMouse)
+            press(KeyEvent.KEYCODE_ESCAPE)
+            until("The tips aren't there") { "Move the pointer" in read() }
+            press(KeyEvent.KEYCODE_A)
+            until("The key didn't close them") { "Move the pointer" !in read() }
+            choose("Controls"); press(KeyEvent.KEYCODE_ESCAPE)
+            SystemClock.sleep(1500)
+            assertFalse("They came twice", "Move the pointer" in read())
+            assertTrue(view.isInFront)
+        } finally { test.runOnMainSync { model.settings.fingerIsMouse = false } }
+    }
+
     @Test fun filesToGetAreOfferedOnceAndStayInTheControls() {
         computer()
         val files = model.viewer.session!!.files
@@ -225,9 +245,9 @@ class BehindTest {
         }
         val (alt, shift, five) = listOf(KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_5)
         for ((down, up) in listOf(listOf(alt, shift, five) to listOf(five, shift, alt), listOf(shift, alt, five) to listOf(five, alt, shift))) {
-            for (code in down) assertEquals("Key $code", code != down[0] || code == alt, first(KeyEvent.ACTION_DOWN, code))
+            for (code in down) assertTrue("Key $code", first(KeyEvent.ACTION_DOWN, code))
             assertEquals(5, keys.modifiers)
-            for (code in up) assertEquals("Key $code", code != down[0] || code == alt, first(KeyEvent.ACTION_UP, code))
+            for (code in up) assertTrue("Key $code", first(KeyEvent.ACTION_UP, code))
             assertEquals("Something stayed down", 0, keys.modifiers)
         }
         for (code in listOf(KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_BACK)) assertFalse("Key $code didn't go to the on-screen keyboard", first(KeyEvent.ACTION_DOWN, code) || first(KeyEvent.ACTION_UP, code))
