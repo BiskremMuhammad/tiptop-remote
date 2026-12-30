@@ -23,7 +23,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     var size by mutableStateOf<Pair<Int, Int>?>(null); private set
     var isSlow by mutableStateOf(false); private set
     val files = SharedFiles(this, scope)
-    val displays = SeenDisplays(scope, { keys.releaseAll() }) { computer.showDisplay(it) }
+    val displays = SeenDisplays(scope, { keys.releaseAll() }, { computer.secondsSincePiece }) { computer.showDisplay(it) }
     /** Set while the clipboard is shared. */
     var received: ((String) -> Unit)? = null
     /** Just before the screen goes, whoever or whatever ends it. */

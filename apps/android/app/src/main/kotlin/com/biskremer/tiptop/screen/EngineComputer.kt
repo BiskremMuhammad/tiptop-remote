@@ -79,14 +79,16 @@ class EngineComputer(
                     if (decoder?.hasFailed == true) failed()
                     val isOther = picture.isKeyframe && picture.display != display
                     if (picture.isKeyframe) display = picture.display
-                    (picture.format ?: format.takeIf { isOther })?.let { format -> index = null; restart(format) }
+                    // Between two equally big displays the engine says no format: the last one still counts.
+                    val fresh = picture.format ?: format.takeIf { isOther }
+                    if (fresh != null) { index = null; restart(fresh) }
                     if (isHevc) gaveUp?.let { since ->
                         // Still the old kind: the other computer doesn't know another.
                         check(System.nanoTime() - since < PATIENCE) { "nothing but HEVC" }
                         return@withLock
                     }
                     val decoder = decoder
-                    if (decoder == null || (picture.format == null && decoder !== waiting)) {
+                    if (decoder == null || (fresh == null && decoder !== waiting)) {
                         // Without the pictures before it, this one means nothing. Ask for a whole one.
                         if (surface != null) session.restartVideo()
                         this.decoder?.close(); this.decoder = null
@@ -166,6 +168,7 @@ class EngineComputer(
     override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) = session.scroll(dx.toDouble(), dy.toDouble(), precise, modifiers.toUByte())
     override fun showDisplay(id: UInt) = session.showDisplay(id)
     override val typingWaits get() = session.typingWaits()
+    override val secondsSincePiece get() = session.secondsSincePiece()
     private fun inVain() { if (typingWaits) listener.typedInVain() }
     override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) { if (down && Usages.modifier(usage) == 0) inVain(); session.key(usage.toUShort(), down, isRepeat, modifiers.toUByte()) }
     override fun text(typed: String) { inVain(); session.typeText(typed) }

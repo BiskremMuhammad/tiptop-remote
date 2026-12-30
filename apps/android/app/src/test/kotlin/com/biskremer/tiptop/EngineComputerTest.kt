@@ -33,7 +33,7 @@ class EngineComputerTest {
 
         /** What the engine and the app are told, in this order. */
         val told = CopyOnWriteArrayList<String>()
-        fun send(whole: Boolean, display: UInt? = null, width: UInt = 5120u) { pictures.put(PictureInfo(1u, whole, if (whole) PictureFormat(codec, width, 2880u, byteArrayOf(1)) else null, display)) }
+        fun send(whole: Boolean, display: UInt? = null, width: UInt = 5120u, saysFormat: Boolean = whole) { pictures.put(PictureInfo(1u, whole, if (saysFormat) PictureFormat(codec, width, 2880u, byteArrayOf(1)) else null, display)) }
 
         private val session = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SessionInterface::class.java)) { _, method, _ ->
             // Kotlin puts something behind the name of what takes a UInt.
@@ -42,7 +42,7 @@ class EngineComputerTest {
                 "host" -> Peer(byteArrayOf(1), "Studio", 0, null, null, null, false)
                 "nextPicture" -> pictures.poll(5, TimeUnit.SECONDS)
                 "readPicture" -> byteArrayOf(1)
-                "restartVideo" -> send(true)
+                "restartVideo" -> { told += "again"; send(true) }
                 "showOnlyH264" -> { asked += "h264"; send(false); send(true); codec = "h264"; send(true) }
                 else -> null
             }
@@ -137,6 +137,25 @@ class EngineComputerTest {
         pair.sees("h264")
         assertEquals(listOf("seen", "size 1920", "sees"), pair.told.toList())
         assertEquals(1, pair.made.size)
+        pair.computer.leave()
+    }
+
+    /** As when the main one is unplugged. The engine says no format, because the decoder could stay, and until `seen` it sends no click and nothing typed. */
+    @Test fun `the computer changes to an equally big display by itself, and the engine hears at once that it is seen`() {
+        val pair = Pair("h264", hevc = Can.Show, h264 = Can.Show)
+        pair.send(true, 2u)
+        pair.computer.draw(Surface(null))
+        pair.sees("h264")
+        pair.told.clear()
+        pair.made.clear()
+        pair.send(true, 1u, saysFormat = false)
+        pair.sees("h264")
+        assertEquals(listOf("seen", "size 5120", "sees"), pair.told.toList())
+        // The next ones go on in the same decoder, and nothing is asked for twice.
+        pair.send(false, 1u)
+        pair.sees("h264")
+        assertEquals(1, pair.made.size)
+        assertEquals(listOf("seen", "size 5120", "sees"), pair.told.toList())
         pair.computer.leave()
     }
 }

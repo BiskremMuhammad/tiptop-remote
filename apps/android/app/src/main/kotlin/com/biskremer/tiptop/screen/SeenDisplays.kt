@@ -10,7 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The displays of the open computer, as the person sees them. What may be clicked and typed meanwhile is the engine's to decide. */
-class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> Unit, private val show: (UInt) -> Boolean) {
+class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> Unit, private val sincePiece: () -> Double, private val show: (UInt) -> Boolean) {
     sealed interface Note {
         data class CannotShow(val number: Int) : Note
         data class Gone(val number: Int) : Note
@@ -48,7 +48,14 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
         waiting = scope.launch {
             delay(SLOW)
             slowNumber = number
-            delay(PATIENCE - SLOW)
+            // Counted from the last piece: a big picture may be on its way over a slow line.
+            var passed = SLOW
+            while (true) {
+                val left = PATIENCE - minOf(passed, (sincePiece() * 1000).toLong())
+                if (left <= 0) break
+                delay(left)
+                passed += left
+            }
             // So that it can't come late, by surprise.
             shown?.let(show)
             fails(number)
@@ -64,15 +71,16 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
         if (before != null && now.none { it.id == shown }) goneNumber = before
         if (now.any { it.id == shown }) goneNumber = null
         all = now
-        if (failed != null) { shown?.let(show); fails(failed) }
+        // One that is gone can't be asked for, and the next picture says so.
+        if (failed != null) { if (now.any { it.id == shown }) { shown?.let(show); fails(failed) } else rest() }
+        if (now.size < 2 && note is Note.ClickFirst) say(null)
     }
 
     fun sees(id: UInt) {
         val isChange = shown != null && shown != id
         shown = id
-        waiting?.cancel()
-        wanted = null
-        slowNumber = null
+        // It may be one from before the last wish, or the computer changed by itself. Then the waiting goes on.
+        if (id == wanted) rest()
         if (!isChange) return
         say(goneNumber?.let(Note::Gone), 4000)
         goneNumber = null
@@ -84,7 +92,8 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
     fun close() = say(null)
     fun stop() { waiting?.cancel(); leaving?.cancel() }
 
-    private fun fails(number: Int) { waiting?.cancel(); wanted = null; slowNumber = null; say(Note.CannotShow(number), 10_000) }
+    private fun rest() { waiting?.cancel(); wanted = null; slowNumber = null }
+    private fun fails(number: Int) { rest(); say(Note.CannotShow(number), 10_000) }
     /** `time`: how long it stays. Without one until it is closed. */
     private fun say(what: Note?, time: Long? = null) {
         leaving?.cancel()

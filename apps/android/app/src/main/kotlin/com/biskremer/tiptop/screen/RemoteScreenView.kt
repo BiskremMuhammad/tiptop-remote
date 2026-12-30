@@ -91,12 +91,15 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         place()
     }
 
-    /** Another display is on the screen now: all of it, and the pointer in the middle. Over there it is still on the old one. */
-    fun displayChanged() {
+    /** Another display is on the screen now, so big: all of it, and the pointer in the middle or where the mouse is. Over there it is still on the old one. */
+    fun displayChanged(size: Pair<Int, Int>?) {
         letGoOfAll()
-        focus = Point(0.5f, 0.5f)
+        typing?.forget()
+        size?.let { (width, height) -> setPictureSize(width, height) }
         step(null)
-        pointer.toMiddle(viewport)
+        val at = mouseAt
+        focus = if (at == null) Point(0.5f, 0.5f) else viewport.fraction(at)
+        if (at == null) pointer.toMiddle(viewport) else pointer.put(at, viewport)
         fadesSince = SystemClock.uptimeMillis()
         invalidate()
         computer.pointer(focus)
@@ -200,6 +203,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         // A finger that was still down when something came in front.
         if (!isInFront) return true
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event)
+        mouseAt = null
         // A pen works as ever.
         if (event.actionMasked == MotionEvent.ACTION_DOWN) isOnPad = isMouse && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
         if (isOnPad) { pad(event); return true }
@@ -406,7 +410,10 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     // MARK: A connected mouse or trackpad
 
+    /** Of a connected mouse, as long as no finger took over. */
+    private var mouseAt: Point? = null
     private fun mouseMoved(to: Point) {
+        mouseAt = to
         if (isMouse) { isPointerShown = false; pointer.put(to, viewport); invalidate() }
         point(to)
     }
@@ -462,10 +469,11 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     private fun point(at: Point) = computer.pointer(viewport.fraction(at))
 
     private fun press(button: Int, down: Boolean, at: Point, clicks: Int) {
-        if (down) own.clicked()
+        if (down) { own.clicked(); typing?.forget() }
         focus = viewport.fraction(at)
         computer.button(focus, button, down, clicks, keys.modifiers)
-        if (down) session.displays.clicked() else keys.letGo()
+        // The middle one is no click that typing waits for.
+        if (!down) keys.letGo() else if (button < 2) session.displays.clicked()
     }
 
     private fun click(button: Int, at: Point, clicks: Int) {
@@ -602,12 +610,20 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     private fun hideKeyboard() { keyboard.hideSoftInputFromWindow(windowToken, 0) }
 
     override fun onCheckIsTextEditor() = true
+    private var typing: Typing? = null
 
     override fun onCreateInputConnection(info: EditorInfo): InputConnection {
         // Nothing typed is learned, corrected or suggested, and passwords are often typed here. Saying that it is a password would leave only Latin letters.
         info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_ENTER_ACTION
-        return Typing(this, ::hadShift) { if (isInFront) { session.touch(); it(keys) } }
+        return Typing(this, ::hadShift, { keyboard.restartInput(this) }) { work ->
+            if (!isInFront) return@Typing false
+            session.touch()
+            // The picture may change in between.
+            val waited = computer.typingWaits
+            work(keys)
+            !waited && !computer.typingWaits
+        }.also { typing = it }
     }
 
     companion object {

@@ -114,7 +114,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     fun go(display: Display) { uncover(); session.displays.choose(display.id) }
     // The size of the new picture comes in the same moment.
     var before by remember { mutableStateOf(shown) }
-    LaunchedEffect(view, shown) { if (before != null && before != shown) view?.displayChanged(); before = shown }
+    LaunchedEffect(view, shown) { if (before != null && before != shown) view?.displayChanged(session.size); before = shown }
     /** The letters that do something now, each the same as its button. */
     fun can(letter: Char) = when (letter) { 'D' -> displays.isNotEmpty(); in '1'..'9' -> displays.size >= letter.digitToInt(); 'S', 'G' -> session.files.isFree; 'M' -> hasTouch; 'C', 'L' -> true; else -> false }
     fun act(letter: Char) {
@@ -204,7 +204,8 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         }
         session.displays.slowNumber?.let { Box(Modifier.align(Alignment.Center)) { DisplayWait(it) } }
         // Said once it is there.
-        if (displays.isNotEmpty()) Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "Display ${displays.indexOfFirst { it.id == shown } + 1}" })
+        val number = displays.indexOfFirst { it.id == shown } + 1
+        if (number > 0) Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "Display $number" })
         // Over everything, in the middle of the picture. A press outside closes it and goes nowhere.
         if (shortcuts) Box(Modifier.fillMaxSize().closes { view?.closeList() })
         Box(Modifier.fillMaxSize().padding(top = if (!onSide && !isSmall) BAR.dp else 0.dp).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), Alignment.Center) {

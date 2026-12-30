@@ -38,6 +38,8 @@ interface Computer {
     fun showDisplay(id: UInt): Boolean
     /** After a change of the display typing goes nowhere until a click, because its window may be on the display one left. */
     val typingWaits: Boolean
+    /** Since the last piece of a picture came. On a slow line a new display takes long. */
+    val secondsSincePiece: Double
 
     /** Positions are fractions of the picture, from the top left. */
     fun pointer(at: Point)

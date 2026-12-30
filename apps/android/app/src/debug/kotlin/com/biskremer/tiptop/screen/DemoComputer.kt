@@ -52,6 +52,7 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
     @Volatile private var clicked = 1u
     @Volatile private var asked = 1u
     override val typingWaits get() = clicked != display
+    override val secondsSincePiece get() = 60.0
     override fun showDisplay(id: UInt): Boolean {
         log("show display $id")
         asked = id
