@@ -1,0 +1,148 @@
+"""Looks from outside whether releases go as they should, and tells the owner in an issue when they don't. See look.yml.
+
+It only reads what is public, and can write nothing but issues in this repo. It says each thing once, reminds after a day, and closes its issue by itself when all is well again.
+What is watched stands in watch.json, next to this file:
+  mac      the file with the SHA-256 of the Mac apps that /mac may give out
+  builds   the workflow that has to run for each new commit on main, or nothing
+  signer   {"repo", "login", "stoppers", "lists"}: where the signed versions lie, the name of the signer's app, who may stop it in which repo, and the
+           addresses of its lists, or nothing
+"""
+import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+from datetime import datetime
+from pathlib import Path
+
+GITHUB = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+REPO, OWNER, OWNER_NUMBER = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REPOSITORY_OWNER"], int(os.environ["GITHUB_REPOSITORY_OWNER_ID"])
+BOT = "github-actions[bot]"
+watch = json.loads(Path(os.environ.get("WATCH", Path(__file__).parent / "watch.json")).read_text())
+now = time.time()
+MINUTE, HOUR, DAY = 60, 3600, 86400
+
+
+class Stays(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_): return None
+
+
+def ask(address, body=None, method=None, headers={}):
+    """The status, the headers and at most 5 MB. It follows no redirect, and the login goes only to GitHub."""
+    request = urllib.request.Request(address, method=method, data=json.dumps(body).encode() if body is not None else None, headers={"User-Agent": "look-from-outside", **headers})
+    if address.startswith(GITHUB + "/"):
+        request.add_header("Accept", "application/vnd.github+json")
+        request.add_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
+    try:
+        with urllib.request.build_opener(Stays).open(request, timeout=30) as answer: code, head, data = answer.status, answer.headers, answer.read(5_000_001)
+    except urllib.error.HTTPError as error: code, head, data = error.code, error.headers, b""
+    if len(data) > 5_000_000: raise ValueError(f"too much from {address}")
+    return code, head, data
+
+
+def github(path, body=None, method=None):
+    code, _, data = ask(f"{GITHUB}/{path}", body, method)
+    if not 200 <= code < 300: raise ValueError(f"GitHub answers {code} to {path}")
+    return json.loads(data)
+
+
+def pages(path):
+    """All of a list, one page after the other."""
+    everything = []
+    for page in range(1, 50):
+        some = github(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+        everything += some
+        if len(some) < 100: return everything
+    raise ValueError(f"too much in {path}")
+
+
+at = lambda text: datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+name = lambda login: urllib.parse.quote(login, safe="")
+wrong = {}   # what is wrong now: the title, and what to do
+
+
+def the_mac_file():
+    allowed = {line.split()[0] for line in Path(watch["mac"]).read_text().splitlines() if line.strip()}
+    code, head, _ = ask(os.environ.get("MAC", "https://tiptop.biskremer.com/mac"), method="HEAD")
+    to = head.get("Location", "")
+    # Only the address, not the file: 24 downloads a day would spoil the count of the real ones. GitHub itself says the sum of each file it holds.
+    there = re.fullmatch(rf"https://github\.com/{re.escape(REPO)}/releases/download/([^/?#]+)/([^/?#]+\.dmg)", to)
+    if code in (301, 302, 303, 307, 308) and there:
+        release = github(f"repos/{REPO}/releases/tags/{there[1]}")
+        for file in release["assets"]:
+            if file["name"] == urllib.parse.unquote(there[2]) and (file.get("digest") or "").removeprefix("sha256:") in allowed: return
+    elif code >= 500: raise ValueError(f"the website answers {code}")
+    wrong["The download for the Mac isn't the expected one"] = (
+        f"The website's address for the Mac gives out a file that isn't in `{watch['mac']}` on main. If a new version was just released by hand, its line is missing there. "
+        "If not, take the button off the website until it is clear where the file comes from.")
+
+
+def the_builds(head):
+    if now - at(head["commit"]["committer"]["date"]) < 3 * HOUR: return
+    runs = github(f"repos/{REPO}/actions/workflows/{watch['builds']}/runs?head_sha={head['sha']}&event=push&branch=main&per_page=1")
+    if runs["total_count"] == 0:
+        wrong["No version is being built"] = f"The newest commit on main is older than three hours and `{watch['builds']}` never ran for it. Look under Actions whether that workflow is switched off."
+
+
+def is_lifted(stop, repo):
+    return any(one["user"]["id"] == OWNER_NUMBER and one["body"].strip().lower() == "go on" and one["created_at"] == one["updated_at"] and not one.get("performed_via_github_app")
+               for one in pages(f"repos/{repo}/issues/{stop['number']}/comments"))
+
+
+def the_signer(head):
+    signer = watch["signer"]
+    # Only what its own app wrote counts. The older one of GitHub's time and its own: a comment by anybody renews GitHub's.
+    lives = [one for one in pages(f"repos/{signer['repo']}/issues?creator={name(signer['login'])}&state=all") if one["user"]["login"] == signer["login"] and one["title"] == "The signer is awake"]
+    life = json.loads(lives[0]["body"]) if lives else {"stops": []}
+    last = min(at(lives[0]["updated_at"]), at(life["time"])) if lives else 0
+    since = time.strftime("%d %B, %H:%M UTC", time.gmtime(last)) if last else "ever"
+
+    stops = []
+    for one in signer["stoppers"]:
+        stops += [(one["repo"], stop) for stop in pages(f"repos/{one['repo']}/issues?creator={name(one['login'])}&state=all") if stop["user"]["login"] == one["login"] and stop["title"].lower().startswith("stop") and "pull_request" not in stop]
+    stops = [(repo, stop) for repo, stop in stops if not is_lifted(stop, repo)]
+    for repo, stop in stops:
+        which, why = f"{repo}#{stop['number']}", None
+        if which not in life["stops"] and now - at(stop["created_at"]) > 30 * MINUTE: why = "The signer hasn't carried it out yet. Its Mac may be off."
+        for address in signer["lists"]:
+            code, _, data = ask(address)
+            # No list means that nobody gets anything, which is what a stop wants.
+            if code == 404: continue
+            if code != 200: raise ValueError(f"the list answers {code}")
+            from_where = re.search(rb'<enclosure url="https://github\.com/([^/"]+/[^/"]+)/releases/download/([^/"?#]+)/', data)
+            if not from_where or from_where[1].decode() not in (signer["repo"], REPO): why = "A list names a file from somewhere else."; continue
+            release = github(f"repos/{from_where[1].decode()}/releases/tags/{from_where[2].decode()}")
+            if at(release["published_at"]) > at(stop["created_at"]): why = "A list names a version that came out after the stop."
+        if why:
+            wrong[f"The stop {which} isn't carried out"] = (f"{why}\n\nTo stop it without the signer: https://github.com/{signer['repo']}/settings/pages, **Unpublish site**. "
+                "Then no Tiptop finds a new version, and all go on working. A Mac that has already loaded one still puts it in.")
+
+    # A Mac that is off at night is normal.
+    quiet = now - last
+    if quiet > 26 * HOUR or at(head["commit"]["committer"]["date"]) > last and quiet > 12 * HOUR:
+        wrong["The signer is silent"] = f"It said nothing since {since}. No new version goes out until it does, and nothing breaks. Turn its Mac on. If it is on, an agent has to look."
+
+
+def tell(failed):
+    ours = [one for one in pages(f"repos/{REPO}/issues?creator={name(BOT)}&state=all") if one["user"]["login"] == BOT and one["user"]["type"] == "Bot" and "pull_request" not in one]
+    mark = "\n\nThis closes by itself when it is all right again."
+    for title, what in wrong.items():
+        print("WRONG", title)
+        same = [one for one in ours if one["title"] == title]
+        # One that a person closed is told again after a day, if it is still so. One that this closed was over.
+        if any(one["state"] == "open" or one["state_reason"] != "not_planned" and now - at(one["closed_at"]) < DAY for one in same): continue
+        github(f"repos/{REPO}/issues", {"title": title, "body": f"@{OWNER} {what}{mark}"})
+    # A look that didn't work says nothing about whether it is over.
+    for one in ours:
+        if one["state"] == "open" and one["body"].endswith(mark) and one["title"] not in wrong and not failed:
+            github(f"repos/{REPO}/issues/{one['number']}", {"state": "closed", "state_reason": "not_planned"}, "PATCH")
+            print("over", one["title"])
+
+
+failed, head = [], None
+for what, look in {"mac": lambda: the_mac_file(), "builds": lambda: the_builds(head), "signer": lambda: the_signer(head)}.items():
+    if not watch.get(what): print(what, "isn't watched yet"); continue
+    try:
+        head = head or github(f"repos/{REPO}/commits/main")
+        look()
+        print(what, "was looked at")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error: failed.append(f"{what}: {type(error).__name__} {error}")
+tell(failed)
+# A red run: GitHub mails that, and the signer notices when none was green for some hours.
+if failed: sys.exit("Couldn't look: " + "; ".join(failed))

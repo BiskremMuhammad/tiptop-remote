@@ -1,0 +1,18 @@
+name: Look from outside
+# Every hour, whether what people can download is what we released. No secrets: it reads what is public, and tells the owner in an issue.
+# The rest of what look.py can do is switched on in watch.json when versions go out by themselves.
+on:
+  schedule: [{ cron: "17 * * * *" }]
+  workflow_dispatch:
+permissions: { contents: read, issues: write }
+concurrency: { group: look }
+jobs:
+  outside:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: python3 .github/look/look.py
+        env: { GH_TOKEN: "${{ github.token }}" }

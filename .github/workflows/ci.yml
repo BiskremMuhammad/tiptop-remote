@@ -38,6 +38,7 @@ jobs:
           fi
           echo "mac=$mac" | tee -a "$GITHUB_OUTPUT"
       - run: .github/once-test.sh
+      - run: python3 .github/look/test.py
       - id: once
         env: { GH_TOKEN: "${{ github.token }}" }
         run: .github/once.sh look ci.yml apple rust android container | tee -a "$GITHUB_OUTPUT"
