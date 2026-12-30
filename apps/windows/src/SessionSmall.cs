@@ -23,12 +23,14 @@ sealed partial class SessionView
     bool HasAll => window.IsFull || IsSmall;
     /// This close to the top is pushing. Windows holds the mouse right at the edge in full screen, not in a window.
     double Edge => window.IsFull ? 2 : 6;
+    /// Whoever drags something to the top of a window doesn't want the bar.
+    bool MayPush => window.IsFull || pressed.Count == 0;
     bool HasBar => !HasAll || isPushed || controls != null || tips != null && !IsSmall;
 
     void MakeSmall()
     {
         if (!session.IsSmall) return;
-        round = new(session.SmallPlace, () => OpenControls(byKeyboard: false), place => session.SmallPlace = place);
+        round = new(session.SmallPlace, () => OpenControls(byKeyboard: false), place => session.SmallPlace = place, isOpen => session.HasMenu = isOpen);
         capsule.Child = Ui.Line("Controls and Leave", Theme.Body, null, FontWeights.SemiBold);
         AutomationHide(capsule);
         capsule.Background = Theme.Quiet;

@@ -28,6 +28,9 @@ static class TopEdge
     /// For those who can't drag: the start, the middle and the end, whichever is closest.
     public static double Step(double place) => place < 0.25 ? 0 : place > 0.75 ? 1 : 0.5;
 
+    /// The next of those three to the left (-1) or to the right (1). Nothing at the end.
+    public static double? Next(double place, int by) => by < 0 ? place > 0.51 ? 0.5 : place > 0.01 ? 0 : null : place < 0.49 ? 0.5 : place < 0.99 ? 1 : null;
+
     /// Where something this wide begins that hangs below the button. Never closer to the sides than the button itself.
     public static double Below(double middle, double wide, double width) => Math.Max(Margin, Math.Min(middle - wide / 2, width - Margin - wide));
 }
