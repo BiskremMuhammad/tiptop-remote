@@ -27,6 +27,9 @@ jobs:
       # A pull request is checked out as it would be merged. The commit before that is main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 2, persist-credentials: false }
+      # All of that folder goes into the app, but a .md counts as unread.
+      - name: No .md among the pictures of the devices
+        run: "! git ls-files apps/mac/Resources/Devices | grep '\\.md$'"
       - id: look
         run: |
           windows=yes
@@ -257,7 +260,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$WINDOWS" = no ]; then want=skipped; fi
           echo "want=$want" >> "$GITHUB_OUTPUT"
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e --arg want "$want" 'del(.look) | length == 4 and all(.[]; .result == $want)' <<<"$NEEDS"
+          jq -e --arg want "$want" '.look.result == "success" and (del(.look) | length == 4 and all(.[]; .result == $want))' <<<"$NEEDS"
       - if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
