@@ -142,6 +142,57 @@ import Testing
         #expect(starts(desk.look([main, left], at: 9)) == [] && desk.shown == id(1) && desk.acceptsTyping)
     }
 
+    /// The smaller desk is seen before macOS says that the pictures stopped, or after it.
+    @Test(arguments: [true, false]) func unpluggingTheShownOneIsNotTheEnd(isSeenFirst: Bool) {
+        var desk = desk([main, left])
+        change(&desk, to: 2, at: 1)
+        if isSeenFirst { _ = desk.look([main], at: 5) }
+        #expect(desk.stopped(at: 5.1) == [])
+        _ = desk.look([main], at: 5.2)
+        #expect(starts(desk.look([main], at: 7.3)) == ["main"])
+        _ = desk.ended(id(1), isShown: true, at: 7.4)
+        #expect(desk.shown == id(1))
+        #expect(desk.stopped(at: 8) == [.giveUp], "Really the only one")
+    }
+
+    /// The other one drops out for a moment and is back before the viewer has the whole picture.
+    @Test func aShortDropOutOpensNoTyping() {
+        var desk = desk([main, left])
+        change(&desk, to: 2, at: 1)
+        #expect(desk.look([left], at: 3).contains(.whole))
+        _ = desk.look([main, left], at: 3.3)
+        desk.confirmed()
+        #expect(!desk.acceptsTyping, "The last click was on the one that is back")
+        // Gone again before the viewer heard that it was back. It types, so this must count.
+        #expect(desk.look([left], at: 3.6) == [])
+        #expect(desk.acceptsTyping)
+    }
+
+    @Test func aListWithTwoEndsBeingAlone() {
+        var desk = desk([main, left])
+        change(&desk, to: 2, at: 1)
+        _ = desk.look([left], at: 3)
+        _ = desk.look([main, left], at: 3.3)
+        desk.confirmed()
+        #expect(list(desk.look([main, left], at: 4.1)) == [1, 2])
+        #expect(!desk.acceptsTyping)
+        #expect(desk.look([left], at: 4.3) == [] && !desk.acceptsTyping, "The viewer waits for a click too")
+    }
+
+    /// Typed on the only one: the keys are there now, as if it had been clicked.
+    @Test func beingAloneCountsAsTheLastClick() {
+        var desk = desk([main, left])
+        change(&desk, to: 2, at: 1)
+        _ = desk.look([left], at: 3)
+        desk.confirmed()
+        #expect(desk.acceptsTyping)
+        _ = desk.look([main, left], at: 5)
+        change(&desk, to: 1, at: 6)
+        #expect(!desk.acceptsTyping)
+        change(&desk, to: 2, at: 7)
+        #expect(desk.acceptsTyping)
+    }
+
     @Test func typingStillWaitsWithTwoLeft() {
         var desk = desk([main, left, right])
         change(&desk, to: 2, at: 1)

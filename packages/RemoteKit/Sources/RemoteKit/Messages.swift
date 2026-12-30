@@ -12,6 +12,9 @@ public enum MessageType: UInt8, Sendable {
     case filesCopied = 64, fileRequest = 65, fileOffer = 66, fileAck = 67, fileData = 68, fileStop = 69
     /// Only on a visit, see "Wallpaper" in PROTOCOL.md. Never in an opened connection.
     case wallpaperRequest = 80, wallpaper = 81, wallpaperData = 82, wallpaperAck = 83
+
+    /// A Mac makes no small pictures yet.
+    public static let notAnsweredByMac: Set<MessageType> = [.previewRequest]
 }
 
 /// `look` says what kind of computer it is, so the viewer can draw it. Only a hint.
