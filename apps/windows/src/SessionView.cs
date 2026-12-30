@@ -377,7 +377,7 @@ sealed partial class SessionView : Grid
             if (HasAll && point.Position.Y < Edge && (window.IsFull || point.Position.Y >= 0) && session.Zoom <= 1) Push(true);
             else if (point.Position.Y > Away) Push(false);
             // With one button held, the others are told here.
-            if (!Press(point)) PointThere(point.Position);
+            if (!Press(point, isMove: true)) PointThere(point.Position);
             mouse = point.Position;
             Glide();
         };
@@ -425,7 +425,8 @@ sealed partial class SessionView : Grid
         };
     }
 
-    bool Press(PointerPoint point)
+    /// `isMove`: Windows says it with a movement. When something in the window changes right after a press, it says the same press once more.
+    bool Press(PointerPoint point, bool isMove = false)
     {
         var (button, down) = point.Properties.PointerUpdateKind switch
         {
@@ -441,7 +442,7 @@ sealed partial class SessionView : Grid
             PointerUpdateKind.XButton2Released => (4, false),
             _ => (-1, false),
         };
-        if (button < 0) return false;
+        if (button < 0 || isMove && down && pressed.Contains((byte)button)) return false;
         if (down) pressed.Add((byte)button);
         else if (!pressed.Remove((byte)button)) return true;
         if (down)
