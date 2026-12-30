@@ -1,11 +1,19 @@
 name: Release
 # A dry run, started by hand: builds all four apps under one version, looks at them, and prints what a release would do next. Nothing is signed
-# or sent: there is no step that could, and no key. The apps in it know no server, and are only kept for three days.
+# or sent: there is no step that could, and no key. The apps in it are only kept for three days. They know the real server, but Android gets no
+# notifications and Windows no Google sign-in yet.
 # No cache anywhere: what goes into a release is made new each time.
 on: workflow_dispatch
 permissions: { contents: read }
 # One at a time. While one runs, only the newest waits.
 concurrency: { group: release, cancel-in-progress: false }
+# Stand in every finished app, and are no secret. Each build checks them itself: see values.sh.
+env:
+  SERVER: ${{ vars.SERVER }}
+  UPDATES: ${{ vars.UPDATES }}
+  GOOGLE_APPLE: ${{ vars.GOOGLE_APPLE }}
+  GOOGLE_WEB: ${{ vars.GOOGLE_WEB }}
+  GOOGLE_DESKTOP: ${{ vars.GOOGLE_DESKTOP }}
 
 # Actions are pinned to exact commits: a tag can be moved, a commit can't.
 jobs:
@@ -77,14 +85,20 @@ jobs:
     steps: &apple
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: brew install xcodegen
+      # It writes the project that is built, so it is one fixed version.
+      - run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - run: .github/release/version.sh stamp "$VERSION"
       - name: Build both, unsigned
         run: |
+          .github/release/values.sh check
           for app in mac ios; do
             [ $app = mac ] && platform=macOS || platform=iOS
             (cd apps/$app && xcodegen generate && xcodebuild -project Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=$platform" \
-              -derivedDataPath "$RUNNER_TEMP/$app" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO -quiet build)
+              -derivedDataPath "$RUNNER_TEMP/$app" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO \
+              TIPTOP_SERVER="${SERVER/\/\///\$()/}" TIPTOP_UPDATES="${UPDATES/\/\///\$()/}" TIPTOP_GOOGLE_CLIENT="$GOOGLE_APPLE" TIPTOP_APPLE_SIGN_IN=YES TIPTOP_PUSH=YES -quiet build)
           done
       - name: What the finished apps say
         id: is
@@ -95,6 +109,9 @@ jobs:
               mac) made="$RUNNER_TEMP/mac/Build/Products/Release/Tiptop Remote.app" info="$made/Contents/Info.plist";;
               ios) made="$RUNNER_TEMP/ios/Build/Products/Release-iphoneos/Tiptop Remote.app" info="$made/Info.plist";;
             esac
+            says() { [ "$(plutil -extract "$1" raw "$info")" = "$2" ] || { echo "The finished app for $app has another $1."; exit 1; }; }
+            says TiptopServer "$SERVER"; says TiptopGoogleClient "$GOOGLE_APPLE"; says TiptopAppleSignIn YES; says TiptopPush YES; says TiptopTestSignIn NO
+            [ $app = ios ] || says SUFeedURL "$UPDATES"
             # Without what macOS hides beside files: whoever takes it refuses a zip with more in it than the app.
             ditto -c -k --norsrc --noextattr --noacl --keepParent "$made" "out/$app.zip"
             echo "$app-sum=$(shasum -a 256 "out/$app.zip" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
@@ -135,12 +152,14 @@ jobs:
       - run: .github/release/version.sh stamp "$VERSION"
       - name: Build it, unsigned
         run: |
+          .github/release/values.sh check
           cd apps/android
-          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.build="$BUILD" -Ptiptop.apple=YES -Ptiptop.server=https://example.com
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.build="$BUILD" -Ptiptop.apple=YES -Ptiptop.server="$SERVER" -Ptiptop.google.client="$GOOGLE_WEB"
       - name: What the finished app says
         id: is
         run: |
           mkdir out && cp apps/android/app/build/outputs/bundle/release/app-release.aab out/android.aab
+          .github/release/values.sh inside "SERVER GOOGLE_WEB" out/android.aab
           echo "sum=$(sha256sum out/android.aab | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
           tool=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
           says=$("$tool" dump badging apps/android/app/build/outputs/apk/release/app-release-unsigned.apk)
@@ -162,7 +181,13 @@ jobs:
         with: { global-json-file: global.json }
       - run: .github/release/version.sh stamp "$VERSION"
         shell: bash
-      - run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      - run: .github/release/values.sh check
+        shell: bash
+      - run: |
+          $env:TiptopServer, $env:TiptopGoogleClient, $env:TiptopAppleSignIn = $env:SERVER, $env:GOOGLE_DESKTOP, 'YES'
+          apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      - run: .github/release/values.sh inside "SERVER GOOGLE_DESKTOP" "dist/app/Tiptop Remote/Tiptop Remote.dll"
+        shell: bash
       - run: apps\windows\package.ps1 -App "dist\app\Tiptop Remote" -Out "$PWD\out\windows.msix"
       - name: What the finished package says
         id: is
