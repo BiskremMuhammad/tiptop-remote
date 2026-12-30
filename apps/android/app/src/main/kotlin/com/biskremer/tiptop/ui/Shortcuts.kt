@@ -24,13 +24,14 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.biskremer.tiptop.engine.Display
 
 /** What the letters do on this device, in the order of the list. */
-private val WORDS = listOf('S' to "Send files", 'G' to "Get files", 'M' to "Touch or mouse", 'C' to "Controls", 'L' to "Leave")
+private val WORDS = listOf('D' to "Next display", 'S' to "Send files", 'G' to "Get files", 'M' to "Touch or mouse", 'C' to "Controls", 'L' to "Leave")
 
-/** Shows as long as Tiptop's own key is held. `can`: only what works now is there. `isLow`: a phone on its side. */
+/** Shows as long as Tiptop's own key is held. `displays`: two or more, or none; `shown`: the one on the screen. `can`: only what works now is there. `isLow`: a phone on its side. */
 @Composable
-fun ShortcutList(can: (Char) -> Boolean, isLow: Boolean, modifier: Modifier, pick: (Char) -> Unit, close: () -> Unit) {
+fun ShortcutList(displays: List<Display>, shown: UInt?, can: (Char) -> Boolean, isLow: Boolean, modifier: Modifier, pick: (Char) -> Unit, choose: (Display) -> Unit, close: () -> Unit) {
     val shape = RoundedCornerShape(26.dp)
     val isWide = isLow && LocalDensity.current.fontScale <= 1.3f
     val lines = WORDS.filter { can(it.first) }
@@ -39,6 +40,7 @@ fun ShortcutList(can: (Char) -> Boolean, isLow: Boolean, modifier: Modifier, pic
             // A press between the lines isn't one outside.
             .pointerInput(Unit) {}.semantics { paneTitle = "Shortcuts"; dismiss { close(); true } }.padding(16.dp).scrolls(rememberScrollState()),
     ) {
+        if (displays.isNotEmpty()) DisplayPicker(displays, shown, Modifier.padding(bottom = 16.dp), high = if (isLow) 64f else 96f, choose = choose)
         if (isWide) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { for (part in lines.chunked((lines.size + 1) / 2)) Column(Modifier.weight(1f)) { Lines(part, pick) } }
         else Lines(lines, pick)
     }

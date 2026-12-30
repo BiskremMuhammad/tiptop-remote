@@ -2,6 +2,7 @@ package com.biskremer.tiptop
 
 import android.view.KeyEvent
 import android.view.Surface
+import android.view.View
 import com.biskremer.tiptop.screen.Computer
 import com.biskremer.tiptop.screen.KeySender
 import com.biskremer.tiptop.screen.Point
@@ -23,6 +24,9 @@ class KeysTest {
         override val name = ""
         override val listener get() = error("unused")
         override fun draw(on: Surface?) {}
+        override fun showDisplay(id: UInt) = false
+        override val typingWaits get() = false
+        override val secondsSincePiece get() = 0.0
         override fun pointer(at: Point) {}
         override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) {}
         override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) {}
@@ -217,5 +221,44 @@ class KeysTest {
         assertEquals(3 to "", Typing.difference("abc", ""))
         assertEquals(1 to "🙂", Typing.difference("a🙃", "a🙂"))
         assertEquals(1 to "ى", Typing.difference("علي", "على"))
+    }
+
+    // MARK: A word that the on-screen keyboard is still putting together
+
+    /** Whether typing waits for a click on another display. */
+    private var waits = false
+    private var restarts = 0
+    private fun typing() = Typing(View(null), { null }, { restarts++ }) { work -> if (!waits) work(keys); !waits }
+
+    @Test fun `what was typed in vain is never taken back in the window that is tapped next`() {
+        waits = true
+        val typing = typing()
+        for (part in listOf("n", "ni", "nih", "niha", "nihao")) typing.setComposingText(part, 1)
+        sent()
+        assertEquals("The keyboard begins anew each time", 5, restarts)
+        // The tap, and then the characters are picked.
+        waits = false
+        typing.commitText("你好", 1)
+        sent("“你好”")
+    }
+
+    @Test fun `the display changes in the middle of a word`() {
+        val typing = typing()
+        typing.setComposingText("ni", 1); typing.setComposingText("nihao", 1)
+        sent("“ni”", "“hao”")
+        typing.forget()
+        assertEquals(1, restarts)
+        typing.commitText("你好", 1)
+        sent("“你好”")
+        // Nothing to forget, so the keyboard is left alone.
+        typing.forget()
+        assertEquals(1, restarts)
+    }
+
+    @Test fun `in the same window the word is still put right`() {
+        val typing = typing()
+        typing.setComposingText("teh", 1); typing.commitText("the", 1)
+        sent("“teh”", "2a+0", "2a-0", "2a+0", "2a-0", "“he”")
+        assertEquals(0, restarts)
     }
 }

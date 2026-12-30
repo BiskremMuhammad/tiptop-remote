@@ -2,6 +2,7 @@ package com.biskremer.tiptop.screen
 
 import android.view.Surface
 import com.biskremer.tiptop.OpeningProblem
+import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.PickedFile
 
@@ -16,6 +17,14 @@ interface Computer {
         /** All of these may come from any thread. */
         fun size(width: Int, height: Int)
         fun shown()
+        /** All displays over there, the main one first. Never called when that computer knows only its main one. */
+        fun displays(now: List<Display>)
+        /** Another display's first picture is ready. Returns once the old one is covered, or it would be seen in the old one's size. Not from the main thread. */
+        fun cover()
+        /** The first picture of this display is on the screen. */
+        fun sees(display: UInt)
+        /** Something was typed and thrown away. See `typingWaits`. */
+        fun typedInVain()
         fun roundTrip(milliseconds: Double)
         fun clipboard(text: String)
         /** Files were copied over there and can be fetched. 0: no longer. */
@@ -26,6 +35,13 @@ interface Computer {
 
     /** Where to draw. Null takes it away, and returns once nothing draws there any more. */
     fun draw(on: Surface?)
+
+    /** The old picture stays until the new one is there. False: that one is gone. */
+    fun showDisplay(id: UInt): Boolean
+    /** After a change of the display typing goes nowhere until a click, because its window may be on the display one left. */
+    val typingWaits: Boolean
+    /** Since the last piece of a picture came. On a slow line a new display takes long. */
+    val secondsSincePiece: Double
 
     /** Positions are fractions of the picture, from the top left. */
     fun pointer(at: Point)

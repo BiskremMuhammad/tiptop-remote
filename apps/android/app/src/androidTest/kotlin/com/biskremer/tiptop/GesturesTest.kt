@@ -34,6 +34,9 @@ class GesturesTest {
         override val key = byteArrayOf()
         override val name = "Test"
         override fun draw(on: Surface?) {}
+        override fun showDisplay(id: UInt) = false
+        override val typingWaits get() = false
+        override val secondsSincePiece get() = 0.0
         override fun pointer(at: Point) { heard += "point %.2f %.2f".format(at.x, at.y) }
         override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) { heard += "$button ${if (down) "down" else "up"} %.2f %.2f x$clicks".format(at.x, at.y) }
         override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) { heard += "scroll %.0f %.0f %s".format(dx + 0f, dy + 0f, if (precise) "pixels" else "lines") }
