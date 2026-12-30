@@ -284,6 +284,32 @@ struct TypedStretchTests {
         #expect(paper.text == "x")
     }
 
+    /// iOS takes its guess away or shortens it, and is quiet before it goes on. What is dealt with doesn't come again, nor its Return.
+    @Test(arguments: [("See you\n", false, "", "See you.\n", "See you\n"), ("one two", true, "", "One two.", "one two"), ("one two", true, "one", "one two three", "one two three")])
+    func aGuessTakenAwayForAWhile(first: String, click: Bool, less: String, then: String, all: String) {
+        var paper = Paper()
+        paper.guess(first, instead: "")
+        paper.take(paper.stretch.settle())
+        if click { paper.take(paper.stretch.interrupt()) }
+        paper.guess(less, instead: first)
+        paper.take(paper.stretch.settle())
+        paper.guess(then, instead: less)
+        paper.take(paper.stretch.settle())
+        #expect(paper.text == all)
+    }
+
+    @Test func aSelectionNeverCutsACharacter() {
+        var paper = Paper()
+        let flag = "\u{1F1FA}\u{1F1F8}"
+        paper.guess("ok" + flag, instead: "")
+        paper.take(paper.stretch.settle())
+        let end = paper.stretch.length
+        paper.stretch.select(end - 1..<end)
+        #expect(paper.stretch.selected == end - 4..<end)
+        paper.take(paper.stretch.delete())
+        #expect(paper.text == "ok" && paper.acts.last == .delete(1))
+    }
+
     @Test func charactersOfSeveralPartsAreNotDeleted() {
         var paper = Paper()
         paper.guess("مَرحبا بك", instead: "")
@@ -412,6 +438,15 @@ struct TypingFieldTests {
         field.select(7..<9)
         #expect(field.write(at: 2, mayWrite: true, isDictating: false, isKey: true) { $0.delete(isSpoken: $1) } == [.delete(1)])
         #expect(field.write(at: 2 + wait, mayWrite: true, isDictating: false, isKey: true) { $0.insert("\n", isSpoken: $1) } == (isSent ? [.type("\n")] : []))
+    }
+
+    @Test func aSelectionGoesWithTheField() {
+        var field = TypingField()
+        field.open()
+        field.select(6..<8)
+        field.close()
+        field.open()
+        #expect(field.write(at: 1, mayWrite: true, isDictating: false, isKey: true) { $0.insert("a", isSpoken: $1) } == [.type("a")])
     }
 
     @Test func aTypedWordIsGoneWhenNobodyGoesOn() {

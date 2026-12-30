@@ -46,9 +46,13 @@ public struct TypedStretch: Sendable {
     public var seen: String { Self.before + text }
     public var length: Int { seen.utf16.count }
     public var marked: Range<Int>? { open > 0 ? length - open..<length : nil }
-    /// Only at the end: the real caret is on the other computer.
+    /// Only at the end: the real caret is on the other computer. And only whole characters, never half a flag.
     public var selected: Range<Int> { length - selection..<length }
-    public mutating func select(_ range: Range<Int>) { selection = range.upperBound == length ? min(range.count, length) : 0 }
+    public mutating func select(_ range: Range<Int>) {
+        let all = seen, end = all.utf16.count
+        guard !range.isEmpty, range.upperBound == end, let start = all.indices.last(where: { $0.utf16Offset(in: all) <= range.lowerBound }) else { selection = 0; return }
+        selection = end - start.utf16Offset(in: all)
+    }
     public func part(_ range: Range<Int>) -> String {
         let all = seen as NSString, range = range.clamped(to: 0..<all.length)
         return all.substring(with: NSRange(range))
@@ -126,7 +130,7 @@ public struct TypedStretch: Sendable {
             back = String(old.dropLast())
             return acts
         }
-        let less = String(decoding: text.utf16.dropLast(mine), as: UTF16.self), count = text.count - less.count
+        let less = String(decoding: text.utf16.dropLast(mine), as: UTF16.self), count = max(0, text.count - less.count)
         text = less
         back = String(decoding: old.utf16.dropLast(mine), as: UTF16.self)
         if isSpoken, spoken || wasWaiting { return [] }
@@ -173,8 +177,9 @@ public struct TypedStretch: Sendable {
     private mutating func send() -> [Act] {
         let chosen = chosen, now = Self.rest(of: chosen, after: fixed)
         let acts = change(to: now)
-        // As iOS writes it now.
-        fixed = Self.without(now, at: chosen)
+        // As iOS writes it now. Not when it took its guess away or shortened it: what is dealt with stays so until it writes it again.
+        let new = Self.without(now, at: chosen)
+        if !now.isEmpty || Self.rest(of: fixed, after: new).isEmpty { fixed = new }
         if let end = loose.lastIndex(where: \.isNewline) { fix(through: end) }
         if isSpoken, loose.count > Self.mostLoose {
             let last = loose.index(loose.endIndex, offsetBy: -Self.mostLoose)
@@ -258,7 +263,8 @@ public struct TypingField: Sendable {
     /// Whatever didn't go out yet never does. Whether there was anything.
     @discardableResult public mutating func forget() -> Bool {
         ended = nil
-        guard !stretch.isEmpty else { return false }
+        // Also what iOS selected where nothing is written.
+        guard !stretch.isEmpty else { stretch = TypedStretch(); return false }
         stretch = TypedStretch()
         round += 1
         return true
