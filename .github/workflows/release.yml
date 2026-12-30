@@ -70,13 +70,14 @@ jobs:
   # Both on one machine, because GitHub has few Macs. It gives up on a job after 15 minutes without one, so there are two more tries.
   apple:
     needs: number
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
     outputs: &made { mac: "${{ steps.is.outputs.mac }}", ios: "${{ steps.is.outputs.ios }}", mac-sum: "${{ steps.is.outputs.mac-sum }}", ios-sum: "${{ steps.is.outputs.ios-sum }}" }
     env: &numbers { VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
     steps: &apple
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - run: .github/xcode.sh
       - run: brew install xcodegen
       - run: .github/release/version.sh stamp "$VERSION"
       - name: Build both, unsigned
@@ -107,7 +108,7 @@ jobs:
   apple-2:
     needs: [number, apple]
     if: ${{ !cancelled() && needs.number.result == 'success' && needs.apple.result == 'cancelled' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
     outputs: *made
     env: *numbers
@@ -115,7 +116,7 @@ jobs:
   apple-3:
     needs: [number, apple-2]
     if: ${{ !cancelled() && needs.number.result == 'success' && needs.apple-2.result == 'cancelled' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
     outputs: *made
     env: *numbers
