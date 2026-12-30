@@ -403,13 +403,18 @@ impl App {
     /// Connects, and waits until the server has noted it. It says "connected" a moment before that, and a hint in between
     /// goes to nobody. Our apps don't miss one: they wait for the answer to a ping, and look at everything then.
     pub async fn live(&self, server: &Server) -> Socket {
+        self.try_live(server).await.expect("not let in")
+    }
+
+    /// Or the close code, when the server doesn't let it in.
+    pub async fn try_live(&self, server: &Server) -> Result<Socket, u16> {
         let mut live = self.socket(server, "live").await.unwrap();
         loop {
             let message = timeout(SOON, live.0.next()).await.expect("never let in");
             match message.expect("closed").unwrap() {
                 // The first one comes once the server has let it in.
-                Message::Ping(_) => return live,
-                Message::Close(_) => panic!("not let in"),
+                Message::Ping(_) => return Ok(live),
+                Message::Close(frame) => return Err(frame.map_or(0, |frame| frame.code.into())),
                 message => live.1.push_back(message),
             }
         }

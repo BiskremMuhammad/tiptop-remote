@@ -17,9 +17,9 @@ const TOKEN_LIFETIME: i64 = 60 * 60 * 1000;
 /// A device may ask for a new token while a request with the last one is still under way.
 const TOKENS_PER_DEVICE: i64 = 4;
 /// Devices that signed in and wait to be added, or were removed.
-const WAITING_PER_ACCOUNT: i64 = 16;
+pub const WAITING_PER_ACCOUNT: i64 = 16;
 /// Besides these, devices whose sign-in only has the same address as the account.
-const WAITING_BY_ADDRESS: i64 = 4;
+pub const WAITING_BY_ADDRESS: i64 = 4;
 /// How long such a device is remembered after it was last here.
 const FORGET_AFTER: i64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -574,17 +574,13 @@ pub fn sign_in(
     )?;
     // Someone who only has the sign-in can't pile up devices: the one unseen for longest makes room. Those that came by address
     // have a few places of their own, so they never push out a device of a sign-in that belongs here.
-    let mut too_many = db.prepare_cached(
+    let mut too_many = db.prepare_cached(&format!(
         "DELETE FROM devices WHERE id IN (
             SELECT id FROM devices AS one WHERE account = ?1 AND id <> ?2
                 AND id NOT IN (SELECT device FROM members WHERE account = ?1)
-                AND ?4 = (subject IS NOT NULL
-                    AND NOT EXISTS (SELECT 1 FROM accounts AS made
-                        WHERE made.id = ?1 AND made.provider = one.provider AND made.subject = one.subject)
-                    AND NOT EXISTS (SELECT 1 FROM sign_ins AS joined
-                        WHERE joined.account = ?1 AND joined.provider = one.provider AND joined.subject = one.subject))
-            ORDER BY seen DESC LIMIT -1 OFFSET ?3) RETURNING id",
-    )?;
+                AND ?4 = {CAME_BY_ADDRESS}
+            ORDER BY seen DESC LIMIT -1 OFFSET ?3) RETURNING id"
+    ))?;
     let most = match by_address {
         Some(_) => WAITING_BY_ADDRESS,
         None => WAITING_PER_ACCOUNT,
@@ -609,6 +605,19 @@ pub fn sign_in(
             && new_account.is_some()
             && !made_account(db, account, person)?,
     })
+}
+
+/// Whether the device `one` is at account ?1 only because its sign-in has the same address.
+const CAME_BY_ADDRESS: &str = "(one.subject IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM accounts AS made
+        WHERE made.id = ?1 AND made.provider = one.provider AND made.subject = one.subject)
+    AND NOT EXISTS (SELECT 1 FROM sign_ins AS joined
+        WHERE joined.account = ?1 AND joined.provider = one.provider AND joined.subject = one.subject))";
+
+pub fn came_by_address(db: &Transaction, account: Id, device: Id) -> Result<bool> {
+    let sql = format!("SELECT {CAME_BY_ADDRESS} FROM devices AS one WHERE id = ?2");
+    let mut came = db.prepare_cached(&sql)?;
+    Ok(came.query_row(params![account.0, device.0], |row| row.get(0))?)
 }
 
 pub fn add_token(db: &Transaction, device: Id, token: &Hash) -> Result<()> {

@@ -2,7 +2,7 @@
 use crate::{
     App, Token,
     error::{Fail, Result},
-    hub::{Closed, DONE, Hint, NOT_ALLOWED, Outbox, TRY_LATER},
+    hub::{Closed, DONE, Hint, NOT_ALLOWED, Outbox, Place, TRY_LATER},
     limits::{Rule, Who},
     store::{self, Caller, Standing},
 };
@@ -31,7 +31,17 @@ pub type Upgrade = Result<WebSocketUpgrade, WebSocketUpgradeRejection>;
 pub const NOT_A_WEBSOCKET: Fail = Fail::bad("notWebSocket");
 
 pub async fn open(State(app): State<Arc<App>>, token: Token, ws: Upgrade) -> Result<Response> {
-    let caller = app.signed_in(token, |_, caller| Ok(caller)).await?;
+    let look = app.signed_in(token, |db, caller| {
+        let place = match caller.standing {
+            Standing::Active => Place::Listed,
+            _ if store::came_by_address(db, caller.account, caller.device)? => {
+                Place::WaitingByAddress
+            }
+            _ => Place::Waiting,
+        };
+        Ok((caller, place))
+    });
+    let (caller, place) = look.await?;
     let ws = ws.map_err(|_| NOT_A_WEBSOCKET)?;
     let slot = app
         .live_slots
@@ -47,7 +57,7 @@ pub async fn open(State(app): State<Arc<App>>, token: Token, ws: Upgrade) -> Res
         .max_write_buffer_size(64 * 1024)
         .on_upgrade(async move |mut socket| {
             let _slot = slot;
-            let code = visit(&app, caller, &mut socket).await;
+            let code = visit(&app, caller, place, &mut socket).await;
             let reason = "".into();
             let bye = Message::Close(Some(CloseFrame { code, reason }));
             let _ = timeout(Duration::from_secs(1), socket.send(bye)).await;
@@ -55,16 +65,11 @@ pub async fn open(State(app): State<Arc<App>>, token: Token, ws: Upgrade) -> Res
 }
 
 /// One connection from beginning to end. Returns the close code.
-async fn visit(app: &App, caller: Caller, socket: &mut WebSocket) -> u16 {
+async fn visit(app: &App, caller: Caller, place: Place, socket: &mut WebSocket) -> u16 {
     let Caller {
-        account,
-        device,
-        standing,
+        account, device, ..
     } = caller;
-    let connected = app
-        .hub
-        .connect(account, device, standing == Standing::Active);
-    let Some((connection, closed)) = connected else {
+    let Some((connection, closed)) = app.hub.connect(account, device, place) else {
         return TRY_LATER;
     };
     let code = stay(app, caller, &connection, closed, socket).await;

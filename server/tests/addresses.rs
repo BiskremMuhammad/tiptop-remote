@@ -2,15 +2,18 @@
 //! The names are too short to exist at Gmail, so these are nobody's addresses.
 mod common;
 use common::{keys::*, *};
+use futures_util::future::join_all;
 use jsonwebtoken::{Algorithm, EncodingKey, encode, get_current_timestamp};
 use serde_json::{Value, json};
 use std::{
     io::Write,
     path::PathBuf,
     sync::{Mutex, Once},
+    time::{Duration, Instant},
 };
 use tiptop_account::*;
 use tiptop_server::{AddressKey, Config, ProviderConfig, Store};
+use tokio::time::sleep;
 
 const SAM: &str = "sam@gmail.com";
 const KEY: [u8; 32] = [0xA7; 32];
@@ -817,6 +820,93 @@ async fn devices_by_address_push_out_only_each_other() {
         assert_eq!(app.get(server, "head").await.0, OK);
     }
     assert_eq!(world.count("devices"), 1 + 16 + 4);
+}
+
+/// Devices that wait at Sam's account: so many with its own sign-in, and so many by address.
+async fn waiting(world: &World, own: usize, by_address: usize) -> Vec<App> {
+    let mut waiting = vec![];
+    for number in 0..own + by_address {
+        let subject = format!("a-{number}");
+        let who = if number < own {
+            GOOGLE
+        } else {
+            ("apple", &*subject)
+        };
+        let mut app = new();
+        assert_eq!(world.sign_in(&mut app, who, SAM).await, "pending");
+        waiting.push(app);
+    }
+    waiting
+}
+
+/// Connects them all at once. Returns those that got in, and those that shall try again later.
+async fn connect<'a>(server: &Server, apps: &'a [App]) -> (Vec<(&'a App, Socket)>, Vec<&'a App>) {
+    let (mut inside, mut outside) = (vec![], vec![]);
+    let all = join_all(apps.iter().map(|app| app.try_live(server))).await;
+    for (app, live) in apps.iter().zip(all) {
+        match live {
+            Ok(live) => inside.push((app, live)),
+            Err(code) => {
+                assert_eq!(code, 1013);
+                outside.push(app);
+            }
+        }
+    }
+    (inside, outside)
+}
+
+/// Whoever may wait is also connected, whatever the others do.
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_devices_of_each_kind_have_their_own_live_places() {
+    for (own, by_address) in [(16, 1), (12, 4), (16, 4)] {
+        let world = World::start().await;
+        world.account(GOOGLE, SAM).await;
+        let apps = waiting(&world, own, by_address).await;
+        let (inside, outside) = connect(&world.server, &apps).await;
+        assert_eq!((inside.len(), outside.len()), (own + by_address, 0));
+        // And then the owner's new phone. When all places are taken, the one unseen for longest makes room.
+        let mut phone = new();
+        world.sign_in(&mut phone, GOOGLE, SAM).await;
+        phone.live(&world.server).await;
+    }
+}
+
+/// More than that can only be there when a sign-in changed its kind meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_so_many_waiting_devices_of_each_kind_are_connected() {
+    for (provider, subject, most) in [("google", "g-1", 16), ("apple", "a-9", 4)] {
+        let world = World::start().await;
+        let server = &world.server;
+        let (mac, _) = world.account(GOOGLE, SAM).await;
+        let apps = waiting(&world, 16, 4).await;
+        server.sql(&format!(
+            "UPDATE devices SET provider = '{provider}', subject = '{subject}' WHERE subject IS NOT NULL"
+        ));
+        let (mut inside, outside) = connect(server, &apps).await;
+        assert_eq!((inside.len(), outside.len()), (most, 20 - most));
+        let refused = async |app: &App| app.try_live(server).await.err() == Some(1013);
+        assert!(refused(outside[0]).await);
+
+        // The owner's own computer always gets in, and whoever is inside may connect anew.
+        let _mac_live = mac.live(server).await;
+        let (app, mut older) = inside.pop().unwrap();
+        let newer = app.live(server).await;
+        assert_eq!(older.closed().await.1, 1000);
+        assert!(refused(outside[0]).await);
+
+        // One leaves, and there is room for one.
+        drop(newer);
+        let end = Instant::now() + Duration::from_secs(10);
+        let _live = loop {
+            match outside[0].try_live(server).await {
+                Ok(live) => break live,
+                Err(code) => assert_eq!(code, 1013),
+            }
+            assert!(Instant::now() < end, "there never was room again");
+            sleep(Duration::from_millis(10)).await;
+        };
+        assert!(refused(outside[1]).await);
+    }
 }
 
 #[tokio::test]
