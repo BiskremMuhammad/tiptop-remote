@@ -46,6 +46,6 @@ sealed class Zooming
         const double edge = 32;
         static double Speed(double away) => away >= edge ? 0 : 200 + 1000 * (1 - Math.Max(away, 0) / edge);
         if (length < 2 * edge) return 0;
-        return at < length / 2 ? Speed(at) : -Speed(length - at);
+        return at < length / 2 ? Speed(at) : 0 - Speed(length - at);
     }
 }
