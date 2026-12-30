@@ -72,6 +72,7 @@ async fn opened_over(
 
 #[derive(Debug, PartialEq)]
 enum Event {
+    Displays(Vec<Display>),
     Clipboard(String),
     /// In milliseconds. Checked by the test itself: a panic in here would only end the session's task, unseen.
     RoundTrip(f64),
@@ -94,6 +95,10 @@ fn is_quick(milliseconds: f64) -> bool {
 
 impl SessionEvents for Events {
     fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn displays(&self, displays: Vec<Display>) -> Result<(), PlatformError> {
+        let _ = self.0.send(Event::Displays(displays));
         Ok(())
     }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
@@ -317,7 +322,7 @@ async fn a_whole_session() {
         match soon(heard.recv()).await.unwrap() {
             Event::RoundTrip(milliseconds) => round_trip = Some(milliseconds),
             Event::Clipboard(text) => copied = Some(text),
-            Event::Ended => panic!("the session ended"),
+            Event::Ended | Event::Displays(_) => panic!("the session ended, or a list came"),
         }
     }
     assert!(round_trip.is_some_and(is_quick), "{round_trip:?}");
@@ -1213,27 +1218,136 @@ async fn malformed_video_ends_the_session() {
     }
 }
 
-/// A newer computer may send its list of displays, and a newer viewer may ask for one. Neither ends a session with this version.
+fn screens(ids: &[u32]) -> Displays {
+    let one = |id: &u32| Display {
+        id: *id,
+        x: 0,
+        y: 0,
+        width: 640,
+        height: 360,
+    };
+    let displays = ids.iter().map(one).collect();
+    Displays { displays }
+}
+
+/// What the viewer sends, without what it says about pictures and the line.
+async fn done(host: &mut Channel) -> String {
+    loop {
+        let (kind, payload) = soon(host.receiver.receive()).await.unwrap();
+        if !matches!(kind, MessageType::Ping | MessageType::VideoAck) {
+            return format!("{kind:?} {}", String::from_utf8_lossy(&payload));
+        }
+    }
+}
+
+/// The viewer's whole part of a change from one display to another.
 #[tokio::test]
-async fn displays_are_skipped_by_who_offers_no_choice() {
-    let list = br#"{"displays":[{"id":1,"x":0,"y":0,"width":640,"height":360}]}"#;
+async fn a_viewer_changes_the_display() {
+    let (viewer, host) = opened(1 << 20).await;
+    let (events, mut heard) = Events::new();
+    let viewer = ViewerSession::start(viewer, events);
+    let mut host = host.into_channel();
+    let show = |host: &Channel, sequence: u8, display| {
+        let config = VideoConfig {
+            display: Some(display),
+            ..config()
+        };
+        let sender = &host.sender;
+        sender.send_json(MessageType::VideoConfig, &config).unwrap();
+        let picture = [0, 0, 0, sequence, 1, 0, 0, 0, 1, 7];
+        sender.send(MessageType::VideoFrame, &picture).unwrap();
+    };
+    assert!(!viewer.show_display(1), "there is no list yet");
+    let (one, two) = (screens(&[1]), screens(&[1, 2]));
+    // Neither of the last two counts.
+    for list in [&two, &screens(&[]), &screens(&[3, 3])] {
+        (host.sender.send_json(MessageType::Displays, list)).unwrap();
+    }
+    show(&host, 1, 1);
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    assert_eq!((picture.config, picture.display), (Some(config()), Some(1)));
+    let left = |down| Button {
+        x: 0.5,
+        y: 0.5,
+        button: 0,
+        down,
+        clicks: 1,
+        modifiers: 0,
+        display: None,
+    };
+    let key = |down| Key {
+        usage: 4,
+        down,
+        is_repeat: false,
+        modifiers: 0,
+    };
+    viewer.pointer(0.5, 1.0);
+    assert_eq!(
+        done(&mut host).await,
+        r#"Pointer {"x":0.5,"y":1.0,"display":1}"#
+    );
+
+    assert!(!viewer.show_display(3) && viewer.show_display(2));
+    assert_eq!(done(&mut host).await, r#"ShowDisplay {"id":2}"#);
+    show(&host, 2, 2);
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    // The decoder goes on as it is.
+    assert!(picture.is_keyframe && picture.config.is_none() && picture.display == Some(2));
+    // Taken, but not on the screen: only what is let go counts.
+    viewer.pointer(0.1, 0.1);
+    viewer.button(left(true));
+    viewer.button(left(false));
+    assert!(done(&mut host).await.contains(r#""down":false"#));
+    viewer.seen(2);
+    assert!(viewer.shown_display() == Some(2) && viewer.typing_waits());
+    viewer.key(key(true));
+    viewer.type_text("no");
+    viewer.key(key(false));
+    assert!(done(&mut host).await.contains(r#""down":false"#));
+    viewer.button(left(true));
+    let click = done(&mut host).await;
+    assert!(click.starts_with("Button") && click.ends_with(r#""display":2}"#));
+    viewer.type_text("yes");
+    assert_eq!(done(&mut host).await, r#"Text {"text":"yes"}"#);
+
+    // The other one again, and it is the only one that is left.
+    viewer.show_display(1);
+    done(&mut host).await;
+    show(&host, 3, 1);
+    soon(viewer.next_picture()).await.unwrap();
+    viewer.seen(1);
+    assert!(viewer.typing_waits());
+    (host.sender.send_json(MessageType::Displays, &one)).unwrap();
+    show(&host, 4, 1);
+    soon(viewer.next_picture()).await.unwrap();
+    assert!(!viewer.typing_waits());
+
+    let mut lists = Vec::new();
+    while lists.len() < 2 {
+        if let Event::Displays(list) = soon(heard.recv()).await.unwrap() {
+            lists.push(list);
+        }
+    }
+    assert_eq!(lists, [two.displays, one.displays]);
+}
+
+/// A newer viewer may ask for a display, or a message may be damaged. Neither ends a session.
+#[tokio::test]
+async fn what_makes_no_sense_about_displays_is_skipped() {
     let (viewer, host) = opened(1 << 20).await;
     let viewer = ViewerSession::start(viewer, Events::new().0);
     let host = host.into_channel();
-    for payload in [&list[..], b"{}", b""] {
+    for payload in [&b"{}"[..], b""] {
         host.sender.send(MessageType::Displays, payload).unwrap();
     }
-    let shown = VideoConfig {
-        display: Some(1),
-        ..config()
-    };
-    host.sender
-        .send_json(MessageType::VideoConfig, &shown)
-        .unwrap();
+    (host.sender.send_json(MessageType::VideoConfig, &config())).unwrap();
     let picture = [0, 0, 0, 0, 1, 0, 0, 0, 1, 7];
     host.sender.send(MessageType::VideoFrame, &picture).unwrap();
-    let picture = soon(viewer.next_picture()).await.unwrap();
-    assert_eq!(picture.config, Some(shown));
+    assert!(soon(viewer.next_picture()).await.is_some());
+    // This one never sent a list, so it hears nothing it doesn't know.
+    let mut host = host;
+    viewer.pointer(0.5, 1.0);
+    assert_eq!(done(&mut host).await, r#"Pointer {"x":0.5,"y":1.0}"#);
 
     let (viewer, host) = opened(1 << 20).await;
     let host = HostSession::new(host);

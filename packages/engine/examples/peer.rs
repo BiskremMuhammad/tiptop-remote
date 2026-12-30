@@ -55,6 +55,9 @@ impl SessionEvents for Listening {
         let _ = self.0.send(FileNews::Copied { id, count, name });
         Ok(())
     }
+    fn displays(&self, _: Vec<Display>) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn files_moved(&self, progress: FileProgress) -> Result<(), PlatformError> {
         let _ = self.0.send(FileNews::Moved(progress));
         Ok(())
@@ -74,6 +77,9 @@ struct Silent;
 
 impl SessionEvents for Silent {
     fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn displays(&self, _: Vec<Display>) -> Result<(), PlatformError> {
         Ok(())
     }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {

@@ -26,6 +26,7 @@ mod b64;
 #[cfg(any(test, all(windows, feature = "uniffi")))]
 mod changeover;
 mod channel;
+mod displays;
 #[cfg(feature = "uniffi")]
 mod drawing;
 mod error;
@@ -64,6 +65,7 @@ pub use files::{
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
 pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState, RELAY};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
+pub use message::Display;
 pub use peers::{HostSystem, Peer, PeerStore, Storage};
 pub use pin::{PinChange, PinGoAhead, PinRecord, PinStore, Verdict, pin_is_allowed};
 pub use reach::{Met, Stream, reach};
