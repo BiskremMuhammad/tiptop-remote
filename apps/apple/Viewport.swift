@@ -42,6 +42,8 @@ struct Viewport {
         origin = frame.origin
     }
 
+    var isAtTop: Bool { frame.minY >= free.minY - 0.5 }
+
     /// A place on this screen as a place on the other one, from 0 to 1.
     func fraction(_ point: CGPoint) -> CGPoint {
         let frame = frame

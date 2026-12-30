@@ -159,6 +159,22 @@ import Testing
         #expect(offers.isNew, "Copied by hand once more")
     }
 
+    @Test func hardlyCloserIsAllOfIt() {
+        #expect(ZoomSteps.snapped(1.049) == 1 && ZoomSteps.snapped(1.05) == 1.05 && ZoomSteps.snapped(0.4) == 1 && ZoomSteps.snapped(9) == 5)
+        #expect(ZoomSteps.factor(scrolled: 0.1, isPrecise: false) == 1.1 && ZoomSteps.factor(scrolled: 7, isPrecise: false) == 1.1)
+        #expect(abs(ZoomSteps.factor(scrolled: -3, isPrecise: false) * 1.1 - 1) < 1e-9)
+        #expect(abs(ZoomSteps.factor(scrolled: 20, isPrecise: true) - 1.1) < 1e-9 && ZoomSteps.factor(scrolled: 0, isPrecise: true) == 1)
+        #expect(ZoomSteps.factor(scrolled: .infinity, isPrecise: true) == 1)
+    }
+
+    @Test func thePointerPushesAtTheEdges() {
+        #expect(EdgePush.speed(at: 32, length: 1000) == 0 && EdgePush.speed(at: 500, length: 1000) == 0 && EdgePush.speed(at: 968, length: 1000) == 0)
+        #expect(EdgePush.speed(at: 0, length: 1000) == -1200 && EdgePush.speed(at: 1000, length: 1000) == 1200)
+        #expect(EdgePush.speed(at: 16, length: 1000) == -700 && EdgePush.speed(at: 984, length: 1000) == 700)
+        #expect(EdgePush.speed(at: -300, length: 1000) == -1200 && EdgePush.speed(at: 1300, length: 1000) == 1200)
+        #expect(EdgePush.speed(at: 31.9, length: 1000) < -200 && EdgePush.speed(at: 31.9, length: 1000) > -210)
+    }
+
     /// Another app was in front in between, and nobody heard what was let go or pressed there.
     @Test func modifiersAreNeverTheWrongWayRound() {
         var gate = KeyGate()

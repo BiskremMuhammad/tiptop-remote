@@ -44,6 +44,8 @@ mod session;
 pub mod tcp;
 mod video;
 mod viewer;
+#[cfg(any(test, all(windows, feature = "uniffi")))]
+mod viewport;
 mod wallpaper;
 #[cfg(all(windows, feature = "uniffi"))]
 pub mod windows;
