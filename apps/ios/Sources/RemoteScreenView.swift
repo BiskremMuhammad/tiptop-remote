@@ -12,6 +12,8 @@ final class RemoteScreenView: UIView {
     private let video = AVSampleBufferDisplayLayer()
     private let typing = TypingView()
     private var wantsTyping = false
+    /// It closed by itself.
+    var keyboardWent: (() -> Void)?
     private let controls: SessionControls
     private var buttons = ButtonGate()
     /// By a question of this device. Then the keys are for that.
@@ -64,6 +66,7 @@ final class RemoteScreenView: UIView {
     func stop() {
         NotificationCenter.default.removeObserver(self)
         letGoOfAll()
+        keyboardWent = nil
     }
 
     private func letGoOfAll() {
@@ -77,7 +80,7 @@ final class RemoteScreenView: UIView {
         resignFirstResponder()
     }
 
-    @objc private func lookedAway() { typing.forget(); buttons.forget(); keys.releaseAll() }
+    @objc private func lookedAway() { if typing.leave() { keyboardWent?() }; buttons.forget(); keys.releaseAll() }
 
     // MARK: The picture
 

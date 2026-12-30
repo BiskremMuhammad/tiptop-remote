@@ -4,7 +4,7 @@ import UIKit
 /// Brings up the on-screen keyboard. Nothing is corrected or suggested, and nothing typed is kept longer than `TypedStretch` says.
 ///
 /// It is a whole text input, because the keyboard's microphone needs one: iOS replaces the words it guessed, and drops them where it can't.
-final class TypingView: UIView, UITextInput, ClosesKeyboard {
+final class TypingView: UIView, UITextInput, UIScribbleInteractionDelegate, ClosesKeyboard {
     weak var keys: KeySender?
     private var field = TypingField()
     private var stretch: TypedStretch { field.stretch }
@@ -22,6 +22,7 @@ final class TypingView: UIView, UITextInput, ClosesKeyboard {
         guard !isFirstResponder else { return true }
         guard super.becomeFirstResponder() else { return false }
         field.open()
+        if !isDictating { keyboard = textInputMode }
         return true
     }
     @discardableResult override func resignFirstResponder() -> Bool {
@@ -31,6 +32,12 @@ final class TypingView: UIView, UITextInput, ClosesKeyboard {
         return true
     }
 
+    /// The app is being left. What iOS still brings of the dictation must not come afterwards, so the keyboard goes too. Whether it went.
+    func leave() -> Bool {
+        guard stretch.isSpoken || isDictating && isFirstResponder else { forget(); return false }
+        closeKeyboard()
+        return true
+    }
     /// Whatever didn't go out yet never does.
     func forget() { tellIfGone { $0.forget(); return [] } }
     /// A key or a click that isn't text. The words before it go first.
@@ -46,13 +53,15 @@ final class TypingView: UIView, UITextInput, ClosesKeyboard {
     private func write(isKey: Bool = false, _ change: (inout TypedStretch, Bool) -> [TypedStretch.Act]) {
         send(field.write(at: now, mayWrite: mayWrite, isDictating: isDictating, isKey: isKey, change))
         // Nobody touches anything while they speak.
-        if field.needsLook { IdleClose.touched() }
+        if stretch.isSpoken { IdleClose.touched() }
         watch()
     }
     private func watch() {
         guard field.needsLook else { timer?.invalidate(); timer = nil; return }
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        let pause = stretch.isSpoken ? 0.1 : 1
+        guard timer?.timeInterval != pause else { return }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: pause, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
     }
     private func look() { tellIfGone { $0.look(at: now, mayWrite: mayWrite, isDictating: isDictating) } }
     /// iOS has to hear when its text changes without it.
@@ -81,18 +90,26 @@ final class TypingView: UIView, UITextInput, ClosesKeyboard {
     }
 
     let hasText = true   // so the delete key always works
-    // Of dictation a new line may be a guess too, and it is a Return.
-    func insertText(_ text: String) { write(isKey: text.count == 1 && text != "\n") { $0.insert(text, isSpoken: $1) } }
-    func deleteBackward() { write(isKey: true) { stretch, _ in stretch.delete() } }
+    // A single new line may be a guess of dictation, and it is a Return.
+    func insertText(_ text: String) { write(isKey: text.count == 1 && (text != "\n" || !stretch.isSpoken || field.hasEnded)) { $0.insert(text, isSpoken: $1) } }
+    func deleteBackward() { write(isKey: true) { $0.delete(isSpoken: $1) } }
     func replace(_ range: UITextRange, withText text: String) {
         guard let range = range as? Range, range.round == round else { return }
         write { $0.replace(range.places, with: text, isSpoken: $1) }
     }
     func setMarkedText(_ text: String?, selectedRange: NSRange) { write { stretch, _ in stretch.mark(text ?? ""); return [] } }
     func unmarkText() { write { stretch, _ in stretch.unmark() } }
-    func dictationRecordingDidEnd() { field.dictationEnded() }
-    func dictationRecognitionFailed() { field.dictationEnded() }
-    @objc private func keyboardChanged() { if stretch.isSpoken, !isDictating { field.dictationEnded() } }
+    func dictationRecordingDidEnd() { field.dictationEnded(at: now) }
+    func dictationRecognitionFailed() { field.dictationEnded(at: now) }
+
+    /// The one that was typed with last. Another one, which may be from another maker, doesn't get to see what was written with it.
+    private var keyboard: UITextInputMode?
+    @objc private func keyboardChanged() {
+        guard isFirstResponder, !isDictating else { return }
+        field.dictationEnded(at: now)
+        if let keyboard, keyboard != textInputMode { forget() }
+        keyboard = textInputMode
+    }
 
     // MARK: What the keyboard asks
 
@@ -151,6 +168,17 @@ final class TypingView: UIView, UITextInput, ClosesKeyboard {
     func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? { range.end }
     func characterRange(at point: CGPoint) -> UITextRange? { nil }
 
+    // MARK: Nothing else on this device gets the text
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { false }
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
+    override var undoManager: UndoManager? { nil }
+    override var isAccessibilityElement: Bool { get { false } set {} }
+    override var accessibilityElementsHidden: Bool { get { true } set {} }
+    override var accessibilityValue: String? { get { nil } set {} }
+    /// No handwriting with a pencil.
+    func scribbleInteraction(_ interaction: UIScribbleInteraction, shouldBeginAt location: CGPoint) -> Bool { false }
+
     // MARK: As plain as it gets
 
     var keyboardType = UIKeyboardType.default   // every language
@@ -161,12 +189,15 @@ final class TypingView: UIView, UITextInput, ClosesKeyboard {
     var smartDashesType = UITextSmartDashesType.no
     var smartInsertDeleteType = UITextSmartInsertDeleteType.no
     var inlinePredictionType = UITextInlinePredictionType.no
+    /// No AutoFill.
+    var textContentType: UITextContentType! = nil
     @available(iOS 18, *) var writingToolsBehavior: UIWritingToolsBehavior { get { .none } set {} }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         inputAssistantItem.leadingBarButtonGroups = []
         inputAssistantItem.trailingBarButtonGroups = []
+        addInteraction(UIScribbleInteraction(delegate: self))
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged), name: UITextInputMode.currentInputModeDidChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }

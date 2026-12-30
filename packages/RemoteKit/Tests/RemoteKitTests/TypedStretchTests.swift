@@ -156,6 +156,72 @@ struct TypedStretchTests {
         #expect(typed.stretch.interrupt().isEmpty && typed.stretch.isEmpty)
     }
 
+    /// In a terminal or a chat a half guessed Return would do something.
+    @Test func aClickNeverSendsAGuessedReturn() {
+        var paper = Paper()
+        paper.guess("rm old", instead: "")
+        paper.guess("rm old\nand more", instead: "rm old")
+        paper.take(paper.stretch.interrupt())
+        #expect(paper.text == "rm old")
+        paper.take(paper.stretch.settle())
+        paper.guess("rm old\nand more words", instead: "rm old\nand more")
+        paper.take(paper.stretch.settle())
+        #expect(!paper.text.contains("\n") && paper.text == "rm old words", "Nor later")
+    }
+
+    /// iOS writes a line that is gone in other words, and with another number of them.
+    @Test(arguments: [("Im gonna go\n", "I'm going to go\n", ""), ("Twenty five\n", "25\nBye now", "Bye now"), ("one\ntwo\n", "One.\nTwo, three\nfour", "four")])
+    func anOldLineInOtherWords(first: String, then: String, new: String) {
+        var paper = Paper()
+        paper.guess(first, instead: "")
+        paper.take(paper.stretch.settle())
+        paper.guess(then, instead: first)
+        paper.take(paper.stretch.settle())
+        #expect(paper.text == first + new)
+    }
+
+    /// Also when iOS writes the first words in another way.
+    @Test(arguments: [("今日は、天気", "今日は、天気"), ("本日は、天気", "今日は天気")]) func languagesWithoutSpacesGoOnAfterAClick(then: String, all: String) {
+        var paper = Paper()
+        paper.guess("今日は", instead: "")
+        paper.take(paper.stretch.interrupt())
+        paper.guess(then, instead: "今日は")
+        paper.take(paper.stretch.settle())
+        #expect(paper.text == all)
+    }
+
+    /// "Delete that" comes as single deletes. After a click the caret may be in front of something else.
+    @Test func aSpokenDeleteOnlyTakesWhatWasSaid() {
+        var paper = Paper("old ")
+        paper.guess("one", instead: "")
+        paper.take(paper.stretch.settle())
+        for _ in 0..<9 { paper.take(paper.stretch.delete(isSpoken: true)) }
+        paper.take(paper.stretch.settle())
+        #expect(paper.text == "old " && paper.acts.last == .delete(3))
+        paper.guess("two", instead: "")
+        paper.take(paper.stretch.interrupt())
+        for _ in 0..<9 { paper.take(paper.stretch.delete(isSpoken: true)) }
+        paper.take(paper.stretch.settle())
+        #expect(paper.text == "old two")
+        paper.take(paper.stretch.delete())
+        #expect(paper.text == "old tw", "The delete key still does")
+    }
+
+    /// A correction at the very beginning of a long speech.
+    @Test func onlyTheEndCanBeTakenBack() {
+        var paper = Paper("before ")
+        let words = (0..<300).map { "word\($0)" }.joined(separator: " ")
+        paper.guess(words, instead: "")
+        paper.take(paper.stretch.settle())
+        paper.guess("Word0" + words.dropFirst(5) + " end", instead: words)
+        paper.take(paper.stretch.settle())
+        #expect(paper.text == "before " + words + " end")
+        paper.guess("", instead: "Word0" + words.dropFirst(5) + " end")
+        paper.take(paper.stretch.settle())
+        let deleted = paper.acts.reduce(0) { if case .delete(let count) = $1 { $0 + count } else { $0 } }
+        #expect((1...TypedStretch.mostLoose).contains(deleted), "\(deleted)")
+    }
+
     @Test func charactersOfSeveralPartsAreNotDeleted() {
         var paper = Paper()
         paper.guess("مَرحبا بك", instead: "")
@@ -239,12 +305,13 @@ struct TypingFieldTests {
     @Test func itIsGoneSoonAfterTheDictation() {
         var field = speaking("hello there")
         _ = field.look(at: 1, mayWrite: true, isDictating: true)
-        field.dictationEnded()
+        field.dictationEnded(at: 1.2)
         let start = field.stretch.length - 11, end = field.stretch.length
         #expect(field.write(at: 1.5, mayWrite: true, isDictating: false) { $0.replace(start..<end, with: "Hello there", isSpoken: $1) }.isEmpty)
         #expect(field.look(at: 2.3, mayWrite: true, isDictating: false) == [.delete(11), .type("Hello there")])
         let round = field.round
-        #expect(field.look(at: 3.6, mayWrite: true, isDictating: false).isEmpty)
+        #expect(field.look(at: 11.4, mayWrite: true, isDictating: false).isEmpty && !field.stretch.isEmpty)
+        #expect(field.look(at: 11.6, mayWrite: true, isDictating: false).isEmpty)
         #expect(field.stretch.isEmpty && !field.needsLook && field.round != round, "And old places mean nothing")
     }
 
@@ -255,6 +322,48 @@ struct TypingFieldTests {
         #expect(!field.stretch.isEmpty)
         _ = field.look(at: 61, mayWrite: true, isDictating: true)
         #expect(field.stretch.isEmpty)
+    }
+
+    /// Somebody is quiet before they stop the microphone. iOS writes it all again, also a while later.
+    @Test(arguments: [0.5, 1.9, 2.5, 5, 40], [0.1, 2.5, 9]) func aPauseBeforeTheEndDoublesNothing(pause: Double, late: Double) {
+        var field = speaking("hello there"), text = "", now = 0.0
+        func take(_ acts: [TypedStretch.Act]) { for act in acts { switch act { case .type(let words): text += words; case .delete(let count): text.removeLast(count) } } }
+        while now < pause { now += 0.1; take(field.look(at: now, mayWrite: true, isDictating: true)) }
+        field.dictationEnded(at: now)
+        let last = now + late
+        while now < last { now += 0.1; take(field.look(at: now, mayWrite: true, isDictating: false)) }
+        let end = field.stretch.length
+        take(field.write(at: now, mayWrite: true, isDictating: false) { $0.replace(end - 11..<end, with: "", isSpoken: $1) })
+        take(field.write(at: now, mayWrite: true, isDictating: false) { $0.insert("Hello there.", isSpoken: $1) })
+        take(field.look(at: now + 1, mayWrite: true, isDictating: false))
+        #expect(text == "Hello there.")
+        // Typing on doesn't keep it.
+        for step in 0..<30 { take(field.write(at: now + 1 + Double(step) / 2, mayWrite: true, isDictating: false, isKey: true) { $0.insert("a", isSpoken: $1) }); take(field.look(at: now + 1 + Double(step) / 2, mayWrite: true, isDictating: false)) }
+        #expect(!field.stretch.seen.contains("Hello") && text == "Hello there." + String(repeating: "a", count: 30))
+    }
+
+    @Test func aTypedWordIsGoneWhenNobodyGoesOn() {
+        var field = TypingField()
+        field.open()
+        _ = field.write(at: 5, mayWrite: true, isDictating: false, isKey: true) { $0.insert("p", isSpoken: $1) }
+        _ = field.write(at: 20, mayWrite: true, isDictating: false, isKey: true) { $0.insert("w", isSpoken: $1) }
+        #expect(field.look(at: 49, mayWrite: true, isDictating: false).isEmpty && field.stretch.seen.hasSuffix("pw"))
+        #expect(field.look(at: 50, mayWrite: true, isDictating: false).isEmpty && field.stretch.isEmpty && !field.needsLook)
+    }
+
+    /// Somebody talks for an hour. It never grows beyond its limit, and everything arrives once.
+    @Test func aLongSpeechStaysSmall() {
+        var field = TypingField(), text = "", said = ""
+        field.open()
+        func take(_ acts: [TypedStretch.Act]) { for act in acts { switch act { case .type(let words): text += words; case .delete(let count): text.removeLast(count) } } }
+        for number in 0..<3000 {
+            let next = "word\(number) "
+            said += next
+            take(field.write(at: Double(number), mayWrite: true, isDictating: true) { $0.insert(next, isSpoken: $1) })
+            #expect(field.stretch.length <= TypedStretch.mostSpoken + 8)
+        }
+        take(field.look(at: 3001, mayWrite: true, isDictating: true))
+        #expect(text == said)
     }
 
     /// A card, the controls, the lock or another app in front: nothing goes out, and nothing comes afterwards.
