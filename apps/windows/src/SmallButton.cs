@@ -26,6 +26,7 @@ sealed partial class SmallButton : Button
     {
         (this.place, this.keep) = (place, keep);
         under = Ui.Lift(new Border(), down: 8, blur: 36);
+        // Without round corners of its own: those would cut off the dot and the shadow.
         Ui.Bare(this, new Grid { Children = { under, circle, sign, dot } }, () => { if (press is not { IsDrag: true }) pressed(); }, 0);
         (HorizontalContentAlignment, VerticalContentAlignment, HorizontalAlignment, VerticalAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch, HorizontalAlignment.Left, VerticalAlignment.Top);
         ToolTipService.SetToolTip(this, "Controls");
@@ -86,7 +87,6 @@ sealed partial class SmallButton : Button
         Size = byFinger ? 36 : 32;
         (Width, Height, sign.FontSize) = (Size, Size, byFinger ? 16 : 14);
         circle.CornerRadius = new CornerRadius(Size / 2 + 1);
-        CornerRadius = new CornerRadius(Size / 2);
         under.Opacity = onTips ? 0 : 1;
         (circle.Background, circle.BorderBrush, sign.Foreground) = onTips ? (Theme.Button, Theme.Button, Theme.ButtonText) : (Theme.Raised, Theme.Line, Theme.Text);
         dot.Opacity = hasFiles ? 1 : 0;
