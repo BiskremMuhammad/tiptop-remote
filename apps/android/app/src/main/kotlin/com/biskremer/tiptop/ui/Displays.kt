@@ -24,6 +24,7 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -72,8 +73,8 @@ private fun Shape(index: Int, isShown: Boolean, picture: ImageBitmap?, spot: Dis
         AbsoluteAlignment.BottomLeft,
     ) {
         val light by animateFloatAsState(if (picture == null) 0f else 1f, tween(250), label = "picture")
-        // Where all are equally big, its edges are cut.
-        if (picture != null) Image(picture, null, Modifier.matchParentSize().graphicsLayer { alpha = light }.clip(RoundedCornerShape(if (isShown) 7.dp else 10.dp)), contentScale = ContentScale.Crop)
+        // Where all are equally big, its edges are cut. Much smaller than it is, it needs the better way to shrink.
+        if (picture != null) Image(picture, null, Modifier.matchParentSize().graphicsLayer { alpha = light }.clip(RoundedCornerShape(if (isShown) 7.dp else 10.dp)), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
         val edge = if (isShown) 2.dp else 5.dp
         // Round with every text size. The line is higher than its figure, so it may stand out of the spot.
         val round = (20 * LocalDensity.current.fontScale).coerceIn(20f, 28f).dp

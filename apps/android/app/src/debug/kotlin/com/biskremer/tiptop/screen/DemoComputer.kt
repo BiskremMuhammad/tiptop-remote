@@ -101,7 +101,7 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
             val wave = 0.5f + 0.5f * sin(line * 10 / 160f + time)
             val (red, green, blue) = BANDS[(display.toInt() - 1) % BANDS.size]
             brush.color = Color.rgb((40 + red * wave).toInt(), (24 + green * wave).toInt(), (18 + blue * wave).toInt())
-            canvas.drawRect(0f, canvas.height * line / lines.toFloat(), canvas.width.toFloat(), canvas.height * (line + 1) / lines.toFloat(), brush)
+            canvas.drawRect(0f, canvas.height * line / lines.toFloat(), canvas.width.toFloat(), canvas.height * (line + 1) / lines.toFloat() + 1, brush)
         }
         val size = canvas.width / 60f
         val at = pointer
