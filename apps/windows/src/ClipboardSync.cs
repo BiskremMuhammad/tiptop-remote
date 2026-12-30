@@ -11,15 +11,17 @@ sealed class ClipboardSync
     readonly Func<bool> isOn;
     readonly Action<string> send;
     readonly Action<string[]>? copied;
+    readonly Func<bool>? isLocked;
     readonly DispatcherQueueTimer timer;
     uint seen;
-    bool stopped, wasOn;
+    bool stopped, wasOn, wasLocked;
 
     /// `sendsCurrent`: the person opening a computer expects what they just copied to be there; the other side only sends what is
     /// copied from now on. `copied`: these files were copied here, or with an empty list, something else was.
-    public ClipboardSync(DispatcherQueue queue, bool sendsCurrent, Func<bool> isOn, Action<string> send, Action<string[]>? copied = null)
+    /// `isLocked`: while it is, nothing that is newly copied goes out, also not later. What comes in does.
+    public ClipboardSync(DispatcherQueue queue, bool sendsCurrent, Func<bool> isOn, Action<string> send, Action<string[]>? copied = null, Func<bool>? isLocked = null)
     {
-        (this.isOn, this.send, this.copied) = (isOn, send, copied);
+        (this.isOn, this.send, this.copied, this.isLocked) = (isOn, send, copied, isLocked);
         wasOn = isOn();
         seen = Native.GetClipboardSequenceNumber() - (sendsCurrent ? 1u : 0);
         timer = queue.CreateTimer();
@@ -37,7 +39,12 @@ sealed class ClipboardSync
         // Turned off: what was copied before isn't shared any more either.
         if (wasOn && !on) copied?.Invoke([]);
         wasOn = on;
+        // It may have been copied since the last look, and unlocked after that.
+        var locked = isLocked?.Invoke() == true;
+        var mayBeFromThen = locked || wasLocked;
+        wasLocked = locked;
         if (now == seen) return;
+        if (mayBeFromThen) { seen = now; copied?.Invoke([]); return; }
         if (!on) { seen = now; return; }
         // Another app may have it open. The next tick tries again.
         if (!ClipboardText.TryRead(out var text, out var files)) return;
