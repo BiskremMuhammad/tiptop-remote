@@ -11,6 +11,7 @@ use p256::ecdsa::{self, SigningKey, signature::Signer};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     net::SocketAddr,
     path::PathBuf,
     sync::atomic::{AtomicU32, Ordering},
@@ -399,8 +400,19 @@ impl App {
         Socket::open(server, path, &self.token).await
     }
 
+    /// Connects, and waits until the server has noted it. It says "connected" a moment before that, and a hint in between
+    /// goes to nobody. Our apps don't miss one: they wait for the answer to a ping, and look at everything then.
     pub async fn live(&self, server: &Server) -> Socket {
-        self.socket(server, "live").await.unwrap()
+        let mut live = self.socket(server, "live").await.unwrap();
+        loop {
+            let message = timeout(SOON, live.0.next()).await.expect("never let in");
+            match message.expect("closed").unwrap() {
+                // The first one comes once the server has let it in.
+                Message::Ping(_) => return live,
+                Message::Close(_) => panic!("not let in"),
+                message => live.1.push_back(message),
+            }
+        }
     }
 
     /// Connects and says that it can be opened.
@@ -424,7 +436,8 @@ impl App {
 
 // MARK: WebSockets
 
-pub struct Socket(pub WebSocketStream<TcpStream>);
+/// And what came while it waited to be let in.
+pub struct Socket(pub WebSocketStream<TcpStream>, VecDeque<Message>);
 
 const SOON: Duration = Duration::from_secs(5);
 
@@ -438,7 +451,7 @@ impl Socket {
             .insert("authorization", format!("Bearer {token}").parse().unwrap());
         let stream = TcpStream::connect(server.address).await.unwrap();
         match client_async(request, stream).await {
-            Ok((socket, _)) => Ok(Socket(socket)),
+            Ok((socket, _)) => Ok(Socket(socket, VecDeque::new())),
             Err(tokio_tungstenite::tungstenite::Error::Http(answer)) => {
                 Err(answer.status().as_u16())
             }
@@ -452,6 +465,9 @@ impl Socket {
 
     /// The next message that isn't a ping or pong. None once closed.
     pub async fn next(&mut self) -> Option<Message> {
+        if let Some(message) = self.1.pop_front() {
+            return Some(message);
+        }
         loop {
             let message = timeout(SOON, self.0.next()).await.expect("nothing came");
             match message? {
@@ -499,7 +515,8 @@ impl Socket {
 
     /// Hints that come within a moment.
     pub async fn quiet(&mut self) -> Vec<String> {
-        let mut hints = vec![];
+        let early = self.1.drain(..);
+        let mut hints: Vec<_> = early.map(|message| message.to_string()).collect();
         while let Ok(Some(Ok(message))) = timeout(Duration::from_millis(150), self.0.next()).await {
             if let Message::Text(text) = message {
                 hints.push(text.to_string());
