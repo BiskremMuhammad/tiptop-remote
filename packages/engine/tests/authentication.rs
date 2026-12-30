@@ -471,6 +471,7 @@ async fn nothing_but_the_expected_messages_gets_through_before_opening() {
         MessageType::Key,
         MessageType::Ping,
         MessageType::ShowDisplay,
+        MessageType::PreviewRequest,
         MessageType::PairConfirm,
         MessageType::PinProof,
     ] {

@@ -109,6 +109,7 @@ final class RemoteSession {
                         return
                     case .pong: meter.countPong(payload)
                     case .displays: await self?.displays.receive(payload)
+                    case .preview: break // Nobody asked for one yet.
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
                     default: guard try transfers.receive(type, payload) else { throw ChannelError.unexpected(type) }
                     }

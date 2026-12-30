@@ -51,6 +51,9 @@ struct Files {
 struct Listening(mpsc::UnboundedSender<FileNews>);
 
 impl SessionEvents for Listening {
+    fn preview(&self, _: u32, _: Option<SmallPicture>) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn files_copied(&self, id: u32, count: u32, name: String) -> Result<(), PlatformError> {
         let _ = self.0.send(FileNews::Copied { id, count, name });
         Ok(())
@@ -76,6 +79,9 @@ impl SessionEvents for Listening {
 struct Silent;
 
 impl SessionEvents for Silent {
+    fn preview(&self, _: u32, _: Option<SmallPicture>) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
         Ok(())
     }
@@ -376,6 +382,8 @@ async fn say_back(mut channel: Channel) {
             MessageType::Clipboard => again::<Clipboard>(&payload),
             MessageType::Displays => again::<Displays>(&payload),
             MessageType::ShowDisplay => again::<ShowDisplay>(&payload),
+            MessageType::PreviewRequest => again::<PreviewRequest>(&payload),
+            MessageType::Preview => payload.to_vec(),
             _ => payload.to_vec(),
         };
         channel.sender.send(kind, &answer).unwrap();

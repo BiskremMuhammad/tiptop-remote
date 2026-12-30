@@ -230,6 +230,21 @@ impl Screens {
         self.wishes.notify_all();
     }
 
+    /// Whether another display is about to be shown.
+    pub(crate) fn is_changing(&self) -> bool {
+        self.lock().target.is_some()
+    }
+
+    /// How the platform finds this one now.
+    pub(crate) fn handle(&self, id: u32) -> Option<String> {
+        self.lock().find(id).map(|one| one.handle.clone())
+    }
+
+    /// Whether this one was on the last list that went out.
+    pub(crate) fn is_listed(&self, id: u32) -> bool {
+        self.lock().sent.iter().any(|one| one.id == id)
+    }
+
     pub(crate) async fn news(&self) {
         self.news.notified().await;
     }
