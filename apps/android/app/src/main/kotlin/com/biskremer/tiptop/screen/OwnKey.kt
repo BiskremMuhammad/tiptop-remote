@@ -144,11 +144,17 @@ class OwnKey(private val key: () -> Int?, private val hands: Hands, private val 
         private val WRITING = (KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) + (KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) +
             listOf(KeyEvent.KEYCODE_COMMA, KeyEvent.KEYCODE_PERIOD, KeyEvent.KEYCODE_GRAVE, KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_LEFT_BRACKET, KeyEvent.KEYCODE_RIGHT_BRACKET, KeyEvent.KEYCODE_BACKSLASH, KeyEvent.KEYCODE_SEMICOLON, KeyEvent.KEYCODE_APOSTROPHE, KeyEvent.KEYCODE_SLASH)
 
+        /** An accent, which waits for its letter, has a mark in its highest bit. All of Unicode's block of them: older Androids don't know the newest, such as the riyal's. */
+        private fun isCurrency(written: Int) = written in 0x20A0..0x20CF || (written > 0 && Character.getType(written) == Character.CURRENCY_SYMBOL.toInt())
+
         /** `get`: what a key writes with these others held, as `KeyCharacterMap.get`. */
         fun isLatin(get: (Int, Int) -> Int) = (KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z).any { get(it, 0).toChar().lowercaseChar() in 'a'..'z' }
-        /** Some keyboards write accents with either Alt. There the left one does it all. */
+        /**
+         * Some keyboards write accents with either Alt. There the left one does it all. Currency signs don't count: Arabic keyboards write only
+         * the riyal with it, and the key shall stay the same for someone who switches between English and Arabic.
+         */
         fun rightAltWrites(get: (Int, Int) -> Int) = WRITING.any { code ->
-            get(code, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON).let { it != 0 && it != get(code, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON) }
+            get(code, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON).let { it != 0 && it != get(code, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON) && !isCurrency(it) }
         }
     }
 }
