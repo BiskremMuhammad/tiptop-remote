@@ -97,7 +97,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
         val cover by animateFloatAsState(if (uncovered && session != null) 0f else 1f, tween(if (uncovered) 350 else 0), label = "cover")
         // Afterwards behind it, still where it was, so that coming out goes back the same way.
         Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.behind(cover == 0f || page.isInFront || asks)) {
-            CompositionLocalProvider(LocalReachable provides (cover > 0 && !asks && !page.isInFront)) { HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, signing.takeIf { isWelcome }, askForNetwork, sendLink, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it } }
+            CompositionLocalProvider(LocalReachable provides (cover > 0 && !asks && !page.isInFront)) { HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, model.updates?.newer != null, signing.takeIf { isWelcome }, askForNetwork, sendLink, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it } }
         }
         // Nothing else is in front of a computer that has no picture yet. Usually it comes before anyone could read this.
         var waits by remember(session) { mutableStateOf(false) }
@@ -118,7 +118,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
         }
         // It stays behind the licences, at the same place.
         AnimatedVisibility(page == Page.Help || page == Page.Licences, Modifier.zIndex(2f).behind(asks || page == Page.Licences), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
-            CompositionLocalProvider(LocalReachable provides (!asks && page != Page.Licences)) { HelpView({ page = Page.Licences }) { page = Page.Home } }
+            CompositionLocalProvider(LocalReachable provides (!asks && page != Page.Licences)) { HelpView(model.updates, { page = Page.Licences }) { page = Page.Home } }
         }
         AnimatedVisibility(page == Page.Licences, Modifier.zIndex(2.5f).behind(asks), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { CompositionLocalProvider(LocalReachable provides !asks) { LicencesView { page = page.back } } }
         AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f).behind(accountAsks), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {

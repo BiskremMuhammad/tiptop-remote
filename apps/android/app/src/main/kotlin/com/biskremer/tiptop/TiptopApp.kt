@@ -83,7 +83,7 @@ class TiptopApp : Application() {
                     }
                 problem?.let(model.viewer::say)
                 Demo.show(model, intent)
-                lock.used = { model.wallpapers.inUse(it); model.viewer.isInUse = it }
+                lock.used = model::inUse
                 // Once more, whatever happened to it meanwhile.
                 old?.retire()
                 ready(model)

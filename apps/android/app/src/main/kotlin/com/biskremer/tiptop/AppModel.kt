@@ -33,6 +33,8 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
     var isBlocked by mutableStateOf(false); private set
     /** Null without an account server. */
     var notices: Notices? = null
+    /** Null for a copy that Google Play can't bring a newer one for. */
+    var updates: Updates? = null
     /** Off in a test with one fixed computer, so that it can't open a real one nearby. */
     var looksAround = true
 
@@ -45,8 +47,11 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
     /** In the background nothing stays open. Opening again asks again. */
     fun wentAway() = turns.sleep()
 
+    /** Somebody has the app in front, unlocked. */
+    fun inUse(isIt: Boolean) { wallpapers.inUse(isIt); viewer.isInUse = isIt; updates?.inUse(isIt) { viewer.session == null } }
+
     /** Another one takes its place, with other keys and the same storage. */
-    fun retire() { notices?.stop(); turns.end() }
+    fun retire() { notices?.stop(); updates?.inUse(false) { false }; turns.end() }
 
     private val turns = Turns {
         viewer.closeAll()
@@ -94,7 +99,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             wallpapers.whenKept = art::keep
             // Computers may also say on a visit which system they run.
             wallpapers.whenChanged = service::refresh
-            return AppModel(settings, art, service, wallpapers, account, scope, opener, Finder(context) { service.found(it); wallpapers.found(it) }).also { model -> account?.let { SystemNotices.start(context.applicationContext as TiptopApp, it, scope).let { notices -> model.notices = notices; it.leaving = notices::leave } } }
+            return AppModel(settings, art, service, wallpapers, account, scope, opener, Finder(context) { service.found(it); wallpapers.found(it) }).also { model -> model.updates = Updates.real(context.applicationContext, settings, scope); account?.let { SystemNotices.start(context.applicationContext as TiptopApp, it, scope).let { notices -> model.notices = notices; it.leaving = notices::leave } } }
         }
 
         /** What the person called this device, such as "My Pixel". */

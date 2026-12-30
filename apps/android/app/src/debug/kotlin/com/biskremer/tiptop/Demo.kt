@@ -65,6 +65,7 @@ import kotlinx.coroutines.launch
  * | `room` | `much` or `little`: draws the computers as on a phone with 3 GB of memory or more, or with less |
  * | `own` | how "Start your own" and "Take off" end: `made`, `closed`, `failed`, `offline`, `unsure`, `once`, `pairs`. Without it they work |
  * | `slow` | `1`: the connection to an open computer is slow |
+ * | `update` | as a copy from Google Play: `here`, `none`, `offline` or `broken` is what a look for a newer version finds. With `nostore` one is here, and Google Play doesn't open |
  * | `name` | what the first computer is called instead of "MacBook Air" |
  */
 object Demo {
@@ -101,8 +102,19 @@ object Demo {
         wallpapers.whenKept = art::keep
         return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null).also { model ->
             made = WeakReference(model)
+            intent.getStringExtra("update")?.let { model.updates = pretendUpdates(it, settings, scope, context) }
             intent.getStringExtra("notices")?.let { model.notices = PretendNotices.make(it, account!!, context.applicationContext as TiptopApp, scope) }
         }
+    }
+
+    private fun pretendUpdates(what: String, settings: Settings, scope: CoroutineScope, context: Context): Updates {
+        // Each start looks again, as the first one of the day does.
+        settings.lookedAt = 0
+        val version = Updates.Version("1.27.105", BuildConfig.VERSION_CODE + if (what == "none") 0 else 1)
+        return Updates(BuildConfig.VERSION_CODE, settings, scope, System::currentTimeMillis, {
+            delay(1500)
+            when (what) { "offline" -> Updates.Answer.NoNetwork; "broken" -> Updates.Answer.Useless; else -> Updates.Answer.Read(version, null) }
+        }) { what != "nostore" && Updates.openStore(context) }
     }
 
     fun show(model: AppModel, intent: Intent) {
