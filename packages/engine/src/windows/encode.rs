@@ -20,7 +20,7 @@ use windows::{
 
 use super::{
     decode::{find, format, pair},
-    gpu::Gpu,
+    gpu::{Gpu, Turn},
     steps::{answer, step},
 };
 use crate::{
@@ -47,7 +47,9 @@ const SLOW: Duration = Duration::from_millis(300);
 /// A copy of the screen. Dropping it gives the texture back to the pool.
 pub struct Screenshot {
     pub texture: ID3D11Texture2D,
+    /// Upright, as the person there sees it. The texture lies on its side when the screen is turned.
     pub size: (u32, u32),
+    pub turn: Turn,
     pub pool: Arc<Mutex<Vec<ID3D11Texture2D>>>,
     /// From `next_number`. The same one again is a repeat.
     pub number: u64,
@@ -56,6 +58,14 @@ pub struct Screenshot {
 pub fn next_number() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(0);
     LAST.fetch_add(1, Ordering::Relaxed)
+}
+
+impl Screenshot {
+    /// For a copy of a screen that is turned.
+    pub fn turned(mut self, turn: Turn) -> Self {
+        (self.size, self.turn) = (turn.size(self.size), turn);
+        self
+    }
 }
 
 unsafe impl Send for Screenshot {}
@@ -208,6 +218,7 @@ impl changeover::Running for Running {
         if is_new {
             self.follow();
         }
+        self.turn = picture.turn;
         let made = self.make(&picture.texture, keyframe).ok()??;
         if let Some(quality) = &mut self.quality {
             quality.made(made.data.len());
@@ -343,6 +354,7 @@ struct Running {
     codec: &'static str,
     /// The screen's.
     source: (u32, u32),
+    turn: Turn,
     size: (u32, u32),
     planes: Planes,
     /// From the encoder itself, for those that don't repeat them in the stream.
@@ -563,6 +575,7 @@ impl Running {
                 ready: 0,
                 codec,
                 source,
+                turn: Turn::None,
                 size,
                 planes,
                 sets: Vec::new(),
@@ -746,7 +759,7 @@ impl Running {
                     luma,
                     chroma,
                 } => {
-                    gpu.split(&screen, luma, chroma, self.size);
+                    gpu.split(&screen, self.turn, luma, chroma, self.size);
                     let buffer =
                         MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)?;
                     buffer.SetCurrentLength(self.size.0 * self.size.1 * 3 / 2)?;
@@ -758,7 +771,7 @@ impl Running {
                     luma,
                     chroma,
                 } => {
-                    gpu.split(&screen, luma, chroma, self.size);
+                    gpu.split(&screen, self.turn, luma, chroma, self.size);
                     let (width, height) = (self.size.0 as usize, self.size.1 as usize);
                     let buffer = MFCreateMemoryBuffer((width * height * 3 / 2) as u32)?;
                     let mut place = std::ptr::null_mut();
