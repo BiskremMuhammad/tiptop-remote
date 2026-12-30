@@ -11,7 +11,10 @@ cat >"$work/bin/gh" <<'G'
 # gh api <address> -q <what>: answers from files named after the question.
 [ ! -e "$GITHUB_FILES/broken" ] || exit 1
 case $2 in
-*/pulls*) file=pulls;;
+*/pulls\?state=all\&head=we:a%2Fchange\&*) file=branch;;
+*/commits/*/pulls*) file=pulls;;
+*/issues/7/events*) file=events;;
+*/runs/1) file=run;;
 *event=pull_request*) file=run-pr;;
 *event=push*) file=run-main;;
 */runs/1/jobs*) file=jobs-pr;;
@@ -34,6 +37,9 @@ key() { look | sed -nE "s/^$1-key=(.*)@.*/\1/p"; }
 world() {
     rm -f "$GITHUB_FILES"/*
     echo '[{"base": {"ref": "main"}}]' >"$GITHUB_FILES/pulls"
+    echo '{"head_branch": "a/change"}' >"$GITHUB_FILES/run"
+    jq -n --arg sha "$(git rev-parse HEAD)" '[{number: 7, base: {ref: "main"}, merged_at: "today", merge_commit_sha: $sha}, {number: 6, base: {ref: "main"}, merged_at: null, merge_commit_sha: "0"}]' >"$GITHUB_FILES/branch"
+    echo '[{"event": "ready_for_review"}, {"event": "merged"}]' >"$GITHUB_FILES/events"
     jq -n --arg sha "$(git rev-parse HEAD^2)" '{workflow_runs: [{id: 1, head_sha: $sha, repository: {id: 5}, head_repository: {id: 5}}]}' >"$GITHUB_FILES/run-pr"
     jq -n --arg sha "$(git rev-parse HEAD^1)" '{workflow_runs: [{id: 2, head_sha: $sha, repository: {id: 5}, head_repository: {id: 5}}]}' >"$GITHUB_FILES/run-main"
     jq -n --arg n "$1" '{jobs: [{name: "apple", conclusion: "success"}, {name: $n, conclusion: "success"}]}' >"$GITHUB_FILES/jobs-pr"
@@ -55,6 +61,19 @@ world "Not $all" ""; is "a job with another name" ""
 world "$all" ""; sed -i.bak 's/"success"/"failure"/' "$GITHUB_FILES/jobs-pr"; is "the job wasn't green" ""
 world "$all" ""; echo '[{"base": {"ref": "main"}}, {"base": {"ref": "other"}}]' >"$GITHUB_FILES/pulls"; is "the same commit was also aimed at another branch" ""
 world "$all" ""; echo '[]' >"$GITHUB_FILES/pulls"; is "no pull request" ""
+# $1: a file of that world. $2: how it is changed.
+but() { jq "$2" "$GITHUB_FILES/$1" >"$GITHUB_FILES/new"; mv "$GITHUB_FILES/new" "$GITHUB_FILES/$1"; }
+world "$all" ""; but branch '.[1].base.ref = "other"'; is "every one of the branch counts" ""
+world "$all" ""; but events '. + [{event: "base_ref_changed"}]'; is "its aim was changed" ""
+world "$all" ""; but events '. + [{event: "automatic_base_change_succeeded"}]'; is "GitHub changed its aim" ""
+world "$all" ""; but branch '.[0].merge_commit_sha = "0"'; is "another one was merged" ""
+world "$all" ""; but branch '.[0].merged_at = null'; is "it wasn't merged" ""
+world "$all" ""; but branch '[]'; is "none of that branch" ""
+world "$all" ""; but branch '. + [range(98) as $i | .[1]]'; is "more of them than one answer holds" ""
+world "$all" ""; but events '[range(100) | {event: "labeled"}]'; is "more happened than one answer holds" ""
+world "$all" ""; but events '[]'; is "nothing is said about it" ""
+world "$all" ""; but run '.head_branch = null'; is "a run without a branch" ""
+world "$all" ""; echo '{"message": "no"}' >"$GITHUB_FILES/events"; is "no right to ask what happened" ""
 world "$all" ""; sed -i.bak 's/"id": 5/"id": 6/' "$GITHUB_FILES/run-pr"; is "somebody's copy of the repo" ""
 world "$all" ""; echo '{"workflow_runs": []}' >"$GITHUB_FILES/run-pr"; is "no run" ""
 world "$all" ""; touch "$GITHUB_FILES/broken"; is "GitHub doesn't answer" ""

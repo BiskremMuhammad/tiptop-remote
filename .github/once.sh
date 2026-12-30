@@ -22,7 +22,7 @@ key() {
 
 # The newest run of this workflow for a commit, and what it says was green. $1: the commit. $2: pull_request or push.
 said() {
-    local run repo="repos/$GITHUB_REPOSITORY"
+    local run branch number repo="repos/$GITHUB_REPOSITORY"
     if [ "$2" = pull_request ]; then
         # A pull request to another branch may have been tested in another way.
         [ "$(gh api "$repo/commits/$1/pulls?per_page=100" -q 'length > 0 and length < 100 and all(.[]; .base.ref == "main")')" = true ] || return 0
@@ -30,6 +30,15 @@ said() {
     run=$(gh api "$repo/actions/workflows/$file/runs?head_sha=$1&event=$2&per_page=1$([ "$2" != push ] || echo '&branch=main')" \
         -q ".workflow_runs[0] | select(.head_sha == \"$1\" and .repository.id == $GITHUB_REPOSITORY_ID and .head_repository.id == $GITHUB_REPOSITORY_ID) | .id")
     [ -n "$run" ] || return 0
+    if [ "$2" = pull_request ]; then
+        # So for every one of the branch, and the one that was merged as this commit kept its aim.
+        branch=$(gh api "$repo/actions/runs/$run" -q '.head_branch // "" | @uri')
+        [ -n "$branch" ] || return 0
+        number=$(gh api "$repo/pulls?state=all&head=${GITHUB_REPOSITORY%/*}:$branch&per_page=100" \
+            -q "select(length < 100 and all(.[]; .base.ref == \"main\")) | map(select(.merged_at and .merge_commit_sha == \"$(git rev-parse HEAD)\")) | select(length == 1) | .[0].number")
+        [[ $number =~ ^[0-9]+$ ]] || return 0
+        [ "$(gh api "$repo/issues/$number/events?per_page=100" -q 'length > 0 and length < 100 and all(.[]; .event | contains("base") | not)')" = true ] || return 0
+    fi
     gh api "$repo/actions/runs/$run/jobs?filter=latest&per_page=100" -q '.jobs[] | select(.conclusion == "success" and (.name | startswith("Tested: "))) | .name'
 }
 
