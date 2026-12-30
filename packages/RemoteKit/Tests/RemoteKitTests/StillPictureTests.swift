@@ -102,7 +102,8 @@ import VideoToolbox
             let pages = (0..<40).map { page($0 * 23) }
             for one in pages { sender.submit(one); try await Task.sleep(for: .milliseconds(17)) }
             moving.append(seen.usual)
-            try await Task.sleep(for: .seconds(1.5))
+            // All that come again, however long this computer needs for them. How long it may take is for the test below.
+            _ = try await seen.rest()
             sharp.append(Self.closeness(try #require(seen.last), pages[39]))
             viewer.close()
         }
