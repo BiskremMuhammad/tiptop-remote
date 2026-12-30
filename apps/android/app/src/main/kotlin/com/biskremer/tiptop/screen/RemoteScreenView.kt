@@ -2,7 +2,6 @@ package com.biskremer.tiptop.screen
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -30,6 +29,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -114,7 +114,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     private fun copy(done: (ImageBitmap?) -> Unit) {
         val (width, height) = session.size ?: return done(null)
         val scale = minOf(1f, SmallPictures.LONGEST / maxOf(width, height).toFloat())
-        val small = Bitmap.createBitmap((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val small = createBitmap((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
         val before = covers
         // Once it was covered, it may be another display already.
         try { PixelCopy.request(video, small, { done(small.takeIf { _ -> it == PixelCopy.SUCCESS && before == covers && coveredSince == null }?.asImageBitmap()) }, handler ?: return done(null)) }

@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.util.Log
 import android.view.Surface
+import androidx.core.graphics.createBitmap
 import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProblem
 import com.biskremer.tiptop.engine.FileProgress
@@ -83,7 +84,7 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
                 Thread.sleep(300)
                 if (round != previews) return@thread
                 val scale = SmallPictures.LONGEST / maxOf(one.width, one.height).toFloat()
-                val small = Bitmap.createBitmap((one.width.toInt() * scale).toInt(), (one.height.toInt() * scale).toInt(), Bitmap.Config.ARGB_8888)
+                val small = createBitmap((one.width.toInt() * scale).toInt(), (one.height.toInt() * scale).toInt())
                 paint(Canvas(small), 2f, one.id)
                 val bytes = ByteBuffer.allocate(small.byteCount).also(small::copyPixelsToBuffer).array()
                 listener.preview(one.id, if (one.id == ALL.last().id) null else SmallPicture(small.width.toUInt(), small.height.toUInt(), bytes))

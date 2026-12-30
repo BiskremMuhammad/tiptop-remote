@@ -1,11 +1,11 @@
 package com.biskremer.tiptop.screen
 
-import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import com.biskremer.tiptop.engine.SmallPicture
 import java.nio.ByteBuffer
 
@@ -63,7 +63,7 @@ class SmallPictures<P : Any>(private val displays: SeenDisplays, private val ask
         fun bitmap(from: SmallPicture): ImageBitmap? {
             val (width, height) = from.width.toInt() to from.height.toInt()
             if (width !in 1..LONGEST || height !in 1..LONGEST || from.rgba.size != width * height * 4) return null
-            return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(ByteBuffer.wrap(from.rgba)) }.asImageBitmap()
+            return createBitmap(width, height).apply { copyPixelsFromBuffer(ByteBuffer.wrap(from.rgba)) }.asImageBitmap()
         }
     }
 }
