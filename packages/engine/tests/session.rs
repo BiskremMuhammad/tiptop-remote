@@ -1240,6 +1240,91 @@ async fn done(host: &mut Channel) -> String {
     }
 }
 
+/// Unplugging a display is just when several whole pictures come close together.
+#[tokio::test]
+async fn with_one_display_left_typing_goes_on_whatever_happens_to_its_first_picture() {
+    let lists = [screens(&[2]), screens(&[1, 2])];
+    let cases = [
+        ("replaced", false),
+        ("restarted", false),
+        ("another is back", true),
+        ("another is back before the picture", true),
+    ];
+    for (what, waits) in cases {
+        let (viewer, host) = opened(1 << 20).await;
+        let (events, mut heard) = Events::new();
+        let viewer = ViewerSession::start(viewer, events);
+        let host = host.into_channel();
+        let list = |list| (host.sender.send_json(MessageType::Displays, list)).unwrap();
+        let show = |sequence: u8, display| {
+            let config = VideoConfig {
+                display: Some(display),
+                ..config()
+            };
+            let sender = &host.sender;
+            sender.send_json(MessageType::VideoConfig, &config).unwrap();
+            let picture = [0, 0, 0, sequence, 1, 0, 0, 0, 1, 7];
+            sender.send(MessageType::VideoFrame, &picture).unwrap();
+        };
+        // The viewer has read everything until here.
+        let mut settled = async || {
+            let text = "here".into();
+            (host
+                .sender
+                .send_json(MessageType::Clipboard, &Clipboard { text }))
+            .unwrap();
+            while !matches!(soon(heard.recv()).await, Some(Event::Clipboard(_))) {}
+        };
+        list(&lists[1]);
+        show(1, 1);
+        soon(viewer.next_picture()).await.unwrap();
+        assert!(viewer.show_display(2));
+        show(2, 2);
+        soon(viewer.next_picture()).await.unwrap();
+        viewer.seen(2);
+        assert!(viewer.typing_waits());
+
+        list(&lists[0]);
+        match what {
+            "replaced" => show(3, 2),
+            "restarted" => {
+                show(3, 2);
+                settled().await;
+                viewer.restart_video();
+            }
+            "another is back" => {
+                show(3, 2);
+                list(&lists[1]);
+            }
+            _ => list(&lists[1]),
+        }
+        show(4, 2);
+        settled().await;
+        let picture = soon(viewer.next_picture()).await.unwrap();
+        assert_eq!(picture.sequence, 4, "{what}");
+        assert_eq!(viewer.typing_waits(), waits, "{what}");
+    }
+}
+
+/// An app gives up on a new display only when nothing more of it comes.
+#[tokio::test(start_paused = true)]
+async fn an_app_can_tell_that_pieces_are_still_coming() {
+    let (viewer, host) = opened_slowly().await;
+    let host = host.into_channel();
+    let viewer = ViewerSession::start(viewer, Events::new().0);
+    (host.sender.send_json(MessageType::VideoConfig, &config())).unwrap();
+    (host.sender.send(MessageType::VideoFrame, &large(1))).unwrap();
+    let mut picture = std::pin::pin!(viewer.next_picture());
+    let (started, mut seconds) = (tokio::time::Instant::now(), 0);
+    while timeout(Duration::from_secs(1), &mut picture).await.is_err() {
+        assert!(viewer.since_piece() < Duration::from_secs(5));
+        seconds += 1;
+    }
+    assert!(seconds > 20 && started.elapsed() > Duration::from_secs(20));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(viewer.since_piece() > Duration::from_secs(5));
+}
+
 /// The viewer's whole part of a change from one display to another.
 #[tokio::test]
 async fn a_viewer_changes_the_display() {
