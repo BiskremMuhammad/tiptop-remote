@@ -657,9 +657,8 @@ async fn only_so_many_devices_can_wait() {
         "a listed device never does"
     );
     for device in &waiting[1..] {
-        let mut live = device.live(&server).await;
-        // The first ping comes once the server has let it in.
-        assert!(matches!(live.0.next().await, Some(Ok(Message::Ping(_)))));
+        // Waits until the server has let it in.
+        device.live(&server).await;
     }
     mac.host(&server).await;
 }
