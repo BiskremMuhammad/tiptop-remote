@@ -91,6 +91,44 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         place()
     }
 
+    /** Another display is on the screen now, so big: all of it, and the pointer in the middle or where the mouse is. Over there it is still on the old one. */
+    fun displayChanged(size: Pair<Int, Int>?) {
+        letGoOfAll()
+        typing?.forget()
+        size?.let { (width, height) -> setPictureSize(width, height) }
+        step(null)
+        val at = mouseAt
+        focus = if (at == null) Point(0.5f, 0.5f) else viewport.fraction(at)
+        if (at == null) pointer.toMiddle(viewport) else pointer.put(at, viewport)
+        coveredSince = null
+        fadesSince = SystemClock.uptimeMillis()
+        invalidate()
+        computer.pointer(focus)
+    }
+    /** The new picture comes out of the dark. A copy of the old one would lie in the window, where screenshots could see it. */
+    private var fadesSince: Long? = null
+    /** Dark since then, until the size of the new picture is known here. */
+    private var coveredSince: Long? = null
+    private fun cover(done: () -> Unit) {
+        coveredSince = SystemClock.uptimeMillis()
+        invalidate()
+        // It is drawn in the first frame, and on the screen by the third.
+        after(3, done)
+    }
+    private fun after(frames: Int, work: () -> Unit) { if (frames == 0) work() else postOnAnimation { after(frames - 1, work) } }
+    private val dark = Paint().apply { color = 0xFF000000.toInt() }
+    private fun drawFade(canvas: Canvas) {
+        val now = SystemClock.uptimeMillis()
+        // Should the new picture not come after all, the old one is back.
+        coveredSince?.let { if (now - it > COVERED) { coveredSince = null; fadesSince = now } }
+        val part = if (coveredSince != null) 0f else (now - (fadesSince ?: return)) / FADE
+        if (part >= 1) { fadesSince = null; return }
+        dark.alpha = ((1 - part) * 255).roundToInt()
+        // All of it, because the picture gets its new place a moment later.
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dark)
+        postInvalidateOnAnimation()
+    }
+
     private fun place() {
         viewport.frame.let { video.layout(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) }
         if (isMouse) { pointer.stay(viewport); invalidate() }
@@ -101,7 +139,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         viewport.frame.let { video.measure(MeasureSpec.makeMeasureSpec(it.width.roundToInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(it.height.roundToInt(), MeasureSpec.EXACTLY)) }
     }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start(); session.closing = ::hideKeyboard; devices.registerInputDeviceListener(unplugged, null) }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start(); session.closing = ::hideKeyboard; session.covering = ::cover; devices.registerInputDeviceListener(unplugged, null) }
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(holding)
@@ -110,6 +148,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         stopGliding()
         clipboard.stop()
         session.closing = null
+        session.covering = null
         devices.unregisterInputDeviceListener(unplugged)
         shortcuts.forget()
     }
@@ -178,6 +217,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         // A finger that was still down when something came in front.
         if (!isInFront) return true
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event)
+        mouseAt = null
         // A pen works as ever.
         if (event.actionMasked == MotionEvent.ACTION_DOWN) isOnPad = isMouse && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
         if (isOnPad) { pad(event); return true }
@@ -376,6 +416,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     /** The usual arrow, over the picture and never larger with zoom. */
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
+        drawFade(canvas)
         if (!isMouse || !isPointerShown || isUnderTips || session.size == null || viewport.seen.isEmpty) return
         val at = tip
         canvas.withTranslation(at.x, at.y) { scale(unit, unit); drawArrow(this) }
@@ -383,7 +424,10 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     // MARK: A connected mouse or trackpad
 
+    /** Of a connected mouse, as long as no finger took over. */
+    private var mouseAt: Point? = null
     private fun mouseMoved(to: Point) {
+        mouseAt = to
         if (isMouse) { isPointerShown = false; pointer.put(to, viewport); invalidate() }
         point(to)
     }
@@ -439,10 +483,11 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     private fun point(at: Point) = computer.pointer(viewport.fraction(at))
 
     private fun press(button: Int, down: Boolean, at: Point, clicks: Int) {
-        if (down) own.clicked()
+        if (down) { own.clicked(); typing?.forget() }
         focus = viewport.fraction(at)
         computer.button(focus, button, down, clicks, keys.modifiers)
-        if (!down) keys.letGo()
+        // The middle one is no click that typing waits for.
+        if (!down) keys.letGo() else if (button < 2) session.displays.clicked()
     }
 
     private fun click(button: Int, at: Point, clicks: Int) {
@@ -548,7 +593,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         if (usage == null) { if (event.action == KeyEvent.ACTION_DOWN && event.unicodeChar != 0) keys.type(event.unicodeChar.toChar().toString()); return true }
         if (event.action == KeyEvent.ACTION_DOWN) {
             // So that copy here, then paste there, works.
-            if (usage == Usages.V && event.repeatCount == 0) clipboard.send()
+            if (usage == Usages.V && event.repeatCount == 0 && !computer.typingWaits) clipboard.send()
             // Shift goes past the on-screen keyboard and this key didn't: typed fast, Shift is up again before this one arrives, or down already though it came later.
             val hadShift = hadShift(event)
             val isDown = keys.modifiers and Usages.modifier(Usages.SHIFT) != 0
@@ -579,12 +624,20 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     private fun hideKeyboard() { keyboard.hideSoftInputFromWindow(windowToken, 0) }
 
     override fun onCheckIsTextEditor() = true
+    private var typing: Typing? = null
 
     override fun onCreateInputConnection(info: EditorInfo): InputConnection {
         // Nothing typed is learned, corrected or suggested, and passwords are often typed here. Saying that it is a password would leave only Latin letters.
         info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_ENTER_ACTION
-        return Typing(this, ::hadShift) { if (isInFront) { session.touch(); it(keys) } }
+        return Typing(this, ::hadShift, { keyboard.restartInput(this) }) { work ->
+            if (!isInFront) return@Typing false
+            session.touch()
+            // The picture may change in between.
+            val waited = computer.typingWaits
+            work(keys)
+            !waited && !computer.typingWaits
+        }.also { typing = it }
     }
 
     companion object {
@@ -596,6 +649,10 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
         /** Only the demo turns this on, to take pictures of it. */
         var showsInPictures = false
+        /** In milliseconds, `quick`. */
+        private const val FADE = 250f
+        /** At most, in milliseconds. */
+        private const val COVERED = 1000L
         /** One notch of a wheel. */
         private const val LINES = 3f
         private val OURS = setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_POWER)
