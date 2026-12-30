@@ -60,8 +60,19 @@ sealed class Updates
     }
 
     /// Once a day at most, or a version that Windows can't put in would have it restart all day.
-    static bool WasTried => Notes.Values[Tried] is string tried && tried.Split(' ') is [var version, var time] && version == Version
-        && long.TryParse(time, out var then) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - then is >= 0 and < 24 * 60 * 60;
+    static bool WasTried
+    {
+        get
+        {
+            try
+            {
+                return Notes.Values[Tried] is string tried && tried.Split(' ') is [var version, var time] && version == Version
+                    && long.TryParse(time, out var then) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - then is >= 0 and < 24 * 60 * 60;
+            }
+            // While Windows puts the new one aside, it sometimes doesn't find this app. The next look asks again.
+            catch (Exception) { return true; }
+        }
+    }
 
     /// Has Windows start this app a few seconds after it ended, which puts the new version in. Returns false if that can't be done.
     static bool ComeBack(bool wasInFront)
@@ -69,14 +80,16 @@ sealed class Updates
         try
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            Notes.Values[Tried] = $"{Version} {now}";
+            // Before anything is noted: when Windows doesn't find this app just now, this was no try.
+            var (family, version) = (Package.Current.Id.FamilyName, Version);
+            Notes.Values[Tried] = $"{version} {now}";
             Notes.Values[Back] = $"{(wasInFront ? "shown" : "hidden")} {now}";
 #if DEMO
             Demo.Keep(Notes);
 #endif
             // By their full names, so that nothing else can answer to them. Windows knows this app by its package, and takes no options for it.
             var (system, windows) = (Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
-            var later = $"/d /c \"\"{system}\\ping.exe\" -n 6 127.0.0.1 >nul & \"{windows}\\explorer.exe\" shell:AppsFolder\\{Package.Current.Id.FamilyName}!App\"";
+            var later = $"/d /c \"\"{system}\\ping.exe\" -n 6 127.0.0.1 >nul & \"{windows}\\explorer.exe\" shell:AppsFolder\\{family}!App\"";
             using var started = Process.Start(new ProcessStartInfo($"{system}\\cmd.exe", later) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = system });
             return started != null;
         }
