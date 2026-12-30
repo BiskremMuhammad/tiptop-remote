@@ -174,6 +174,84 @@ import VideoToolbox
         viewer.close()
     }
 
+    /// Another display of the same computer: the numbers go on, what is unconfirmed still counts, and nothing of the old one follows.
+    @Test func anotherDisplayGoesOnInTheSameSession() async throws {
+        let (near, far) = try await connectedPair()
+        async let v = SecureChannel.connect(over: near)
+        async let h = SecureChannel.accept(over: far)
+        let (viewer, host) = try await (v, h)
+        viewer.allowLargeFrames(); host.allowLargeFrames()
+        let first = try #require(DisplayID(1)), second = try #require(DisplayID(2))
+        let sender = VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: host, display: first)
+        sender.repeatsForEach = 0
+        func next() async throws -> (config: VideoConfig?, frame: VideoFrame) {
+            var config: VideoConfig?
+            while true {
+                let m = try await viewer.receive()
+                if m.type == .videoConfig { config = try m.payload.decoded() }
+                if m.type == .videoFrame { return (config, try #require(VideoFrame(payload: m.payload))) }
+            }
+        }
+        sender.submit(picture(640, 360, shade: 60))
+        var got = try await next()
+        #expect(got.config?.display == first && got.frame.isKeyframe && got.frame.sequence == 1)
+        #expect(!sender.confirm(1), "Nobody waits for that one")
+
+        sender.submit(picture(640, 360, shade: 90))
+        sender.submit(picture(640, 360, shade: 95))
+        try sender.show(second, width: 480, height: 640, image: picture(480, 640, shade: 120))
+        var last: UInt32 = 1, isNew = false
+        while !isNew {
+            got = try await next()
+            #expect(got.frame.sequence > last)
+            last = got.frame.sequence
+            isNew = got.config != nil
+            if !isNew { #expect(!sender.confirm(last), "Still the old one") }
+        }
+        #expect(got.config?.display == second && got.config?.width == 480 && got.config?.height == 640 && got.frame.isKeyframe)
+        #expect(sender.confirm(last) && !sender.confirm(last), "Once")
+
+        sender.wholePicture()
+        got = try await next()
+        #expect(got.config?.display == second && got.frame.isKeyframe && sender.confirm(got.frame.sequence))
+        // It stays with another codec.
+        try sender.use(VideoRequest(codecs: ["h264"]))
+        got = try await next()
+        #expect(got.config?.display == second && got.config?.codec == "h264" && got.config?.width == 480)
+        viewer.close()
+    }
+
+    private final class LateEncoder: VideoEncoder, @unchecked Sendable {
+        init() throws { try super.init(width: 640, height: 360) }
+        override func encode(_ image: CVImageBuffer, keyframe: Bool, evenly: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+            try super.encode(image, keyframe: keyframe, evenly: evenly) { output in DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { completion(output) } }
+        }
+    }
+
+    /// A picture of the old display that was still being made when the new one came. Shown after it, a click would land on the wrong one.
+    @Test func aLatePictureOfTheOldDisplayGoesNowhere() async throws {
+        let (near, far) = try await connectedPair()
+        async let v = SecureChannel.connect(over: near)
+        async let h = SecureChannel.accept(over: far)
+        let (viewer, host) = try await (v, h)
+        viewer.allowLargeFrames(); host.allowLargeFrames()
+        let first = try #require(DisplayID(1)), second = try #require(DisplayID(2))
+        let sender = VideoSender(encoder: try LateEncoder(), channel: host, display: first)
+        sender.repeatsForEach = 0
+        sender.submit(picture(640, 360, shade: 60))
+        try sender.show(second, width: 480, height: 640, image: picture(480, 640, shade: 120))
+        Task { try await Task.sleep(for: .seconds(1)); try host.send(.pong) }
+        var said: [DisplayID?] = [], frames = 0
+        while true {
+            let m = try await viewer.receive()
+            if m.type == .pong { break }
+            if m.type == .videoConfig { said.append(try m.payload.decoded(as: VideoConfig.self).display) }
+            if m.type == .videoFrame { frames += 1 }
+        }
+        #expect(said == [second] && frames == 1)
+        viewer.close()
+    }
+
     /// A Windows viewer without HEVC, watching a 5K screen: the picture changes to H.264, scaled to what its decoders can show.
     @Test func aViewerCanAskForH264() async throws {
         let (near, far) = try await connectedPair()
