@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32;
+using Tiptop.Engine;
 using Windows.ApplicationModel;
 
 namespace Tiptop;
@@ -14,6 +15,8 @@ sealed class Settings
     public bool HomeIsList { get; set; }
     public bool ShareClipboard { get; set; } = true;
     public bool AltIsCommand { get; set; }
+    /// The key for shortcuts in an open computer. Nothing: nobody chose, and the keyboard in use decides.
+    [JsonConverter(typeof(JsonStringEnumConverter<OwnKey>))] public OwnKey? ShortcutKey { get; set; }
     /// One round button instead of the bar over an open computer, and where it stands: 0 at the left end of the top edge, 1 at the right one.
     public bool SmallControls { get; set; }
     public double SmallControlsPlace { get; set; } = 0.5;

@@ -104,7 +104,7 @@ sealed partial class SessionView
     /// nobody says when it goes from the bar over the edge.
     void Look()
     {
-        if (!IsHitTestVisible || Ui.InFront != null || controls != null || tips != null || !Native.GetCursorPos(out var now)) return;
+        if (!IsHitTestVisible || Ui.InFront != null || controls != null || tips != null || list != null || !Native.GetCursorPos(out var now)) return;
         var corner = new Native.Place();
         Native.ClientToScreen(window.Handle, ref corner);
         var scale = XamlRoot.RasterizationScale;
