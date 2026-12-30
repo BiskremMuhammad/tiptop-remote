@@ -26,9 +26,10 @@ public final class VideoSender: @unchecked Sendable {
     private var needsKeyframe = true
     /// How often the last picture was sent again because the encoder dropped it.
     private var tries = 0
-    static let mostTries = 20
-    private let pause: DispatchTimeInterval
-    /// For all of them together, because a broken encoder may take a second to fail.
+    /// So often it comes again after `pause`, and then after `longPause`, until it gets through or a newer one comes.
+    static let quickTries = 20
+    private let pause: DispatchTimeInterval, longPause: DispatchTimeInterval
+    /// For all quick ones together, because a broken encoder may take a second to fail.
     private let trying: Duration
     private var droppedSince: ContinuousClock.Instant?
     /// What the pictures show, for a host with several displays. It changes only with the encoder.
@@ -64,8 +65,8 @@ public final class VideoSender: @unchecked Sendable {
         self.init(encoder: encoder, channel: channel)
         self.display = display
     }
-    init(encoder: VideoEncoder, channel: SecureChannel, window: Int, pause: DispatchTimeInterval, trying: Duration = .seconds(5)) {
-        self.encoder = encoder; self.channel = channel; self.window = window; self.pause = pause; self.trying = trying
+    init(encoder: VideoEncoder, channel: SecureChannel, window: Int, pause: DispatchTimeInterval, longPause: DispatchTimeInterval = .seconds(1), trying: Duration = .seconds(5)) {
+        self.encoder = encoder; self.channel = channel; self.window = window; self.pause = pause; self.longPause = longPause; self.trying = trying
         let mostBits = min(channel.mostBits, VideoEncoder.mostBits)
         isRelay = mostBits < VideoEncoder.mostBits
         line = NarrowLine(mostBits: mostBits)
@@ -242,9 +243,10 @@ public final class VideoSender: @unchecked Sendable {
             // On a still screen no newer one comes, and the viewer would see nothing.
             let now = ContinuousClock.now, since = droppedSince ?? now
             droppedSince = since
-            guard number == sequence, tries < Self.mostTries, now - since < trying else { return }
+            guard number == sequence else { return }
+            let isQuick = tries < Self.quickTries && now - since < trying
             tries += 1
-            queue.asyncAfter(deadline: .now() + pause) { [weak self] in
+            queue.asyncAfter(deadline: .now() + (isQuick ? pause : longPause)) { [weak self] in
                 guard let self, latestIsSent, number == sequence else { return }
                 latestIsSent = false
                 pump()

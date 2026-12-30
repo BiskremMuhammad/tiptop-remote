@@ -291,10 +291,10 @@ import Testing
         #expect((34...37).contains(end ?? 0), "\(String(describing: end))")
     }
 
-    /// The encoder there gives up on the first one, and the screen is still. The old picture must not stay for ever.
+    /// The other computer gives up on the first one, as one from before did, and the screen is still. The old picture must not stay for ever.
     @Test func aWholePictureThatNeverComesIsAskedForAgain() async throws {
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360), whole = WholePicture()
-        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(20), trying: .milliseconds(100))
+        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(20), longPause: .seconds(60), trying: .milliseconds(100))
         sender.repeatsForEach = 0
         sender.submit(VideoTests().picture(640, 360, shade: 90))
         #expect(try await viewer.receive().type == .videoConfig)
@@ -375,17 +375,59 @@ import Testing
         viewer.close(); host.close()
     }
 
-    /// Also when each try takes long.
-    @Test func itDoesNotTryForLong() async throws {
+    /// Only for a while it tries quickly. Also when each try takes long.
+    @Test func itSoonTriesSlowly() async throws {
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
         encoder.drops = .max
-        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(100), trying: .milliseconds(350))
+        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(100), longPause: .seconds(60), trying: .milliseconds(350))
         sender.submit(VideoTests().picture(640, 360, shade: 90))
         await until { encoder.calls.value > 1 }
         // Time for all twenty. A slow machine only makes it fewer than five.
         try await Task.sleep(for: .seconds(2))
         #expect((2...5).contains(encoder.calls.value))
         withExtendedLifetime(sender) {}
+        viewer.close(); host.close()
+    }
+
+    /// More losses than it tries quickly, and nothing moves. The viewer would keep an old page.
+    @Test func aStillPageGetsThroughAfterManyLosses() async throws {
+        let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
+        encoder.drops = 25
+        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(5), longPause: .milliseconds(50))
+        sender.repeatsForEach = 0
+        sender.submit(VideoTests().picture(640, 360, shade: 90))
+        #expect(try await within("a picture") { try await viewer.receive() }.type == .videoConfig)
+        #expect(try await viewer.receive().type == .videoFrame)
+        // It came through, so that was the last try.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(encoder.calls.value == 26)
+        withExtendedLifetime(sender) {}
+        viewer.close(); host.close()
+    }
+
+    /// The slow tries end with a newer picture, and with the sender.
+    @Test func slowTriesEnd() async throws {
+        let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
+        encoder.drops = 25
+        var sender: VideoSender? = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(5), longPause: .milliseconds(400))
+        sender!.repeatsForEach = 0
+        sender!.submit(VideoTests().picture(640, 360, shade: 90))
+        await until { encoder.calls.value >= 21 }
+        // Now it waits to try slowly. The newer one comes in between, and is tried quickly again.
+        sender!.submit(VideoTests().picture(640, 360, shade: 120))
+        #expect(try await within("a picture") { try await viewer.receive() }.type == .videoConfig)
+        #expect(try await viewer.receive().type == .videoFrame)
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(encoder.calls.value == 26, "Nothing comes of the older one any more")
+
+        encoder.drops = .max
+        sender!.submit(VideoTests().picture(640, 360, shade: 60))
+        await until { encoder.calls.value >= 26 + 21 }
+        sender = nil
+        try await Task.sleep(for: .milliseconds(200))
+        let before = encoder.calls.value
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(encoder.calls.value == before)
         viewer.close(); host.close()
     }
 
@@ -410,14 +452,14 @@ import Testing
         #expect(late.value == 1, "What came too late is put away, once")
     }
 
-    @Test func itDoesNotTryForEver() async throws {
+    @Test func onlySoManyTriesAreQuick() async throws {
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
         encoder.drops = .max
-        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(2), trying: .seconds(40))
+        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(2), longPause: .seconds(60), trying: .seconds(40))
         sender.submit(VideoTests().picture(640, 360, shade: 90))
-        await until { encoder.calls.value > VideoSender.mostTries }
+        await until { encoder.calls.value > VideoSender.quickTries }
         try await Task.sleep(for: .milliseconds(500))
-        #expect(encoder.calls.value == 1 + VideoSender.mostTries)
+        #expect(encoder.calls.value == 1 + VideoSender.quickTries)
         withExtendedLifetime(sender) {}
         viewer.close(); host.close()
     }
