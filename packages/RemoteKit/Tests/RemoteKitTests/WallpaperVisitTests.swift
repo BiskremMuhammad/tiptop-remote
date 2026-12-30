@@ -565,7 +565,8 @@ import Testing
             if saysWho { try await channel.send(.hostAuth, json: HostAuth(name: "Studio", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: ""), wallpaper: true)) }
             while (try? await channel.receive()) != nil {}
         }
-        let visitor = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey, patience: .milliseconds(300))
+        // Long enough for a busy computer to get as far as it should.
+        let visitor = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey, patience: .seconds(3))
         let error = await #expect(throws: (any Error).self) { _ = try await visitor.visit(near, host: me, have: nil) }
         #expect({ if case AuthError.timedOut? = error { true } else { false } }(), "\(String(describing: error))")
         #expect(ContinuousClock.now - started < .seconds(10) && WallpaperVisitor(viewerKey: Data(), deviceKey: deviceKey).patience == .seconds(15))
