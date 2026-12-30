@@ -31,6 +31,11 @@ Corner corner(uint id : SV_VertexID) {
     return c;
 }
 
+// Windows gives the pictures of a turned screen unturned. These turn them, as far as the screen is.
+Corner quarter(uint id : SV_VertexID) { Corner c = corner(id); c.at = float2(c.at.y, 1 - c.at.x); return c; }
+Corner half_way(uint id : SV_VertexID) { Corner c = corner(id); c.at = 1 - c.at; return c; }
+Corner three_quarters(uint id : SV_VertexID) { Corner c = corner(id); c.at = float2(1 - c.at.y, c.at.x); return c; }
+
 float4 show(Corner c) : SV_Target {
     float2 at = min(c.at * scale, last);
     float y = (first.Sample(smooth, at).r - 16 / 255.0) * (255 / 219.0);
@@ -49,12 +54,41 @@ float2 chroma(Corner c) : SV_Target {
 }
 ";
 
+/// How far a screen is turned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    None,
+    Quarter,
+    Half,
+    ThreeQuarters,
+}
+
+impl Turn {
+    pub fn of(rotation: DXGI_MODE_ROTATION) -> Self {
+        match rotation {
+            DXGI_MODE_ROTATION_ROTATE90 => Self::Quarter,
+            DXGI_MODE_ROTATION_ROTATE180 => Self::Half,
+            DXGI_MODE_ROTATION_ROTATE270 => Self::ThreeQuarters,
+            _ => Self::None,
+        }
+    }
+
+    /// The size of a picture after that.
+    pub fn size(self, (width, height): (u32, u32)) -> (u32, u32) {
+        match self {
+            Self::None | Self::Half => (width, height),
+            Self::Quarter | Self::ThreeQuarters => (height, width),
+        }
+    }
+}
+
 pub struct Gpu {
     pub device: ID3D11Device,
     pub context: ID3D11DeviceContext,
     /// `None` on a PC without one: Windows then draws on the processor.
     pub manager: Option<IMFDXGIDeviceManager>,
-    corner: ID3D11VertexShader,
+    /// One for each `Turn`.
+    corners: [ID3D11VertexShader; 4],
     show: ID3D11PixelShader,
     luma: ID3D11PixelShader,
     chroma: ID3D11PixelShader,
@@ -107,12 +141,13 @@ impl Gpu {
                 device.CreatePixelShader(bytes(&code), None, Some(&mut shader))?;
                 Ok(shader.expect("made by the call above"))
             };
-            let (mut corner, mut smooth, mut setup) = (None, None, None);
-            device.CreateVertexShader(
-                bytes(&compile(s!("corner"), s!("vs_4_0"))?),
-                None,
-                Some(&mut corner),
-            )?;
+            let corner = |name| -> Result<ID3D11VertexShader> {
+                let code = compile(name, s!("vs_4_0"))?;
+                let mut shader = None;
+                device.CreateVertexShader(bytes(&code), None, Some(&mut shader))?;
+                Ok(shader.expect("made by the call above"))
+            };
+            let (mut smooth, mut setup) = (None, None);
             device.CreateSamplerState(
                 &D3D11_SAMPLER_DESC {
                     Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -138,7 +173,12 @@ impl Gpu {
                 show: pixel(s!("show"))?,
                 luma: pixel(s!("luma"))?,
                 chroma: pixel(s!("chroma"))?,
-                corner: corner.expect("made by the call above"),
+                corners: [
+                    corner(s!("corner"))?,
+                    corner(s!("quarter"))?,
+                    corner(s!("half_way"))?,
+                    corner(s!("three_quarters"))?,
+                ],
                 smooth: smooth.expect("made by the call above"),
                 setup: setup.expect("made by the call above"),
                 device,
@@ -290,6 +330,7 @@ impl Gpu {
                 .PSSetConstantBuffers(0, Some(&[Some(self.setup.clone())]));
         }
         self.draw(
+            Turn::None,
             &self.show,
             &planes.each_ref().map(|plane| Some(plane.clone())),
             target,
@@ -297,21 +338,29 @@ impl Gpu {
         );
     }
 
-    /// Turns a screen into the two planes a video encoder takes, scaling it on the way.
+    /// Makes a screen into the two planes a video encoder takes, scaling it on the way. A turned one comes out upright.
     pub fn split(
         &self,
         screen: &ID3D11ShaderResourceView,
+        turn: Turn,
         luma: &ID3D11RenderTargetView,
         chroma: &ID3D11RenderTargetView,
         (width, height): (u32, u32),
     ) {
         let (screen, w, h) = ([Some(screen.clone())], width as f32, height as f32);
-        self.draw(&self.luma, &screen, luma, [0.0, 0.0, w, h]);
-        self.draw(&self.chroma, &screen, chroma, [0.0, 0.0, w / 2.0, h / 2.0]);
+        self.draw(turn, &self.luma, &screen, luma, [0.0, 0.0, w, h]);
+        self.draw(
+            turn,
+            &self.chroma,
+            &screen,
+            chroma,
+            [0.0, 0.0, w / 2.0, h / 2.0],
+        );
     }
 
     fn draw(
         &self,
+        turn: Turn,
         shader: &ID3D11PixelShader,
         from: &[Option<ID3D11ShaderResourceView>],
         to: &ID3D11RenderTargetView,
@@ -321,7 +370,7 @@ impl Gpu {
         unsafe {
             let context = &self.context;
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            context.VSSetShader(&self.corner, None);
+            context.VSSetShader(&self.corners[turn as usize], None);
             context.PSSetShader(shader, None);
             context.PSSetSamplers(0, Some(&[Some(self.smooth.clone())]));
             context.OMSetRenderTargets(Some(&[Some(to.clone())]), None);
