@@ -67,7 +67,8 @@ final class SharedFiles {
     #if os(macOS)
     var howTo: String { "Now copy the files on \(computer)" }
     #else
-    var howTo: String { SessionControls.isMouse ? "Now tap a file with two fingers, then Copy" : "Now hold a file, then tap Copy" }
+    var howTo: String { Self.howTo(SessionControls.isMouse) }
+    static func howTo(_ isMouse: Bool) -> String { isMouse ? "Now tap a file with two fingers, then Copy" : "Now hold a file, then tap Copy" }
     #endif
     /// Each way by itself.
     var isSending: Bool { preparing > 0 || moving.contains(where: \.isSending) }
@@ -98,6 +99,13 @@ extension CopiedFiles {
 /// One line about files: what is moving, how it ended, or what can be saved. Nothing when there is nothing to say.
 struct FileStatus: View {
     let files: SharedFiles
+    #if os(iOS)
+    /// It may be changed while the line shows.
+    @AppStorage(SessionControls.mouse) private var isMouse = false
+    private var howTo: String { SharedFiles.howTo(isMouse) }
+    #else
+    private var howTo: String { files.howTo }
+    #endif
 
     var body: some View {
         HStack(spacing: 8) {
@@ -121,7 +129,7 @@ struct FileStatus: View {
             } else if let line = files.offers.line {
                 switch line {
                 case .howTo:
-                    Text(files.howTo).lineLimit(Theme.lines(1)).truncationMode(.middle)
+                    Text(howTo).lineLimit(Theme.lines(1)).truncationMode(.middle)
                     cross("Close") { files.close(line) }
                 case .save(let copied):
                     Button { files.save(copied.id) } label: { Label(copied.saveWords, systemImage: "square.and.arrow.down").fontWeight(.semibold).lineLimit(Theme.lines(1)).truncationMode(.middle) }

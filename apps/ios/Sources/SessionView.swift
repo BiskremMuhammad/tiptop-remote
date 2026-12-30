@@ -74,7 +74,8 @@ struct SessionView: View {
         .onChange(of: controls.cover) { if controls.cover != .none, isTyping { setTyping(false) } }
         .onChange(of: isCovered) { if isCovered { controls.close() } }
         // Of the mouse as soon as it was chosen and the controls are closed. Closing also belongs to leaving, and then nothing comes any more.
-        .task(id: [isThere && !isCovered, isMouse, controls.isOpen]) { if isThere, !isCovered, !session.isOver { controls.showOnce(isMouse ? .mouse : .touch) } }
+        // Not over the keyboard or the question what to send, which may be what closed the controls.
+        .task(id: [isThere && !isCovered, isMouse, controls.isOpen, isTyping, sends]) { if isThere, !isCovered, !isTyping, !sends, !session.isOver { controls.showOnce(isMouse ? .mouse : .touch) } }
         .onAppear { hasKeyboard = GCKeyboard.coalesced != nil }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in hasKeyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in hasKeyboard = GCKeyboard.coalesced != nil }

@@ -159,6 +159,7 @@ final class RemoteScreenView: UIView {
             fingers.append(touch)
             if isOnPad {
                 hasOwnPointer = false
+                if fingers.count == 1 { pointer.began() }
                 act(pad.began(places, at: touch.timestamp))
                 holding?.invalidate()
                 if pad.mayHold { holding = Timer.scheduledTimer(withTimeInterval: MousePad.holdTime, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.heldOnPad() } } }
@@ -275,14 +276,13 @@ final class RemoteScreenView: UIView {
         didSet {
             guard isMouse != oldValue else { return }
             showArrow()
-            if isMouse, !viewport.seen.isEmpty { pointer = viewport.fraction(CGPoint(x: viewport.seen.midX, y: viewport.seen.midY)); placeArrow() }
+            if isMouse { pointer.toMiddle(of: viewport); placeArrow() }
         }
     }
     private var pad = MousePad()
     /// These fingers. A pen works as ever.
     private var isOnPad = false
-    /// On the other screen, from 0 to 1.
-    private var pointer = CGPoint(x: 0.5, y: 0.5)
+    private var pointer = GlassPointer()
     private let arrow = Arrow()
     /// A connected mouse or trackpad was used last, and the system draws its pointer.
     private var hasOwnPointer = false { didSet { showArrow() } }
@@ -290,12 +290,12 @@ final class RemoteScreenView: UIView {
     private func showArrow() { arrow.isHidden = !isMouse || hasOwnPointer || cover == .tips }
     private var pushing: CADisplayLink?
     private var places: [MousePad.Point] { fingers.map { let at = $0.location(in: self); return .init(at.x, at.y) } }
-    private var tip: CGPoint { viewport.place(pointer) }
+    private var tip: CGPoint { pointer.tip(in: viewport) }
 
     /// Never out of sight.
     private func placeArrow() {
         guard isMouse, !viewport.seen.isEmpty else { return }
-        pointer = viewport.fraction(viewport.nearest(tip))
+        pointer.stay(in: viewport)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         arrow.position = tip
@@ -305,11 +305,12 @@ final class RemoteScreenView: UIView {
         for act in acts {
             switch act {
             case .move(let x, let y):
-                pointer = viewport.fraction(viewport.nearest(CGPoint(x: tip.x + x, y: tip.y + y)))
-                focus = pointer
-                placeArrow()
-                point(at: tip)
+                pointer.move(x, y, in: viewport)
+                showPointer()
                 startPushing()
+            case .back:
+                pointer.back(in: viewport)
+                showPointer()
             case .click(let count): click(0, at: tip, clicks: count)
             case .rightClick: click(1, at: tip, clicks: 1)
             case .hold:
@@ -325,31 +326,25 @@ final class RemoteScreenView: UIView {
             }
         }
     }
+    private func showPointer() {
+        focus = pointer.place
+        placeArrow()
+        point(at: tip)
+    }
     private func heldOnPad() { act(pad.held()) }
 
     /// Near an edge the pointer pushes a picture that goes on there, for as long as the finger is down.
-    private func push() -> CGVector {
-        guard isMouse, pad.isPointing, cover == .none else { return .zero }
-        // Not only when it is zoomed: with the keyboard up all of the picture may be higher than its room.
-        let room = viewport.reach
-        return CGVector(dx: -EdgePush.speed(at: tip.x - room.minX, length: room.width), dy: -EdgePush.speed(at: tip.y - room.minY, length: room.height))
-    }
     private func startPushing() {
-        guard pushing == nil, push() != .zero else { return }
+        guard pushing == nil, isMouse, pad.isPointing, cover == .none, pointer.isAtEdge(of: viewport) else { return }
         pushing = CADisplayLink(target: Weak(self), selector: #selector(Weak.push))
         pushing?.add(to: .main, forMode: .common)
     }
     private func stopPushing() { pushing?.invalidate(); pushing = nil }
     fileprivate func pushOn(_ link: CADisplayLink) {
-        let speed = push(), before = viewport.frame.origin, seconds = min(0.05, max(0, link.targetTimestamp - link.timestamp)), here = tip
-        viewport.move(by: CGVector(dx: speed.dx * seconds, dy: speed.dy * seconds))
-        // At its end, or the pointer is away from the edge.
-        guard viewport.frame.origin != before else { return stopPushing() }
-        // The pointer stays where it is here. Something else is under it now, and what is dragged comes along.
-        pointer = viewport.fraction(here)
-        focus = pointer
+        guard isMouse, pad.isPointing, cover == .none, pointer.push(&viewport, for: min(0.05, max(0, link.targetTimestamp - link.timestamp))) else { return stopPushing() }
         place()
-        point(at: tip)
+        // What is dragged comes along.
+        showPointer()
     }
 
     /// The usual arrow, never larger with zoom.
@@ -372,7 +367,7 @@ final class RemoteScreenView: UIView {
 
     /// It has a pointer of its own. Ours goes along unseen until a finger comes back.
     private func mouseMoved(to place: CGPoint) {
-        if isMouse { hasOwnPointer = true; pointer = viewport.fraction(place); placeArrow() }
+        if isMouse { hasOwnPointer = true; pointer.put(place, in: viewport); placeArrow() }
         point(at: place)
     }
 

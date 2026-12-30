@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import RemoteKit
 
@@ -34,7 +35,7 @@ struct MousePadTests {
         // A thumb rolls a little. The click is where the pointer was.
         var acts = pad.began([here], at: 5) + pad.moved([Point(105, 103)], at: 5.05)
         acts += pad.ended(first: true, left: 0, at: 5.1)
-        #expect(acts.last == .click(count: 1) && way(acts) == Point(0, 0))
+        #expect(acts.count == 3 && acts.suffix(2) == [.back, .click(count: 1)])
         // Slid in between: it is another place.
         _ = pad.began([here], at: 5.2); _ = pad.moved([Point(140, 100)], at: 5.25); _ = pad.ended(first: true, left: 0, at: 5.3)
         #expect(tap(&pad, at: 5.4) == [.click(count: 1)])
@@ -136,6 +137,73 @@ struct MousePadTests {
         #expect(along(-800, 400) == [0, 400] && along(-800, 400.4) == [0, 400], "Its end")
         #expect(along(0, 400) == [0, 400] && along(100, 300) == [100, 300], "All of it")
         #expect(along(-300, 5) == [0, 5] && PointerReach.along(room: (0, 10), picture: (-50, 90), arrow: 16) == (0, 0), "Hardly any room")
+    }
+
+    /// What a view does with all of that, on a room of 800 x 500 with a picture of the same shape.
+    private struct Glass {
+        var pad = MousePad(), view = Viewport(), pointer = GlassPointer(), time = 0.0
+        /// Where on the other screen it was clicked or taken hold of.
+        var pressed: [CGPoint] = []
+        init(zoom: Double, at tip: CGPoint) {
+            view.setPicture(CGSize(width: 1600, height: 1000))
+            view.setRoom(full: CGRect(x: 0, y: 0, width: 800, height: 500), free: CGRect(x: 0, y: 0, width: 800, height: 500), focus: CGPoint(x: 0.5, y: 0.5))
+            view.zoom(by: zoom, around: CGPoint(x: 400, y: 250))
+            pointer.put(tip, in: view)
+        }
+        mutating func act(_ acts: [MousePad.Act]) {
+            for act in acts {
+                switch act {
+                case .move(let x, let y): pointer.move(x, y, in: view)
+                case .back: pointer.back(in: view)
+                case .click, .rightClick, .hold: pressed.append(pointer.place)
+                default: break
+                }
+            }
+        }
+        /// Down, and rolling this far in as many steps, 60 a second, with the picture pushed in between.
+        mutating func finger(_ x: Double, _ y: Double, steps: Int) {
+            pointer.began()
+            act(pad.began([.init(100, 100)], at: time))
+            for step in 1...steps {
+                time += 1 / 60
+                act(pad.moved([.init(100 + x * Double(step) / Double(steps), 100 + y * Double(step) / Double(steps))], at: time))
+                if pad.isPointing { _ = pointer.push(&view, for: 1 / 60) }
+            }
+        }
+    }
+
+    @Test func aTapClicksWhereThePointerWas() {
+        for zoom in [1.0, 2, 5] {
+            for tip in [CGPoint(x: 400, y: 250), CGPoint(x: 800, y: 500), CGPoint(x: 0, y: 0), CGPoint(x: 764, y: 456), CGPoint(x: 20, y: 480), CGPoint(x: 799, y: 3)] {
+                for (x, y) in [(4.5, 0.0), (-4.5, 0), (3, 3), (0, -4.5)] {
+                    var glass = Glass(zoom: zoom, at: tip)
+                    let was = glass.pointer.place, frame = glass.view.frame
+                    glass.finger(x, y, steps: 6)
+                    glass.act(glass.pad.ended(first: true, left: 0, at: glass.time))
+                    #expect(glass.pressed == [was] && glass.view.frame == frame, "A tap at \(tip), \(zoom) x")
+                    var held = Glass(zoom: zoom, at: tip)
+                    held.finger(x, y, steps: 24)
+                    held.act(held.pad.held())
+                    #expect(held.pressed == [was] && held.view.frame == frame, "Held at \(tip), \(zoom) x")
+                    var two = Glass(zoom: zoom, at: tip)
+                    two.finger(x, y, steps: 3)
+                    two.act(two.pad.began([.init(100 + x, 100 + y), .init(150, 100)], at: two.time))
+                    two.act(two.pad.ended(first: true, left: 0, at: two.time + 0.1))
+                    #expect(two.pressed == [was], "With two at \(tip), \(zoom) x")
+                }
+            }
+        }
+    }
+
+    /// Sliding to an edge and staying there brings the picture's end. Then the tip gets to its very last point, and what was under it goes along.
+    @Test func slidingToAnEdgeGoesOnToTheEnd() {
+        var glass = Glass(zoom: 3, at: CGPoint(x: 400, y: 250))
+        glass.finger(300, 200, steps: 30)
+        #expect(glass.pointer.tip(in: glass.view).x <= 784.01 || glass.view.frame.maxX < 800.5)
+        for _ in 0..<600 { _ = glass.pointer.push(&glass.view, for: 1 / 60) }
+        #expect(abs(glass.view.frame.maxX - 800) < 0.01 && abs(glass.view.frame.maxY - 500) < 0.01)
+        glass.finger(200, 200, steps: 20)
+        #expect(glass.pointer.place == CGPoint(x: 1, y: 1))
     }
 
     /// The pointer goes as far as it can, and the picture comes until its last point is under the tip. Equally fast on all sides.
