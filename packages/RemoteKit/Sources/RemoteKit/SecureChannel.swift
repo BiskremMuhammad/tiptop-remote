@@ -126,14 +126,6 @@ public final class SecureChannel: @unchecked Sendable {
         try await withTaskCancellationHandler { try await receiveNext() } onCancel: { stream.close() }
     }
 
-    /// For an opened computer: what it knows but doesn't answer goes nowhere, and the session goes on.
-    public func receive(skipping types: Set<MessageType>) async throws -> (type: MessageType, payload: Data) {
-        while true {
-            let next = try await receive()
-            if !types.contains(next.type) { return next }
-        }
-    }
-
     private func receiveNext() async throws -> (type: MessageType, payload: Data) {
         var skipped = 0
         while true {

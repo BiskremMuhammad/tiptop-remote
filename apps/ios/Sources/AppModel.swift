@@ -100,7 +100,7 @@ final class AppModel {
         var task = UIBackgroundTaskIdentifier.invalid
         func done() { UIApplication.shared.endBackgroundTask(task); task = .invalid }
         task = UIApplication.shared.beginBackgroundTask { done() }
-        viewer.pictures.isInUse(false)
+        viewer.isInUse = false
         viewer.closeAll()
         account?.pause()
         Task { try? await Task.sleep(for: .seconds(2)); if task != .invalid { done() } }

@@ -19,6 +19,8 @@ public final class VideoSender: @unchecked Sendable {
     private var unconfirmed: Set<UInt32> = []
     /// When each of them left. Repeats aren't in it: they may be bigger than the line can take.
     private var left: [UInt32: Double] = [:]
+    /// The first picture after something else took the line. Until it is confirmed, how long pictures take says nothing.
+    private var aside: UInt32?
     private var latest: CVPixelBuffer?
     private var latestIsSent = true
     private var needsKeyframe = true
@@ -45,6 +47,8 @@ public final class VideoSender: @unchecked Sendable {
     private let isRelay: Bool
     private var line: NarrowLine
     var isNarrow: Bool { queue.sync { line.isNarrow } }
+    /// Pictures on the way that say something about the line.
+    var timed: [UInt32] { queue.sync { left.keys.sorted() } }
     /// Goes up with every new picture, so that repeats of an older one stop.
     private var version = 0
     private var repeats = Repeats()
@@ -79,6 +83,7 @@ public final class VideoSender: @unchecked Sendable {
         let now = Self.now
         queue.async { [self] in
             unconfirmed.remove(sequence)
+            if let first = aside, Int32(bitPattern: sequence &- first) >= 0, Int32(bitPattern: self.sequence &- sequence) >= 0 { aside = nil }
             if let left = left.removeValue(forKey: sequence) { line.confirmed(after: now - left, at: now) }
             pump()
         }
@@ -109,6 +114,17 @@ public final class VideoSender: @unchecked Sendable {
             sendLatest()
         }
     }
+
+    /// Sends something else that is big. The pictures that it holds up don't count when the line is judged.
+    func beside(_ send: () -> Void) {
+        queue.sync {
+            left = [:]
+            aside = sequence &+ 1
+            send()
+        }
+    }
+    /// How many bytes a small picture of a display may have.
+    var mostForPreview: Int { isNarrow ? 8_192 : isRelay ? 16_384 : Preview.largest }
 
     public func requestKeyframe() {
         queue.async { [self] in
@@ -162,7 +178,7 @@ public final class VideoSender: @unchecked Sendable {
     private func made(_ number: UInt32, _ version: Int) {
         let now = Self.now
         queue.async { [self] in
-            if unconfirmed.contains(number) { left[number] = now }
+            if aside == nil, unconfirmed.contains(number) { left[number] = now }
             repeats.earn(repeatsForEach)
             queue.asyncAfter(deadline: .now() + Self.stillAfter) { [weak self] in self?.sharpen(version) }
         }

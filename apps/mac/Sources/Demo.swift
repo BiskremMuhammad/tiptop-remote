@@ -153,7 +153,7 @@ struct Demo {
             // As if another device took the first computer off the account.
             case "remove": viewer.map { viewer in viewer.devices.first.map(viewer.remove) }
             // As if the app was in front, so that its window can stay behind others while it is looked at.
-            case "front": viewer?.pictures.isInUse(part[1] == "1")
+            case "front": viewer?.isInUse = part[1] == "1"
             case "wait": try? await Task.sleep(for: .milliseconds(Int(part[1]) ?? 0))
             case "shot":
                 print("shot \(part[1]) \(window.windowNumber)"); fflush(stdout)
