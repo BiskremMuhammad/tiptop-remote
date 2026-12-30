@@ -1,0 +1,753 @@
+{
+  "about": "For \"Several displays\" in PROTOCOL.md. `message` is the payload as text, byte for byte. `says` is what a reader makes of it: written again as JSON, it gives the same values. `lists` are for 22 displays and `choices` for 23 showDisplay: those in `ignored` do nothing, and the session goes on. `messages` are the ones with an optional `display`, by their `type`: those in `refused` can't be read, and end the session. The names of the fields are fixed, their order isn't.",
+  "lists": {
+    "good": [
+      {
+        "name": "one display",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]}",
+        "says": {
+          "displays": [
+            {
+              "id": 1,
+              "x": 0,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            }
+          ]
+        }
+      },
+      {
+        "name": "others left of and above the main one",
+        "message": "{\"displays\":[{\"id\":7,\"x\":0,\"y\":0,\"width\":1512,\"height\":982},{\"id\":3,\"x\":-1920,\"y\":-200,\"width\":1920,\"height\":1080},{\"id\":9,\"x\":0,\"y\":-1440,\"width\":2560,\"height\":1440}]}",
+        "says": {
+          "displays": [
+            {
+              "id": 7,
+              "x": 0,
+              "y": 0,
+              "width": 1512,
+              "height": 982
+            },
+            {
+              "id": 3,
+              "x": -1920,
+              "y": -200,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 9,
+              "x": 0,
+              "y": -1440,
+              "width": 2560,
+              "height": 1440
+            }
+          ]
+        }
+      },
+      {
+        "name": "sixteen",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":2,\"x\":1920,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":3,\"x\":3840,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":4,\"x\":5760,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":5,\"x\":7680,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":6,\"x\":9600,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":7,\"x\":11520,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":8,\"x\":13440,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":9,\"x\":15360,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":10,\"x\":17280,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":11,\"x\":19200,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":12,\"x\":21120,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":13,\"x\":23040,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":14,\"x\":24960,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":15,\"x\":26880,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":16,\"x\":28800,\"y\":0,\"width\":1920,\"height\":1080}]}",
+        "says": {
+          "displays": [
+            {
+              "id": 1,
+              "x": 0,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 2,
+              "x": 1920,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 3,
+              "x": 3840,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 4,
+              "x": 5760,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 5,
+              "x": 7680,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 6,
+              "x": 9600,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 7,
+              "x": 11520,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 8,
+              "x": 13440,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 9,
+              "x": 15360,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 10,
+              "x": 17280,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 11,
+              "x": 19200,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 12,
+              "x": 21120,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 13,
+              "x": 23040,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 14,
+              "x": 24960,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 15,
+              "x": 26880,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            },
+            {
+              "id": 16,
+              "x": 28800,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            }
+          ]
+        }
+      },
+      {
+        "name": "the largest numbers",
+        "message": "{\"displays\":[{\"id\":4294967295,\"x\":-1000000,\"y\":1000000,\"width\":1000000,\"height\":1000000},{\"id\":1,\"x\":1000000,\"y\":-1000000,\"width\":1,\"height\":1}]}",
+        "says": {
+          "displays": [
+            {
+              "id": 4294967295,
+              "x": -1000000,
+              "y": 1000000,
+              "width": 1000000,
+              "height": 1000000
+            },
+            {
+              "id": 1,
+              "x": 1000000,
+              "y": -1000000,
+              "width": 1,
+              "height": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "fields of a newer version",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080,\"name\":\"Studio\",\"scale\":2.5}],\"shown\":1}",
+        "says": {
+          "displays": [
+            {
+              "id": 1,
+              "x": 0,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            }
+          ]
+        }
+      },
+      {
+        "name": "exactly 4,096 bytes",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}],\"later\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+        "says": {
+          "displays": [
+            {
+              "id": 1,
+              "x": 0,
+              "y": 0,
+              "width": 1920,
+              "height": 1080
+            }
+          ]
+        }
+      }
+    ],
+    "ignored": [
+      {
+        "name": "no display",
+        "message": "{\"displays\":[]}"
+      },
+      {
+        "name": "nothing in it",
+        "message": "{}"
+      },
+      {
+        "name": "seventeen",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":2,\"x\":1920,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":3,\"x\":3840,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":4,\"x\":5760,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":5,\"x\":7680,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":6,\"x\":9600,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":7,\"x\":11520,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":8,\"x\":13440,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":9,\"x\":15360,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":10,\"x\":17280,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":11,\"x\":19200,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":12,\"x\":21120,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":13,\"x\":23040,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":14,\"x\":24960,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":15,\"x\":26880,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":16,\"x\":28800,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":17,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "the same id twice",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":2,\"x\":1920,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":1,\"x\":3840,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "no id",
+        "message": "{\"displays\":[{\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "no x",
+        "message": "{\"displays\":[{\"id\":1,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "no y",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "no width",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"height\":1080}]}"
+      },
+      {
+        "name": "no height",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920}]}"
+      },
+      {
+        "name": "an id of 0",
+        "message": "{\"displays\":[{\"id\":0,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "a negative id",
+        "message": "{\"displays\":[{\"id\":-1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "an id that is too large",
+        "message": "{\"displays\":[{\"id\":4294967296,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "an id that is text",
+        "message": "{\"displays\":[{\"id\":\"1\",\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "an id that is null",
+        "message": "{\"displays\":[{\"id\":null,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "half an id",
+        "message": "{\"displays\":[{\"id\":1.5,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "no width at all",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":0,\"height\":1080}]}"
+      },
+      {
+        "name": "a negative height",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":-1}]}"
+      },
+      {
+        "name": "no height at all",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":0}]}"
+      },
+      {
+        "name": "too wide",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1000001,\"height\":1080}]}"
+      },
+      {
+        "name": "too high",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1000001}]}"
+      },
+      {
+        "name": "too far to the right",
+        "message": "{\"displays\":[{\"id\":1,\"x\":1000001,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "too far to the left",
+        "message": "{\"displays\":[{\"id\":1,\"x\":-1000001,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "too far down",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":1000001,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "too far up",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":-1000001,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "a place beyond 64 bits",
+        "message": "{\"displays\":[{\"id\":1,\"x\":1000000000000000000000000000000,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "half a place",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0.5,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "a place that is null",
+        "message": "{\"displays\":[{\"id\":1,\"x\":null,\"y\":0,\"width\":1920,\"height\":1080}]}"
+      },
+      {
+        "name": "one good and one bad",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080},{\"id\":2,\"x\":0,\"y\":0,\"width\":0,\"height\":1080}]}"
+      },
+      {
+        "name": "a list that is null",
+        "message": "{\"displays\":null}"
+      },
+      {
+        "name": "not JSON",
+        "message": "displays"
+      },
+      {
+        "name": "empty",
+        "message": ""
+      },
+      {
+        "name": "cut off",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}]"
+      },
+      {
+        "name": "4,097 bytes",
+        "message": "{\"displays\":[{\"id\":1,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}],\"later\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+      }
+    ]
+  },
+  "choices": {
+    "good": [
+      {
+        "name": "the smallest",
+        "message": "{\"id\":1}",
+        "says": {
+          "id": 1
+        }
+      },
+      {
+        "name": "the largest",
+        "message": "{\"id\":4294967295}",
+        "says": {
+          "id": 4294967295
+        }
+      },
+      {
+        "name": "a field of a newer version",
+        "message": "{\"id\":7,\"screen\":2}",
+        "says": {
+          "id": 7
+        }
+      },
+      {
+        "name": "exactly 4,096 bytes",
+        "message": "{\"id\":1,\"later\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+        "says": {
+          "id": 1
+        }
+      }
+    ],
+    "ignored": [
+      {
+        "name": "no id",
+        "message": "{}"
+      },
+      {
+        "name": "0",
+        "message": "{\"id\":0}"
+      },
+      {
+        "name": "negative",
+        "message": "{\"id\":-1}"
+      },
+      {
+        "name": "too large",
+        "message": "{\"id\":4294967296}"
+      },
+      {
+        "name": "text",
+        "message": "{\"id\":\"1\"}"
+      },
+      {
+        "name": "null",
+        "message": "{\"id\":null}"
+      },
+      {
+        "name": "true",
+        "message": "{\"id\":true}"
+      },
+      {
+        "name": "half",
+        "message": "{\"id\":1.5}"
+      },
+      {
+        "name": "not JSON",
+        "message": "1"
+      },
+      {
+        "name": "empty",
+        "message": ""
+      },
+      {
+        "name": "4,097 bytes",
+        "message": "{\"id\":1,\"later\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+      }
+    ]
+  },
+  "messages": {
+    "good": [
+      {
+        "name": "videoConfig without display",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"]}",
+        "says": {
+          "codec": "hevc",
+          "width": 1920,
+          "height": 1080,
+          "parameterSets": [
+            "AQ==",
+            "Ag==",
+            "Aw=="
+          ]
+        }
+      },
+      {
+        "name": "videoConfig with display 1",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":1}",
+        "says": {
+          "codec": "hevc",
+          "width": 1920,
+          "height": 1080,
+          "parameterSets": [
+            "AQ==",
+            "Ag==",
+            "Aw=="
+          ],
+          "display": 1
+        }
+      },
+      {
+        "name": "videoConfig with display 4294967295",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":4294967295}",
+        "says": {
+          "codec": "hevc",
+          "width": 1920,
+          "height": 1080,
+          "parameterSets": [
+            "AQ==",
+            "Ag==",
+            "Aw=="
+          ],
+          "display": 4294967295
+        }
+      },
+      {
+        "name": "pointer without display",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1}",
+        "says": {
+          "x": 0.25,
+          "y": 1
+        }
+      },
+      {
+        "name": "pointer with display 1",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":1}",
+        "says": {
+          "x": 0.25,
+          "y": 1,
+          "display": 1
+        }
+      },
+      {
+        "name": "pointer with display 4294967295",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":4294967295}",
+        "says": {
+          "x": 0.25,
+          "y": 1,
+          "display": 4294967295
+        }
+      },
+      {
+        "name": "button without display",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0}",
+        "says": {
+          "x": 0.25,
+          "y": 0.5,
+          "button": 0,
+          "down": true,
+          "clicks": 1,
+          "modifiers": 0
+        }
+      },
+      {
+        "name": "button with display 1",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":1}",
+        "says": {
+          "x": 0.25,
+          "y": 0.5,
+          "button": 0,
+          "down": true,
+          "clicks": 1,
+          "modifiers": 0,
+          "display": 1
+        }
+      },
+      {
+        "name": "button with display 4294967295",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":4294967295}",
+        "says": {
+          "x": 0.25,
+          "y": 0.5,
+          "button": 0,
+          "down": true,
+          "clicks": 1,
+          "modifiers": 0,
+          "display": 4294967295
+        }
+      },
+      {
+        "name": "scroll without display",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0}",
+        "says": {
+          "dx": -1.5,
+          "dy": 2,
+          "precise": true,
+          "modifiers": 0
+        }
+      },
+      {
+        "name": "scroll with display 1",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":1}",
+        "says": {
+          "dx": -1.5,
+          "dy": 2,
+          "precise": true,
+          "modifiers": 0,
+          "display": 1
+        }
+      },
+      {
+        "name": "scroll with display 4294967295",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":4294967295}",
+        "says": {
+          "dx": -1.5,
+          "dy": 2,
+          "precise": true,
+          "modifiers": 0,
+          "display": 4294967295
+        }
+      }
+    ],
+    "refused": [
+      {
+        "name": "videoConfig with display null",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":null}"
+      },
+      {
+        "name": "videoConfig with display 0",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":0}"
+      },
+      {
+        "name": "videoConfig with display -1",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":-1}"
+      },
+      {
+        "name": "videoConfig with display 4294967296",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":4294967296}"
+      },
+      {
+        "name": "videoConfig with display text",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":\"1\"}"
+      },
+      {
+        "name": "videoConfig with display true",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":true}"
+      },
+      {
+        "name": "videoConfig with display 1.5",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":1.5}"
+      },
+      {
+        "name": "videoConfig with display a list",
+        "type": 16,
+        "message": "{\"codec\":\"hevc\",\"width\":1920,\"height\":1080,\"parameterSets\":[\"AQ==\",\"Ag==\",\"Aw==\"],\"display\":[1]}"
+      },
+      {
+        "name": "pointer with display null",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":null}"
+      },
+      {
+        "name": "pointer with display 0",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":0}"
+      },
+      {
+        "name": "pointer with display -1",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":-1}"
+      },
+      {
+        "name": "pointer with display 4294967296",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":4294967296}"
+      },
+      {
+        "name": "pointer with display text",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":\"1\"}"
+      },
+      {
+        "name": "pointer with display true",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":true}"
+      },
+      {
+        "name": "pointer with display 1.5",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":1.5}"
+      },
+      {
+        "name": "pointer with display a list",
+        "type": 32,
+        "message": "{\"x\":0.25,\"y\":1,\"display\":[1]}"
+      },
+      {
+        "name": "button with display null",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":null}"
+      },
+      {
+        "name": "button with display 0",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":0}"
+      },
+      {
+        "name": "button with display -1",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":-1}"
+      },
+      {
+        "name": "button with display 4294967296",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":4294967296}"
+      },
+      {
+        "name": "button with display text",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":\"1\"}"
+      },
+      {
+        "name": "button with display true",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":true}"
+      },
+      {
+        "name": "button with display 1.5",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":1.5}"
+      },
+      {
+        "name": "button with display a list",
+        "type": 33,
+        "message": "{\"x\":0.25,\"y\":0.5,\"button\":0,\"down\":true,\"clicks\":1,\"modifiers\":0,\"display\":[1]}"
+      },
+      {
+        "name": "scroll with display null",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":null}"
+      },
+      {
+        "name": "scroll with display 0",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":0}"
+      },
+      {
+        "name": "scroll with display -1",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":-1}"
+      },
+      {
+        "name": "scroll with display 4294967296",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":4294967296}"
+      },
+      {
+        "name": "scroll with display text",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":\"1\"}"
+      },
+      {
+        "name": "scroll with display true",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":true}"
+      },
+      {
+        "name": "scroll with display 1.5",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":1.5}"
+      },
+      {
+        "name": "scroll with display a list",
+        "type": 34,
+        "message": "{\"dx\":-1.5,\"dy\":2,\"precise\":true,\"modifiers\":0,\"display\":[1]}"
+      }
+    ]
+  }
+}

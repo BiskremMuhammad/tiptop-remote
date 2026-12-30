@@ -1,0 +1,37 @@
+import Foundation
+import Testing
+@testable import RemoteKit
+
+/// packages/protocol/vectors/displays-v1.json, which the Rust code reads too.
+@Suite struct DisplayTests {
+    typealias Object = [String: Any]
+
+    @Test func displaysAreReadAsEverywhere() throws {
+        let file = URL(filePath: #filePath).appending(path: "../../../../protocol/vectors/displays-v1.json").standardized
+        let all = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Object)
+        func check(_ group: String, _ kind: String, _ count: Int, _ read: (Object, Data) throws -> (any Encodable)?) throws {
+            let examples = try #require((all[group] as? Object)?[kind] as? [Object])
+            #expect(examples.count == count)
+            for example in examples {
+                let name = try #require(example["name"] as? String), text = try #require(example["message"] as? String)
+                let said = try read(example, Data(text.utf8)).map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) as? NSDictionary }
+                #expect(said == example["says"].map { $0 as? NSDictionary }, "\(group) \(kind): \(name)")
+            }
+        }
+        try check("lists", "good", 6) { Displays.read($1) }
+        try check("lists", "ignored", 33) { Displays.read($1) }
+        try check("choices", "good", 4) { ShowDisplay.read($1) }
+        try check("choices", "ignored", 11) { ShowDisplay.read($1) }
+        func message(_ example: Object, _ payload: Data) throws -> (any Encodable)? {
+            switch MessageType(rawValue: try #require(example["type"] as? UInt8)) {
+            case .videoConfig: try? payload.decoded(as: VideoConfig.self)
+            case .pointer: try? payload.decoded(as: Pointer.self)
+            case .button: try? payload.decoded(as: Button.self)
+            case .scroll: try? payload.decoded(as: Scroll.self)
+            default: throw ChannelError.malformed
+            }
+        }
+        try check("messages", "good", 12, message)
+        try check("messages", "refused", 32, message)
+    }
+}

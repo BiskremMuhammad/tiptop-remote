@@ -100,6 +100,7 @@ final class RemoteSession {
                         await self?.end(why.isAllowed ? .noPicture : .pictureNotAllowed)
                         return
                     case .pong: meter.countPong(payload)
+                    case .displays: break // This app offers no choice yet.
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
                     default: guard try transfers.receive(type, payload) else { throw ChannelError.unexpected(type) }
                     }

@@ -65,6 +65,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 case .releaseAll: input.releaseAll()
                 case .clipboard: await clipboard.receive(try decode(payload))
                 case .ping: try channel.send(.pong, payload)
+                case .showDisplay: break // Not on a list, because this Mac sends none yet.
                 default: guard try files.receive(type, payload) else { throw ChannelError.unexpected(type) }
                 }
             }
