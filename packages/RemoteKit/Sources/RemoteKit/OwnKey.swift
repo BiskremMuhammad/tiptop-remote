@@ -52,9 +52,11 @@ public struct OwnKey: Sendable {
     /// What went down here goes up here.
     private var kept: Set<UInt16> = []
     private let letters: Set<Character>
+    private let onlyInList: Set<Character>
 
     /// `letters`: ours on this device. They are ours also when there is nothing to do, so that nothing surprising happens over there. The digits always are.
-    public init(letters: String) { self.letters = Set(letters + "123456789") }
+    /// `onlyInList`: those of them that do something only while the list shows. Else they do nothing, and don't go through either.
+    public init(letters: String, onlyInList: String = "") { self.letters = Set(letters + "123456789"); self.onlyInList = Set(onlyInList) }
 
     /// Our key while it is down and the other computer doesn't know. Nothing that goes there may say that it is held.
     public var hidden: UInt16? { phase == .up || phase == .through ? nil : held }
@@ -83,7 +85,7 @@ public struct OwnKey: Sendable {
         if let letter, letters.contains(letter), now.isAlone, phase != .up || now.own != nil && now.isHeld == true {
             kept.insert(key)
             if phase == .waiting { phase = .used; acts.append(.clock(false)) }
-            guard can(letter) else { return Answer(isOurs: true, acts: acts) }
+            guard can(letter), phase == .listed || !onlyInList.contains(letter) else { return Answer(isOurs: true, acts: acts) }
             if phase == .listed { phase = .used; acts.append(.list(false)) }
             return Answer(isOurs: true, acts: acts + [.press(letter)])
         }

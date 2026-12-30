@@ -80,6 +80,36 @@ import Testing
         #expect(mac.said() == ["D", "D"])
     }
 
+    /// iPhone and iPad: right Option and L is @ on a German keyboard.
+    @Test func leavingNeedsTheListThere() {
+        let l: UInt16 = 0x0F
+        var pad = Mac(own: OwnKey(letters: "DSGMCL", onlyInList: "L"))
+        pad.down(right); pad.down(l); pad.up(l); pad.wait(); pad.down(l); pad.up(l); pad.up(right); #expect(pad.said() == [], "Quick, and once more")
+        pad.down(right); pad.down(Self.d); pad.up(Self.d); pad.down(l); pad.up(l); pad.up(right); #expect(pad.said() == ["D"])
+        pad.down(right); pad.down(Self.x); pad.up(Self.x); pad.down(l); pad.up(l); pad.up(right); #expect(pad.said() == ["e6+", "1b+", "1b-", "e6-"])
+        pad.down(right); pad.down(Self.c); pad.up(Self.c); pad.down(l); pad.up(l); pad.up(right); #expect(pad.said() == ["C"], "Over the controls too")
+        pad.cover { $0.controls = false }
+        pad.down(right); pad.wait(); pad.down(l); pad.up(l); pad.up(right); #expect(pad.said() == ["list", "gone", "L"])
+        pad.down(Self.left); pad.down(l); pad.up(l); pad.up(Self.left); #expect(pad.said() == ["e2+", "f+", "f-", "e2-"], "With the left one it writes")
+        var mac = Mac()
+        mac.down(right); mac.down(l); mac.up(l); mac.up(right); #expect(mac.said() == ["L"])
+    }
+
+    /// Another keyboard is chosen between two keys. On Dvorak L is where P is on QWERTY, with an Arabic one the place counts.
+    @Test func leavingNeedsTheListOnAnotherKeyboardToo() {
+        let l: UInt16 = 0x0F, p: UInt16 = 0x13
+        let keyboards: [((UInt16) -> String?, UInt16)] = [({ TypedKeys.letters[$0] }, l), ({ $0 == p ? "l" : $0 == l ? "n" : TypedKeys.letters[$0] }, p), ({ _ in "\u{0645}" }, l)]
+        for (first, one) in keyboards { for (second, two) in keyboards {
+            var pad = Mac(own: OwnKey(letters: "DSGMCL", onlyInList: "L"))
+            pad.writes = first
+            pad.down(right); pad.down(one); pad.writes = second; pad.up(one); pad.down(two); pad.up(two); pad.up(right)
+            #expect(pad.said() == [] && pad.there.isEmpty, "Quick")
+            pad.writes = first
+            pad.down(right); pad.wait(); pad.writes = second; pad.down(two); pad.writes = first; pad.up(two); pad.up(right)
+            #expect(pad.said() == ["list", "gone", "L"] && pad.there.isEmpty && pad.own.down == nil, "In the list")
+        } }
+    }
+
     @Test func theListComesAloneAndGoesWithTheKey() {
         var mac = Mac()
         mac.down(right); #expect(mac.said() == [] && mac.own.hidden == right)
