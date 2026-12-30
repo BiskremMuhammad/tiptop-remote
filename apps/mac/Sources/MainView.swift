@@ -379,9 +379,20 @@ private struct SessionView: View {
     /// The picture is there, and the way into it is over.
     let isThere: Bool
     @State private var isFull = false
-    @State private var showsBar = false
-    /// The pointer is at the very top.
-    @State private var pushesTop = false
+    @State private var edge = TopBar()
+    private var showsBar: Bool { edge.isShown }
+    @AppStorage(SmallControls.setting) private var isSmall = false
+    /// Of the one button instead of the bar, and where the words below it end.
+    @State private var round = CGRect.zero
+    @State private var below: CGFloat = 0
+    /// The controls were opened from the bar, which had come down.
+    @State private var isFromBar = false
+    /// Its own buttons come and go with the bar.
+    @State private var window: NSWindow?
+    /// The bar lies over the picture, when it is there at all.
+    private var isOver: Bool { isFull || isSmall }
+    private var hasBar: Bool { !isOver || showsBar || controls.isOpen }
+    private var hidesButtons: Bool { isSmall && !isFull && !hasBar && isThere && !isCovered }
     @State private var icon = CGRect.zero
     /// The system's window for choosing files, while it is up.
     @State private var chooser: NSOpenPanel?
@@ -392,43 +403,66 @@ private struct SessionView: View {
         ZStack(alignment: .top) {
             Color.black
             RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
-                .overlay { if let tips { Tips(kind: tips, columns: 1) { controls.closeTips() }.transition(.opacity) } }.padding(.top, isFull ? 0 : 40)
+                .overlay { if let tips { Tips(kind: tips, columns: 1, top: isSmall && !hasBar ? max(below, round.maxY) : 0) { controls.closeTips() }.transition(.opacity) } }.padding(.top, isOver ? 0 : 40)
             if session.files.isDropping { dropHint.transition(.opacity) }
             // In full screen there is no bar to say it in.
-            if isFull, !showsBar, !controls.isOpen, !session.files.isQuiet {
+            if isSmall {
+                if !hasBar {
+                    SmallMessages(session: session, icon: round)
+                    SmallButton(session: session, isOnSide: false, frame: $round, below: $below).transition(.opacity)
+                }
+            } else if isFull, !hasBar, !session.files.isQuiet {
                 FileStatus(files: session.files).padding(.horizontal, 14).frame(height: 34).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
                     .padding(.top, 12).transition(.opacity.combined(with: .offset(y: -8)))
             }
-            if !isFull || showsBar || controls.isOpen { bar.transition(.move(edge: .top)) }
+            if hasBar { bar.transition(.move(edge: .top)) }
             if !isCovered {
-                ControlsLayer(session: session, icon: icon, bar: 40, setZoom: { session.screen.setZoom($0) }, tiles: Tile.files(session, send: chooseFiles) + [
+                ControlsLayer(session: session, icon: isSmall && !isFromBar ? round : icon, bar: 40, setZoom: { session.screen.setZoom($0) }, tiles: Tile.files(session, send: chooseFiles) + [
                     Tile(name: isFull ? "Exit full screen" : "Full screen", icon: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") { controls.close(); session.screen.window?.toggleFullScreen(nil) },
                     Tile(name: "Tips", icon: "lightbulb") { controls.show(.zoom) }])
             }
         }
         .animation(.easeOut(duration: 0.2), value: controls.isOpen).animation(Theme.quick, value: tips)
         .task(id: isThere && !isCovered) { if isThere, !isCovered { controls.showOnce(.zoom) } }
-        .onChange(of: isFull && (showsBar || controls.isOpen)) { controls.hasBarAbove = $1 }
+        .onChange(of: isOver && hasBar) { controls.hasBarAbove = $1 }
+        .onChange(of: [showsBar, controls.isOpen]) { if !controls.isOpen { isFromBar = showsBar } }
+        .onChange(of: hidesButtons) { showButtons(!hidesButtons) }
+        .onChange(of: window) { showButtons(!hidesButtons) }
         // First the picture, then the bar.
-        .onChange(of: controls.isAtTop && pushesTop) { if $1 { showBar() } }
+        .onChange(of: controls.isAtTop) { if $1 { change { $0.pictureIsAtTop() } } }
+        // Out of the window, or to its own buttons, nothing is heard of the mouse.
+        .task(id: isOver && showsBar && !controls.isOpen) {
+            while isOver, showsBar, !controls.isOpen, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(TopBar.every))
+                if !Task.isCancelled, let window { change { $0.look(mouse: NSEvent.mouseLocation, window: window.frame, isOpen: controls.isOpen) } }
+            }
+        }
         .onChange(of: isCovered) { if isCovered { controls.close() } }
         // The computer is gone, so there is nobody to send them to.
-        .onDisappear { chooser?.cancel(nil) }
+        .onDisappear { chooser?.cancel(nil); showButtons(true) }
         .animation(.easeOut(duration: 0.2), value: session.files.isDropping).animation(.easeOut(duration: 0.25), value: session.files.isQuiet)
         .onContinuousHover { phase in
-            guard isFull, case .active(let point) = phase else { pushesTop = false; return }
-            pushesTop = point.y < 2
-            // Pushing against the top edge shows the bar, so the other computer's own menu bar stays reachable.
-            if point.y < 2 { if controls.isAtTop { showBar() } }
-            else if point.y > 80, showsBar, !controls.isOpen { withAnimation(.easeOut(duration: 0.2)) { showsBar = false } }
+            guard isOver, case .active(let point) = phase else { return change { $0.left() } }
+            change { $0.moved(to: point.y, isFull: isFull, isAtTop: controls.isAtTop, isOpen: controls.isOpen) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = true; showsBar = false } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = true; edge = TopBar() } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = false } }
-        .onAppear { isFull = session.screen.window?.styleMask.contains(.fullScreen) ?? false; session.screen.files = session.files }
+        .onAppear {
+            session.screen.files = session.files
+            // Only these two, or the screen would keep its own session.
+            session.screen.entered = { [window = $window, isFull = $isFull] in window.wrappedValue = $0; isFull.wrappedValue = $0.styleMask.contains(.fullScreen) }
+        }
         .ignoresSafeArea()
     }
 
-    private func showBar() { withAnimation(.easeOut(duration: 0.2)) { showsBar = true } }
+    private func showButtons(_ on: Bool) {
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window?.standardWindowButton(button)?.isHidden = !on }
+    }
+    private func change(_ how: (inout TopBar) -> Void) {
+        var next = edge
+        how(&next)
+        if next != edge { withAnimation(.easeOut(duration: 0.2)) { edge = next } }
+    }
 
     private func chooseFiles() {
         guard let window = session.screen.window else { return }

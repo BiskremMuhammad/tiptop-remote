@@ -21,7 +21,8 @@ struct Demo {
 
     private init() throws {
         if let list = Self.environment["TIPTOP_LIST"].flatMap(Int.init) { UserDefaults.standard.set(list == 1, forKey: HomeStyle.key) }
-        // One test must not leave the mouse to the next.
+        // One test must not leave the mouse, or where the small button stands, to the next.
+        for key in SmallControls.places { UserDefaults.standard.removeObject(forKey: key) }
         UserDefaults.standard.set(false, forKey: SessionControls.mouse)
         let folder = URL.temporaryDirectory.appending(path: "tiptop-demo-\(UUID().uuidString)")
         let secret = SymmetricKey(size: .bits256)

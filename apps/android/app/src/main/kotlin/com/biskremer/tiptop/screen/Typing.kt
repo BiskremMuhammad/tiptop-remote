@@ -7,9 +7,9 @@ import java.text.BreakIterator
 
 /**
  * What the on-screen keyboard talks to. There is no text here: letters go straight to the other computer. Keyboards that keep changing
- * the word being typed are followed by taking back what is different.
+ * the word being typed are followed by taking back what is different. `hadShift`: whether a key of a connected keyboard was pressed with Shift, if it is one.
  */
-class Typing(view: View, private val send: ((KeySender) -> Unit) -> Unit) : BaseInputConnection(view, false) {
+class Typing(view: View, private val hadShift: (KeyEvent) -> Boolean?, private val send: ((KeySender) -> Unit) -> Unit) : BaseInputConnection(view, false) {
     private var composing = ""
 
     private fun become(text: String) {
@@ -32,8 +32,8 @@ class Typing(view: View, private val send: ((KeySender) -> Unit) -> Unit) : Base
     override fun sendKeyEvent(event: KeyEvent): Boolean {
         val usage = Usages.of(event)
         if (event.action == KeyEvent.ACTION_DOWN) send { keys ->
-            val shift = event.isShiftPressed
-            if (usage != null) { if (Usages.modifier(usage) == 0) keys.tap(usage, shift) } else if (event.unicodeChar != 0) keys.type(event.unicodeChar.toChar().toString())
+            val hadShift = hadShift(event)
+            if (usage != null) { if (Usages.modifier(usage) == 0) keys.tap(usage, hadShift ?: event.isShiftPressed, withoutShift = hadShift == false) } else if (event.unicodeChar != 0) keys.type(event.unicodeChar.toChar().toString())
         }
         return true
     }

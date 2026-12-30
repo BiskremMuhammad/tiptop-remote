@@ -21,6 +21,11 @@ class Settings(context: Context, name: String = "settings") {
     var homeIsList by flag("homeIsList", false)
     /** "Not now" on the first page. */
     var skippedWelcome by flag("skippedWelcome", false)
+    /** One button over an open computer instead of the bar. */
+    var smallControls by flag("smallControls", false)
+    /** Where it stands, from the left, 0 to 1. Below zero: nobody moved it yet. On its side a phone has another best place. */
+    var smallPlace by part("smallPlace", -1f)
+    var smallPlaceOnSide by part("smallPlaceOnSide", -1f)
     /** On another computer a finger moves the pointer, as on a trackpad. */
     var fingerIsMouse by flag("fingerIsMouse", false)
     /** How to use fingers on another computer was shown once, for each of the two ways. */
@@ -36,6 +41,7 @@ class Settings(context: Context, name: String = "settings") {
     private fun text(key: String, usual: String) = Saved(saved.getString(key, usual)!!) { putString(key, it) }
     private fun flag(key: String, usual: Boolean) = Saved(saved.getBoolean(key, usual)) { putBoolean(key, it) }
     private fun number(key: String, usual: Int) = Saved(saved.getInt(key, usual)) { putInt(key, it) }
+    private fun part(key: String, usual: Float) = Saved(saved.getFloat(key, usual)) { putFloat(key, it) }
 
     private inner class Saved<T>(first: T, private val write: SharedPreferences.Editor.(T) -> Unit) : ReadWriteProperty<Settings, T> {
         private var value by mutableStateOf(first)
