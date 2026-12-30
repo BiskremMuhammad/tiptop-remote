@@ -90,11 +90,28 @@ sealed partial class SessionTips : Grid
             SetColumn(words, column + 1);
         }
 
-        var above = new ScrollViewer { Content = Ui.Column(gap, title, rows), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
+        var all = Ui.Column(gap, title, rows);
+        var above = new ScrollViewer { Content = all, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
         var start = Ui.Primary(isZoom ? "Click anywhere to start" : "Tap anywhere to start", close);
         (start.Padding, start.Margin) = (new Thickness(32, 0, 32, 2), new Thickness(0, gap, 0, 0));
         SetRow(start, 1);
-        var inside = new Grid { Children = { Ui.Fades(above, scrolls => card!.Background = scrolls ? Theme.Panel : Theme.Quiet), start } };
+        var fades = Ui.Fades(above, scrolls => card!.Background = scrolls ? Theme.Panel : Theme.Quiet);
+        // Cut off between two lines, nothing would show that there is more. Then the list ends a little higher, where a line does, and that line fades.
+        void Cut()
+        {
+            var room = fades.ActualHeight + fades.Margin.Bottom;
+            var left = 0.0;
+            if (all.ActualHeight > room + 1)
+            {
+                var ends = rows.Children.OfType<StackPanel>().SelectMany(words => words.Children.OfType<TextBlock>())
+                    .Select(line => (At: line.TransformToVisual(all).TransformPoint(new(0, line.ActualHeight)).Y, Near: line.ActualHeight / 4)).ToArray();
+                if (!ends.Any(line => Math.Abs(line.At - room) <= line.Near)) left = room - ends.Select(line => line.At).Where(at => at < room).DefaultIfEmpty(room).Max();
+            }
+            if (Math.Abs(fades.Margin.Bottom - left) > 1) fades.Margin = new Thickness(0, 0, 0, left);
+        }
+        fades.SizeChanged += (_, _) => Cut();
+        all.SizeChanged += (_, _) => Cut();
+        var inside = new Grid { Children = { fades, start } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         // While its lines scroll, they fade into it, and that needs a solid one.

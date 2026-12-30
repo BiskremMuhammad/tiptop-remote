@@ -677,12 +677,18 @@ impl RemoteScreen {
 
     /// The list was closed, or something in it was picked. It comes again once the key was let go and is held anew.
     pub fn close_list(&self) {
-        KeyboardHook::close_list();
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::close_list();
+        }
     }
 
     /// Right before a click or a turn of the wheel goes to the other computer. If the key for shortcuts is held, it is one with that key.
     pub fn before_click(&self) {
-        KeyboardHook::go_through();
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::go_through();
+        }
     }
 
     /// What is held for the other computer, for clicks. Windows doesn't know, because those keys never reach it.

@@ -348,6 +348,7 @@ impl Target {
     fn pass_by(&mut self, code: u32, extended: bool, down: bool) {
         let altgr = (code == ALT_GR_CONTROL.0).then_some(ALT_GR_CONTROL.1);
         if !down && let Some(usage) = usage(code, extended).or(altgr) {
+            self.own_key_passed_by(usage);
             self.windows.remove(&usage);
             self.dropped.remove(&usage);
         }

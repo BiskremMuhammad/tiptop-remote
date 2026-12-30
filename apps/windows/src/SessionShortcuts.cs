@@ -69,6 +69,8 @@ sealed partial class SessionView
     void ByKey(char key)
     {
         if (!IsHitTestVisible || Ui.InFront != null || session.IsOver || !Can(key)) return;
+        // It closes the list and the tips itself, and no key gets there in between.
+        if (key == 'C') { OpenControls(byKeyboard: true); return; }
         HideList();
         CloseTips(seen: true);
         switch (key)
@@ -82,7 +84,6 @@ sealed partial class SessionView
                 session.TouchIsMouse = !session.TouchIsMouse;
                 PlaceArrow();
                 break;
-            case 'C': OpenControls(byKeyboard: true); break;
             case 'L': session.Leave(); break;
         }
     }

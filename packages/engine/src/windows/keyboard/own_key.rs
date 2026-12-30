@@ -38,6 +38,9 @@ impl OwnKey {
 
 const RIGHT_ALT: u16 = 0xE6;
 const MODIFIERS: std::ops::RangeInclusive<u16> = 0xE0..=0xE7;
+/// Narrator's own keys, which come first.
+const INSERT: u16 = 0x49;
+const NARRATOR: [u16; 2] = [CAPS_LOCK, INSERT];
 /// Until the list shows.
 const PATIENCE: Duration = Duration::from_millis(500);
 /// A key that is held repeats at least this often, on the slowest setting of Windows. After a longer pause it was pressed anew, and Windows
@@ -123,9 +126,38 @@ fn layout_of(window: HWND) -> HKL {
     unsafe { GetKeyboardLayout(GetWindowThreadProcessId(window, None)) }
 }
 
-/// Such as @ in German and ą in Polish.
+/// Such as @ in German and ą in Polish. Arabic and Russian only write their currency with it, and whoever changes between those and English
+/// keeps one key.
 fn writes_with_right_alt(layout: HKL) -> bool {
-    written_with_right_alt(layout).next().is_some()
+    written_with_right_alt(layout).any(|written| !is_currency(written))
+}
+
+/// What Unicode 17 has as a currency sign (Sc), and the rest of the block that is kept for more of them. Windows' own tables may be older than a
+/// sign that its keyboards write.
+fn is_currency(sign: char) -> bool {
+    matches!(
+        u32::from(sign),
+        0x24 | 0xA2..=0xA5
+            | 0x58F
+            | 0x60B
+            | 0x7FE..=0x7FF
+            | 0x9F2..=0x9F3
+            | 0x9FB
+            | 0xAF1
+            | 0xBF9
+            | 0xE3F
+            | 0x17DB
+            | 0x20A0..=0x20CF
+            | 0xA838
+            | 0xFDFC
+            | 0xFE69
+            | 0xFF04
+            | 0xFFE0..=0xFFE1
+            | 0xFFE5..=0xFFE6
+            | 0x11FDD..=0x11FE0
+            | 0x1E2FF
+            | 0x1ECB0
+    )
 }
 
 fn written_with_right_alt(layout: HKL) -> impl Iterator<Item = char> {
@@ -196,7 +228,10 @@ impl Target {
             .held
             .iter()
             .chain(&self.windows)
-            .any(|key| MODIFIERS.contains(key) && *key != self.own.held);
+            .chain(&self.dropped)
+            .any(|key| {
+                (MODIFIERS.contains(key) || NARRATOR.contains(key)) && *key != self.own.held
+            });
         if self.own.phase == Phase::Up {
             if self.own.usage() != Some(usage) || !is_alone && !self.is_on {
                 return None;
@@ -291,6 +326,17 @@ impl Target {
             is_repeat: false,
             modifiers: self.modifiers(caps_lock),
         }));
+    }
+
+    /// This key was let go over another window. If it was ours, it is up now.
+    pub fn own_key_passed_by(&mut self, usage: u16) {
+        if usage != self.own.held || self.own.phase == Phase::Up {
+            return;
+        }
+        if self.own.phase == Phase::Through {
+            self.send_own(false, false);
+        }
+        self.forget_own_key();
     }
 
     /// Everything there was let go. Ours is still down here, and goes there again only with the next key.
@@ -465,6 +511,75 @@ mod tests {
         assert!(is_free(&target));
     }
 
+    /// The Insert key, and Caps Lock.
+    #[test]
+    fn narrators_own_keys_come_first() {
+        for (code, extended, usage) in [(0x3A, false, CAPS_LOCK), (0x52, true, INSERT)] {
+            let (mut target, from) = listening();
+            key(&mut target, code, extended, true);
+            own(&mut target, true);
+            assert_eq!(target.own.phase, Phase::Through, "no list comes");
+            tap(&mut target, D);
+            own(&mut target, false);
+            key(&mut target, code, extended, false);
+            let usual = [Some((7, true)), Some((7, false))];
+            let told = [
+                &[Some((usage, true)), DOWN][..],
+                &usual,
+                &[UP, Some((usage, false))],
+            ];
+            assert_eq!(sent(&from), told.concat());
+            assert!(is_free(&target));
+
+            // Held after ours, before the list and in it.
+            own(&mut target, true);
+            key(&mut target, code, extended, true);
+            tap(&mut target, D);
+            key(&mut target, code, extended, false);
+            own(&mut target, false);
+            assert!(!sent(&from).contains(&ours(b'D')));
+            own(&mut target, true);
+            long(&mut target);
+            key(&mut target, code, extended, true);
+            tap(&mut target, D);
+            key(&mut target, code, extended, false);
+            tap(&mut target, D);
+            own(&mut target, false);
+            assert_eq!(sent(&from), [None, LIST, ours(b'D'), NO_LIST]);
+            assert!(is_free(&target));
+
+            // Over an open panel they are Windows' own.
+            target.switch(false);
+            sent(&from);
+            assert!(!key(&mut target, code, extended, true));
+            assert!(!key(&mut target, ALT, true, true));
+            assert!(!key(&mut target, D, false, true) && !key(&mut target, D, false, false));
+            assert!(!key(&mut target, ALT, true, false));
+            assert!(!key(&mut target, code, extended, false));
+            assert_eq!(sent(&from), []);
+            assert!(is_free(&target));
+        }
+    }
+
+    #[test]
+    fn let_go_over_another_window_it_is_up() {
+        for through in [false, true] {
+            let (mut target, from) = listening();
+            own(&mut target, true);
+            if through {
+                tap(&mut target, A);
+            } else {
+                long(&mut target);
+            }
+            sent(&from);
+            target.pass_by(ALT, true, false);
+            assert_eq!(sent(&from), [if through { UP } else { NO_LIST }]);
+            assert!(is_free(&target));
+            tap(&mut target, D);
+            assert_eq!(sent(&from), [Some((7, true)), Some((7, false))]);
+        }
+    }
+
     #[test]
     fn nothing_stays_pressed_there_while_the_list_shows() {
         let (mut target, from) = listening();
@@ -622,8 +737,8 @@ mod tests {
         for (name, writes) in [
             ("00000409", false),
             ("00000804", false),
-            ("00000401", true),
-            ("00000419", true),
+            ("00000401", false),
+            ("00000419", false),
             ("00000809", true),
             ("00000407", true),
             ("0000040C", true),

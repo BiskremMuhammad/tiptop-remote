@@ -146,8 +146,9 @@ sealed partial class SessionView : Grid
     {
         // Before the picture is there, nobody sees what it belongs to. A question goes first.
         if (controls != null || !IsHitTestVisible || Ui.InFront != null) return;
-        HideList();
+        // First, so that no key gets there in between.
         session.HasControls = true;
+        HideList();
         CloseTips(seen: true);
         pressed.Clear();
         ForgetFingers();

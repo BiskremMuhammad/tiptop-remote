@@ -485,6 +485,17 @@ static partial class Demo
         await Task.Delay(900);
         Must(Nothing(), "nothing of that goes there");
 
+        Must(LoadKeyboardLayout("00000401", 0x101) != 0, "an Arabic keyboard");
+        await Task.Delay(500);
+        Must(EngineTools.ShortcutKeyWithoutChoice(window.Handle) == OwnKey.RightAlt, "only writes a currency with the right Alt, so that stays ours");
+        await Strike(window, [Own(true), .. Tap('C', 0x2E), Own(false)]);
+        Must(IsOpen() && Nothing(), "and the C is where it is printed");
+        await Strike(window, (0x1B, 0x01, true), (0x1B, 0x01, false));
+        LoadKeyboardLayout("00000409", 0x101);
+        await Task.Delay(500);
+        await Strike(window, [Own(true), .. Tap('C', 0x2E), Own(false)]);
+        Must(IsOpen() && Nothing(), "back on the English one it is the same key");
+        await Strike(window, (0x1B, 0x01, true), (0x1B, 0x01, false));
         Must(LoadKeyboardLayout("00000407", 0x101) != 0, "a German keyboard");
         await Task.Delay(500);
         Must(EngineTools.ShortcutKeyWithoutChoice(window.Handle) == OwnKey.RightControl, "writes with the right Alt, so it is the right Ctrl");
