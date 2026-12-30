@@ -17,7 +17,7 @@ sealed partial class SmallButton : Button
     readonly FontIcon sign = Ui.Glyph("\uE9E9", 14, Theme.Text);
     /// Files wait in Controls.
     readonly Ellipse dot = new() { Width = 14, Height = 14, Fill = Theme.Accent, Stroke = Theme.Raised, StrokeThickness = 2, Margin = new Thickness(0, -3, -3, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Opacity = 0, IsHitTestVisible = false };
-    double place, width;
+    double place, width, dragged;
     PressOrDrag? press;
     Windows.Foundation.Point start;
 
@@ -37,18 +37,19 @@ sealed partial class SmallButton : Button
         }), true);
         AddHandler(PointerMovedEvent, new PointerEventHandler((_, e) =>
         {
-            if (!IsPressed && press is not { IsDrag: true }) return;
             if (press is not { } now) return;
             var at = e.GetCurrentPoint(null).Position;
             var far = now.Moved(at.X - start.X, at.Y - start.Y);
             press = now;
-            if (far is { } x) Stand(x);
+            if (far is not { } x) return;
+            dragged = x;
+            Stand();
         }), true);
         // After the button itself has decided whether this was a click.
         AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => LetGo()), true);
         PointerCaptureLost += (_, _) => LetGo();
         // Taken away by Windows: back to where it was.
-        PointerCanceled += (_, _) => { press = null; Stand(0); };
+        PointerCanceled += (_, _) => { (press, dragged) = (null, 0); Stand(); };
         Look(byFinger: false, onTips: false, hasFiles: false);
     }
 
@@ -59,19 +60,19 @@ sealed partial class SmallButton : Button
     /// It went somewhere else, and what hangs below it goes along.
     public event Action? Stands;
 
-    public void Fit(double width) { this.width = width; Stand(0); }
+    public void Fit(double width) { this.width = width; Stand(); }
 
     /// Let go, and it stays there.
     void LetGo()
     {
         var isDrag = press is { IsDrag: true };
-        press = null;
+        (press, dragged) = (null, 0);
         if (!isDrag) return;
         place = TopEdge.Place(Middle, Size, width);
         keep(place);
     }
 
-    void Stand(double dragged)
+    void Stand()
     {
         if (width <= 0) return;
         Middle = TopEdge.Middle(TopEdge.Place(TopEdge.Middle(place, Size, width) + dragged, Size, width), Size, width);
@@ -90,7 +91,7 @@ sealed partial class SmallButton : Button
         (circle.Background, circle.BorderBrush, sign.Foreground) = onTips ? (Theme.Button, Theme.Button, Theme.ButtonText) : (Theme.Raised, Theme.Line, Theme.Text);
         dot.Opacity = hasFiles ? 1 : 0;
         this.Named(hasFiles ? "Controls, files to save" : "Controls");
-        Stand(0);
+        Stand();
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
@@ -110,7 +111,7 @@ sealed partial class SmallButton : Button
             var scale = button.XamlRoot?.RasterizationScale ?? 1;
             button.place = TopEdge.Step(TopEdge.Place(button.Middle + (x - now.X) / scale, button.Size, button.width));
             button.keep(button.place);
-            button.Stand(0);
+            button.Stand();
         }
         public void Resize(double width, double height) { }
         public void Rotate(double degrees) { }
