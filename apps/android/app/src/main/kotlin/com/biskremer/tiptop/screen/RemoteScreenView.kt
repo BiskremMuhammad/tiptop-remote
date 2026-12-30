@@ -12,6 +12,7 @@ import android.text.InputType
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -37,7 +38,7 @@ import kotlin.math.roundToInt
  * Or, when the person chose the mouse, `MousePad`: one finger moves a pointer that is drawn here, because the picture never has one.
  */
 @SuppressLint("ViewConstructor")
-class RemoteScreenView(context: Context, private val session: RemoteSession, private val clipboard: ClipboardSync) : ViewGroup(context), SurfaceHolder.Callback {
+class RemoteScreenView(context: Context, private val session: RemoteSession, private val clipboard: ClipboardSync, private val chosenKey: () -> String = { "" }) : ViewGroup(context), SurfaceHolder.Callback {
     private val video = SurfaceView(context)
     private val computer get() = session.computer
     private val keys get() = session.keys
@@ -103,6 +104,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(holding)
+        own.forget()
         leavePad()
         stopGliding()
         clipboard.stop()
@@ -116,13 +118,13 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     private val unplugged = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(id: Int) {}
         override fun onInputDeviceChanged(id: Int) {}
-        override fun onInputDeviceRemoved(id: Int) { shortcuts.forget(); keys.releaseAll() }
+        override fun onInputDeviceRemoved(id: Int) { shortcuts.forget(); own.forget(); keys.releaseAll() }
     }
 
     /** Nothing may stay down on the other computer when this window no longer hears about it. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) clipboard.send() else { shortcuts.forget(); keys.releaseAll() }
+        if (hasFocus) clipboard.send() else { shortcuts.forget(); own.forget(); keys.releaseAll() }
     }
 
     // MARK: Fingers
@@ -436,6 +438,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     private fun point(at: Point) = computer.pointer(viewport.fraction(at))
 
     private fun press(button: Int, down: Boolean, at: Point, clicks: Int) {
+        if (down) own.clicked()
         focus = viewport.fraction(at)
         computer.button(focus, button, down, clicks, keys.modifiers)
         if (!down) keys.letGo()
@@ -453,6 +456,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         val width = viewport.frame.width
         if ((dx == 0f && dy == 0f) || width <= 0) return
         val scale = viewport.pictureWidth / 2 / width
+        own.clicked()
         computer.scroll(dx * scale, dy * scale, true, keys.modifiers)
     }
 
@@ -483,12 +487,48 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         set(value) {
             if (field == value) return
             field = value
-            if (!value) { removeCallbacks(holding); leavePad(); stopGliding(); shortcuts.forget(); gesture = Gesture.Finished; isPressedHere = false; keys.releaseAll(); hideKeyboard() }
+            if (!value) { shortcuts.forget(); own.forget(); letGoOfAll(); hideKeyboard() }
             isFocusable = value
             isFocusableInTouchMode = value
             importantForAccessibility = if (value) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             if (value) requestFocus()
         }
+
+    private fun letGoOfAll() { removeCallbacks(holding); leavePad(); stopGliding(); gesture = Gesture.Finished; isPressedHere = false; keys.releaseAll() }
+
+    // MARK: Tiptop's own key
+
+    /** False while something is in front that wants an answer. The controls may be open. */
+    var takesOwnKey = true
+        set(value) { if (field != value) { field = value; if (!value) own.forget() } }
+    var canDo: (Char) -> Boolean = { false }
+    var does: (Char) -> Unit = {}
+    /** Whether the list of the letters shows. */
+    var lists: (Boolean) -> Unit = {}
+    /** Of the keyboard that is typed on, in the language it has now. */
+    private var layout: KeyCharacterMap? = null
+    private fun ownKey() = OwnKey.which(chosenKey()) { layout?.let { OwnKey.rightAltWrites(it::get) } == true }
+    private val waited = Runnable(::listNow)
+    private fun listNow() = own.waited()
+    private val own: OwnKey = OwnKey(::ownKey, object : OwnKey.Hands {
+        // While the controls are open the computer gets nothing.
+        override fun send(key: Int, down: Boolean) { if (isInFront) { if (down) keys.press(key, false, keys.modifiers and 16 != 0) else keys.release(key) } }
+        override fun can(letter: Char) = canDo(letter)
+        override fun act(letter: Char) = does(letter)
+        override fun list(shows: Boolean) { if (shows) letGoOfAll(); lists(shows) }
+        override fun clock(runs: Boolean) { if (runs) postDelayed(waited, OwnKey.PATIENCE) else removeCallbacks(waited) }
+    })
+    fun closeList() = own.picked()
+
+    private fun keepsOwn(event: KeyEvent, usage: Int): Boolean {
+        if (event.action == KeyEvent.ACTION_UP) return own.up(usage)
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val map = event.device?.takeIf { !it.isVirtual }?.keyCharacterMap ?: event.keyCharacterMap
+        layout = map
+        val state = event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK)
+        val isHeld = when (ownKey()) { OwnKey.RIGHT_ALT -> state == KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON; OwnKey.RIGHT_CONTROL -> state == KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_RIGHT_ON; else -> false }
+        return own.down(usage, OwnKey.letter(usage, event.getUnicodeChar(0), OwnKey.isLatin(map::get)), event.repeatCount > 0, isHeld)
+    }
 
     /** Keys that may be on their way through the on-screen keyboard: when they were pressed, and whether Shift was down. What that one says itself can be wrong. */
     private val onTheWay = mutableMapOf<Int, Pair<Long, Boolean>>()
@@ -496,9 +536,12 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     /** From the activity, before anything else on this screen sees them: they belong to the other computer. False for the phone's own buttons. */
     fun key(event: KeyEvent): Boolean {
-        if (!isInFront || event.keyCode in OURS || (event.isSystem && event.keyCode != KeyEvent.KEYCODE_MENU)) return false
-        session.touch()
+        if (!(isInFront || takesOwnKey) || event.keyCode in OURS || (event.isSystem && event.keyCode != KeyEvent.KEYCODE_MENU)) return false
         val usage = Usages.of(event)
+        val isKept = takesOwnKey && usage != null && keepsOwn(event, usage)
+        if (!isInFront && !isKept) return false
+        session.touch()
+        if (isKept) { onTheWay.remove(event.keyCode); return true }
         // An on-screen keyboard may send text this way too.
         if (usage == null) { if (event.action == KeyEvent.ACTION_DOWN && event.unicodeChar != 0) keys.type(event.unicodeChar.toChar().toString()); return true }
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -515,7 +558,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     /** Where shortcuts go before the on-screen keyboard sees them. Google’s keeps Alt to itself, with Shift too, and shows up. */
     var beforeKeyboard: (KeyEvent) -> Boolean = { false }
-    private val shortcuts = ShortcutKeys { keys.altIsCommand() }
+    private val shortcuts = ShortcutKeys { keys.altIsCommand() || ownKey() == OwnKey.RIGHT_ALT }
     override fun onKeyPreIme(code: Int, event: KeyEvent): Boolean {
         // Not every keyboard says with each key what else is down. Shift itself takes the short way, so by now the other computer has it.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !KeyEvent.isModifierKey(code)) onTheWay[code] = SystemClock.uptimeMillis() to (event.isShiftPressed || keys.modifiers and Usages.modifier(Usages.SHIFT) != 0)

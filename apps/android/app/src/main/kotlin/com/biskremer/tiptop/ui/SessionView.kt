@@ -1,5 +1,6 @@
 package com.biskremer.tiptop.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -83,6 +85,8 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     val isReachable = LocalReachable.current
     var controls by remember { mutableStateOf(false) }
     var tips by remember { mutableStateOf(false) }
+    /** While Tiptop's own key is held. */
+    var shortcuts by remember { mutableStateOf(false) }
     /** Every key and press is for that one. */
     val covered = controls || tips
     fun uncover() { controls = false; tips = false; if (isReachable) view?.isInFront = true }
@@ -97,6 +101,19 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         if (session.hasPicture && isReachable && !controls && !tips && !isTyping && !session.isOver && !(if (isMouse) settings.sawMouseTips else settings.sawTouchTips) && !RemoteScreenView.showsInPictures) explain()
     }
     BackHandler(isReachable && covered, ::uncover)
+    BackHandler(isReachable && shortcuts) { view?.closeList() }
+    val hasTouch = LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
+    /** The letters that do something now, each the same as its button. */
+    fun can(letter: Char) = when (letter) { 'S', 'G' -> session.files.isFree; 'M' -> hasTouch; 'C', 'L' -> true; else -> false }
+    fun act(letter: Char) {
+        when (letter) {
+            'S' -> { uncover(); send() }
+            'G' -> { uncover(); session.files.copied?.let(save) ?: session.files.ask() }
+            'M' -> settings.fingerIsMouse = !settings.fingerIsMouse
+            'C' -> control()
+            'L' -> session.leave()
+        }
+    }
     // The one button instead of the bar: how far it is dragged, how far down the words below it go, and what the bar would say, for a moment.
     val dragged = rememberDragged()
     var below by remember { mutableFloatStateOf(0f) }
@@ -124,7 +141,12 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
                 WindowInsets.displayCutout.union(WindowInsets.statusBars).getTop(this).toDp().value + if (onSide) 8 else 4, maxWidth.value, sides.getLeft(this, direction).toDp().value, sides.getRight(this, direction).toDp().value,
             ) { if (onSide) settings.smallPlaceOnSide = it else settings.smallPlace = it }
         }
-        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable && !covered; it.isMouse = isMouse; it.isUnderTips = tips }
+        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)) { settings.ownKey }.also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) {
+            it.isInFront = isReachable && !covered; it.isMouse = isMouse; it.isUnderTips = tips
+            it.takesOwnKey = isReachable && !tips; it.canDo = ::can; it.does = ::act
+            // It takes the place of the controls.
+            it.lists = { shows -> if (shows) controls = false; shortcuts = shows }
+        }
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
         Column(Modifier.fillMaxSize().then(buttons).imePadding()) {
@@ -163,6 +185,13 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
             RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart), ground) { session.leave() }
             RoundButton(controlsName(session.files), Icon.Controls, edges.align(Alignment.BottomEnd).padding(bottom = 52.dp), ground, session.files.isNew, ::control)
             RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd), ground) { type(true) }
+        }
+        // Over everything, in the middle of the picture. A press outside closes it and goes nowhere.
+        if (shortcuts) Box(Modifier.fillMaxSize().closes { view?.closeList() })
+        Box(Modifier.fillMaxSize().padding(top = if (!onSide && !isSmall) BAR.dp else 0.dp).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), Alignment.Center) {
+            androidx.compose.animation.AnimatedVisibility(shortcuts, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
+                ShortcutList(::can, onSide, Modifier, { view?.closeList(); if (can(it)) act(it) }) { view?.closeList() }
+            }
         }
     }
 }

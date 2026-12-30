@@ -6,15 +6,15 @@ import android.view.KeyEvent
  * Which keys of a connected keyboard go to the computer before the on-screen keyboard sees them: those with Ctrl, Alt or Command.
  * Shift too, or it would show up before the shortcut begins. Letters say themselves that they are large.
  * Plain typing stays with that one first, because it may put letters together, as for accents or another alphabet.
- * AltGr types letters too, unless Alt works as Command.
+ * AltGr types letters too, so it goes there only when it is no AltGr: when Alt works as Command, or as Tiptop's own key.
  */
-class ShortcutKeys(private val altIsCommand: () -> Boolean) {
+class ShortcutKeys(private val takesRightAlt: () -> Boolean) {
     private val down = mutableSetOf<Int>()
 
     /** A key goes up the way it went down. */
     fun has(code: Int, isDown: Boolean, state: Int): Boolean {
         if (!isDown) return down.remove(code)
-        val isRight = altIsCommand()
+        val isRight = takesRightAlt()
         // Not every keyboard says with each key what else is down.
         val isFirst = code in SHIFT || code in KEYS || state and STATE != 0 || down.any { it in KEYS } || (isRight && (code == RIGHT || state and KeyEvent.META_ALT_RIGHT_ON != 0 || RIGHT in down))
         if (isFirst) down += code else down -= code
