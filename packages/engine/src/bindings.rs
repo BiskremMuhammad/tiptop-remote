@@ -814,6 +814,12 @@ impl Session {
         self.inner.seen(display);
     }
 
+    /// Seconds since the last piece of a picture, or of something else that is big, arrived. On a slow line a new display may take long: give
+    /// up only when 5 seconds passed since asking and since the last piece.
+    pub fn seconds_since_piece(&self) -> f64 {
+        self.inner.since_piece().as_secs_f64()
+    }
+
     /// The display in the picture that is on the screen. `None`: the other computer knows only its main one.
     pub fn shown_display(&self) -> Option<u32> {
         self.inner.shown_display()
