@@ -30,10 +30,9 @@ for folder in folders:
     for name in re.findall(r"^shot (\S+)", text, flags=re.M):
         if not (folder / f"{name}.png").exists():
             problems.append(f"{folder.name} has no picture {name}")
-    for file in folder.glob("*"):
-        if file.name not in ("log.txt", "scenes.txt"):
-            pictures[file.name] += 1
-            shutil.copy(file, together)
+    for file in folder.glob("*.png"):
+        pictures[file.name] += 1
+        shutil.copy(file, together)
 
 every = lists[0] if lists else []
 if not every or any(one != every for one in lists):
@@ -46,6 +45,6 @@ problems += [f"The picture {name} was taken by {times} parts" for name, times in
 
 order = [name for name in every if name in logs] + [name for name in logs if name not in every]
 (together / "log.txt").write_text("".join(logs[name] for name in order), encoding="utf-8")
-print(f"{len(every)} scenes, {sum(ran.values())} ran, {sum(name.endswith('.png') for name in pictures)} pictures")
+print(f"{len(every)} scenes, {sum(ran.values())} ran, {len(pictures)} pictures")
 if problems:
     sys.exit("\n".join(problems))
