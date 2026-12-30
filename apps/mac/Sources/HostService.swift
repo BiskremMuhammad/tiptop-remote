@@ -94,6 +94,10 @@ final class HostService {
     /// The task ends when the owner has answered.
     @discardableResult func setOn(_ on: Bool) -> Task<Void, Never>? {
         guard on else { control.turnOff(); return nil }
+        #if DEBUG
+        // The demo only looks turned on. The real app may run beside it, with the same port.
+        if Demo.folder != nil { control.listen = nil; return control.turnOn { true } isSaved: {} }
+        #endif
         // Being reachable after a restart is the point. It can be turned off right below.
         return control.turnOn { await ThisDevice.ownerIsHere("let your devices open this Mac") } isSaved: { LoginItem.set(true) }
     }
