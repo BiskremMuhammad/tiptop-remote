@@ -182,10 +182,26 @@ class OwnKeyTest {
         val right = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
         fun english(code: Int, state: Int) = if (state == 0 && code in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) 'a'.code + code - KeyEvent.KEYCODE_A else 0
         assertFalse(OwnKey.rightAltWrites(::english))
-        assertTrue(OwnKey.rightAltWrites { code, state -> if (state == right && code == KeyEvent.KEYCODE_E) '€'.code else english(code, state) })
+        assertTrue(OwnKey.rightAltWrites { code, state -> if (state == right && code == KeyEvent.KEYCODE_Q) '@'.code else english(code, state) })
         assertFalse("Accents with either", OwnKey.rightAltWrites { code, state -> if (state != 0 && code == KeyEvent.KEYCODE_E) 'é'.code else english(code, state) })
         assertTrue(OwnKey.isLatin(::english))
         assertFalse(OwnKey.isLatin { code, state -> if (state == 0) 'س'.code + code % 5 else 0 })
+    }
+
+    @Test fun `currency signs with right Alt don't count, anything else does`() {
+        val right = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        /** `signs`: what that keyboard writes with right Alt. */
+        fun key(vararg signs: Pair<Int, Int>) = OwnKey.which("") { OwnKey.rightAltWrites { code, state -> if (state == right) signs.toMap()[code] ?: 0 else 0 } }
+        assertEquals("US", ALT, key())
+        assertEquals("Arabic with the riyal, the old sign", ALT, key(KeyEvent.KEYCODE_4 to 0xFDFC))
+        assertEquals("And the one of 2025", ALT, key(KeyEvent.KEYCODE_4 to 0x20C1))
+        assertEquals("Russian with the rouble", ALT, key(KeyEvent.KEYCODE_8 to '₽'.code))
+        assertEquals("Only the euro", ALT, key(KeyEvent.KEYCODE_4 to '€'.code))
+        assertEquals("British: the euro, but also letters", OwnKey.RIGHT_CONTROL, key(KeyEvent.KEYCODE_4 to '€'.code, KeyEvent.KEYCODE_E to 'é'.code))
+        assertEquals("German", OwnKey.RIGHT_CONTROL, key(KeyEvent.KEYCODE_E to '€'.code, KeyEvent.KEYCODE_Q to '@'.code))
+        // KeyCharacterMap marks an accent that waits for its letter.
+        assertEquals("Accents", OwnKey.RIGHT_CONTROL, key(KeyEvent.KEYCODE_N to ('~'.code or Int.MIN_VALUE)))
+        assertEquals("Chosen in the settings", ALT, OwnKey.which("alt") { true })
     }
 
     private companion object {
