@@ -43,9 +43,13 @@ class ViewportTest {
         zoomBy(4f, room.middle)
         val there = Point(0.5f, 0.6f)
         fraction(place(there)).let { assertEquals(there.x, it.x, 0.0001f); assertEquals(there.y, it.y, 0.0001f) }
-        assertEquals(Point(1000f, 100f), nearest(Point(5000f, -5000f)))
+        assertEquals("More picture on both sides", Box(0f, 100f, 984f, 1976f), reach(16f, 24f))
+        moveBy(-100_000f, 0f)
+        assertEquals("The end on the right", Box(0f, 100f, 1000f, 1976f), reach(16f, 24f))
+        moveBy(0f, -100_000f)
+        assertEquals("And below", Box(0f, 100f, 1000f, 2000f), reach(16f, 24f))
         zoomBy(0.1f, room.middle)
-        assertEquals("Not in the black above the picture", Point(500f, 787.5f), nearest(Point(500f, 100f)))
+        assertEquals("Not in the black around the picture", Box(0f, 787.5f, 1000f, 625f), reach(16f, 24f))
     }
 
     @Test fun `there are steps from all of it to the largest`() = viewport().run {

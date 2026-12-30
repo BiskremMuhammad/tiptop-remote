@@ -288,10 +288,15 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     /** A connected mouse has a pointer of its own. Ours goes along unseen until a finger comes back. */
     private var isPointerShown = true
 
-    /** Never out of sight. */
+    /** They have an arrow of their own, and this one would shine through. */
+    var isUnderTips = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    /** The whole arrow stays in sight, or one loses it. */
+    private val reach get() = viewport.reach(16 * unit, 24 * unit)
     private fun movePointer(to: Point) {
         if (!isMouse || viewport.seen.isEmpty) return
-        pointer = viewport.fraction(viewport.nearest(to))
+        pointer = reach.let { viewport.fraction(Point(to.x.coerceIn(it.left, it.right), to.y.coerceIn(it.top, it.bottom))) }
         invalidate()
     }
 
@@ -351,8 +356,9 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     /** Near an edge the pointer pushes a picture larger than its room that way, for as long as the finger is down. */
     private var pushing: Choreographer.FrameCallback? = null
     private fun push(): Point {
-        val room = viewport.free
         if (!isInFront || !pad.isPointing) return Point(0f, 0f)
+        // As close to the edge as the pointer gets it is fastest, on every side.
+        val room = reach
         return Point(MousePad.push((tip.x - room.left) / unit, room.width / unit) * unit, MousePad.push((tip.y - room.top) / unit, room.height / unit) * unit)
     }
     private fun startPushing() {
@@ -382,7 +388,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     /** The usual arrow, over the picture and never larger with zoom. */
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        if (!isMouse || !isPointerShown || session.size == null || viewport.seen.isEmpty) return
+        if (!isMouse || !isPointerShown || isUnderTips || session.size == null || viewport.seen.isEmpty) return
         val at = tip
         canvas.withTranslation(at.x, at.y) { scale(unit, unit); drawArrow(this) }
     }

@@ -101,7 +101,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // A phone on its side has no height to spare, but black at both ends of the picture.
         val onSide = maxHeight < 500.dp && maxWidth > maxHeight
-        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable && !covered; it.isMouse = isMouse }
+        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable && !covered; it.isMouse = isMouse; it.isUnderTips = tips }
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
         Column(Modifier.fillMaxSize().then(buttons).imePadding()) {

@@ -72,8 +72,12 @@ class Viewport {
         val (left, top) = max(all.left, free.left) to max(all.top, free.top)
         return Box(left, top, min(all.right, free.right) - left, min(all.bottom, free.bottom) - top)
     }
-    /** The place in sight that is closest to this one. */
-    fun nearest(point: Point) = seen.let { if (it.isEmpty) point else Point(point.x.coerceIn(it.left, it.right), point.y.coerceIn(it.top, it.bottom)) }
+    /** Where something may be that is drawn this far to the right and down, and shall be seen as a whole. Only at the picture's own end it may go to the very edge. */
+    fun reach(right: Float, bottom: Float) = seen.let {
+        val across = if (frame.right > it.right + 0.5f) it.width - right else it.width
+        val down = if (frame.bottom > it.bottom + 0.5f) it.height - bottom else it.height
+        Box(it.left, it.top, max(0f, across), max(0f, down))
+    }
 
     private fun moveTo(x: Float, y: Float) {
         left = x; top = y
