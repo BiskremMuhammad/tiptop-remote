@@ -638,7 +638,13 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
         });
     }
 
-    /// Like [`submit`](Self::submit), for a computer with several displays. The first one that comes is shown. A picture of another one waits,
+    /// Say it before the session goes on. Pictures of any other display then wait for [`switch_to`](Self::switch_to).
+    pub(crate) fn begin_with(&self, display: u32) {
+        self.0.change(|slot| slot.display = Some(display));
+    }
+
+    /// Like [`submit`](Self::submit), for a computer with several displays. Without [`begin_with`](Self::begin_with) the first one that
+    /// comes is shown. A picture of another one waits,
     /// and that is what `true` means.
     pub(crate) fn submit_from(&self, display: u32, picture: P) -> bool {
         let mut waits = false;

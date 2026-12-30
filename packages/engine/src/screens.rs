@@ -90,8 +90,8 @@ impl State {
     }
 
     fn see(&mut self, seen: Vec<Seen>) {
+        // None at all: everything stays as it was, also what pictures are taken of.
         let Some(main) = seen.first().map(|main| (main.x, main.y)) else {
-            self.now.clear();
             return;
         };
         let twice = |key: &String| {
@@ -250,6 +250,8 @@ pub(crate) struct Gate {
     screens: Arc<Screens>,
     sender: Sender,
     target: Option<Target>,
+    /// Where clicks land.
+    place: Option<Display>,
     /// Since when the one that is shown is gone, although there is another one.
     away: Option<Instant>,
     /// The chosen one couldn't be shown, so the list goes out although nothing changed.
@@ -273,17 +275,19 @@ impl Drop for Gate {
 }
 
 impl Gate {
-    pub fn new(screens: Arc<Screens>, sender: Sender, input: &mut dyn HostInput) -> Self {
-        let state = screens.lock();
-        let clicked = state.shown.0;
-        if let Some(own) = state.find(clicked) {
-            input.shows(&own.display);
-        }
-        drop(state);
+    pub fn new<P: Send + Sync + 'static>(
+        screens: Arc<Screens>,
+        sender: Sender,
+        video: &VideoSender<P>,
+    ) -> Self {
+        let clicked = screens.lock().shown.0;
+        // It may be gone before its first picture.
+        video.begin_with(clicked);
         Self {
             screens,
             sender,
             target: None,
+            place: None,
             away: None,
             owes_list: false,
             clicked,
@@ -311,11 +315,16 @@ impl Gate {
 
         let is_gone = !state.now.is_empty() && state.find(state.shown.0).is_none();
         self.away = is_gone.then(|| self.away.unwrap_or(now));
-        if state.now.is_empty() {
-            // Nobody is told, and nothing changes. Whoever waits for another one hears of it when there is one again.
-            self.owes_list |= self.target.as_ref().is_some_and(|target| !target.is_own);
-            self.give_up(&mut state, video);
-            return None;
+        if state.now.len() == 1 && self.alone.is_some_and(|mark| video.is_confirmed(mark)) {
+            (self.alone, self.clicked) = (None, state.shown.0);
+        }
+        // It may have moved, or have another size. Clicks don't wait for the list.
+        let place = state.find(state.shown.0).map(|one| one.display);
+        if let Some(place) = place
+            && self.place != Some(place)
+        {
+            input.shows(&place);
+            self.place = Some(place);
         }
 
         if let (Some(target), Some((id, _))) = (&self.target, state.target) {
@@ -333,15 +342,15 @@ impl Gate {
             if now < next {
                 due.push(next);
             } else {
-                self.is_single |= is_new && list.len() == 1;
+                self.is_single = list.len() == 1 && (is_new || self.is_single);
+                if list.len() > 1 {
+                    // Another one is back, and the window that gets the keys may be there.
+                    self.alone = None;
+                }
                 self.owes_list = false;
                 (state.sent, state.sent_at) = (list.clone(), now);
                 let _ =
                     (self.sender).send_json(MessageType::Displays, &Displays { displays: list });
-                if let Some(own) = state.find(state.shown.0) {
-                    // It may have moved, or have another size.
-                    input.shows(&own.display);
-                }
             }
         }
         let is_told = state.sent == state.list();
@@ -368,6 +377,7 @@ impl Gate {
                 input.release_all();
                 self.held.clear();
                 input.shows(&place);
+                self.place = Some(place);
                 let mark = video.switch_to(id);
                 self.own_change = mark.filter(|_| target.is_own);
                 self.alone = mark.filter(|_| std::mem::take(&mut self.is_single));
@@ -493,24 +503,15 @@ impl Gate {
         }
     }
 
-    pub fn key<P: Send + Sync + 'static>(
-        &mut self,
-        key: Key,
-        video: &VideoSender<P>,
-        input: &mut dyn HostInput,
-    ) {
-        if !key.down || self.types(video) {
+    pub fn key(&self, key: Key, input: &mut dyn HostInput) {
+        if !key.down || self.types() {
             input.key(key);
         }
     }
 
     /// Whether keys and text go to a window that the person may see.
-    pub fn types<P: Send + Sync + 'static>(&mut self, video: &VideoSender<P>) -> bool {
-        let shown = self.screens.lock().shown.0;
-        if self.alone.is_some_and(|mark| video.is_confirmed(mark)) {
-            (self.alone, self.clicked) = (None, shown);
-        }
-        self.away.is_none() && self.clicked == shown
+    pub fn types(&self) -> bool {
+        self.away.is_none() && self.clicked == self.screens.lock().shown.0
     }
 
     pub fn release_all(&mut self, input: &mut dyn HostInput) {

@@ -489,7 +489,7 @@ impl HostSession {
         let mut removal = pin!(self.trusted.removal(&self.viewer.key));
         let mut is_first_due = true;
         let screens = self.screens.take();
-        let mut gate = screens.map(|screens| Gate::new(screens, self.sender.clone(), input.0));
+        let mut gate = screens.map(|screens| Gate::new(screens, self.sender.clone(), video));
         loop {
             let due = gate.as_mut().and_then(|gate| gate.look(video, input.0));
             let screens = gate.as_ref().map(Gate::screens);
@@ -562,10 +562,10 @@ fn apply_shown<P: Send + Sync + 'static>(
         MessageType::Pointer => gate.pointer(pointer(payload)?, video, input),
         MessageType::Button => gate.button(button(payload)?, video, input),
         MessageType::Scroll => gate.scroll(decode(payload)?, video, input),
-        MessageType::Key => gate.key(decode(payload)?, video, input),
+        MessageType::Key => gate.key(decode(payload)?, input),
         MessageType::Text => {
             let text = decode::<Text>(payload)?.plain();
-            if gate.types(video) {
+            if gate.types() {
                 input.text(text);
             }
         }

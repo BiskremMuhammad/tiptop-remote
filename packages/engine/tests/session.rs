@@ -1623,8 +1623,9 @@ async fn when_its_display_goes_away_the_session_goes_on_with_the_main_one() {
     assert_eq!(desk.next().await, Ok(vec![1, 2]));
     desk.picture(1);
     assert_eq!(desk.next().await, Err((Some(1), 1)));
-    // No display at all: nobody hears of it.
+    // No display at all: nobody hears of it, and pictures are still taken.
     desk.screens.see(vec![]);
+    assert_eq!(desk.screens.wanted(Duration::ZERO).unwrap().len(), 1);
     desk.say(MessageType::Text, r#"{"text":"as before"}"#);
     desk.settle().await;
     assert_eq!(desk.typed().last().unwrap(), "typed as before");
@@ -1696,6 +1697,63 @@ async fn with_one_display_left_typing_goes_on_after_a_whole_picture() {
     desk.say(MessageType::Text, r#"{"text":"now"}"#);
     desk.settle().await;
     assert_eq!(desk.typed()[before..], ["typed now"]);
+}
+
+/// Its monitor says its name only when it is awake, so it gets another id before there is a picture.
+#[tokio::test]
+async fn a_display_that_changes_its_id_before_the_first_picture_can_be_used() {
+    let mut desk = Desk::start(vec![seen("?", 0)]).await;
+    assert_eq!(desk.next().await, Ok(vec![1]));
+    desk.screens.see(vec![seen("a", 0)]);
+    assert_eq!(desk.next().await, Ok(vec![2]));
+    until(|| !desk.screens.wanted(Duration::ZERO).unwrap().is_empty()).await;
+    desk.picture(2);
+    let Err((Some(2), number)) = desk.next().await else {
+        panic!("another picture");
+    };
+    desk.confirm(number);
+    let before = desk.typed().len();
+    desk.say(MessageType::Button, &format!(r#"{LEFT},"display":2}}"#));
+    desk.say(MessageType::Text, r#"{"text":"word"}"#);
+    desk.settle().await;
+    let typed = desk.typed()[before..].to_vec();
+    assert!(typed.len() == 2 && typed[1] == "typed word", "{typed:?}");
+}
+
+/// A loose cable, or a new resolution. The window that gets the keys may be on the one that is back.
+#[tokio::test]
+async fn a_display_that_is_away_for_a_moment_does_not_let_typing_go_on() {
+    let both = || vec![seen("a", 0), seen("b", 640)];
+    // Either the display that is shown goes away, or the one with that window.
+    for (left, id) in [(seen("a", 0), 1), (seen("b", 0), 2)] {
+        let mut desk = Desk::start(both()).await;
+        assert_eq!(desk.next().await, Ok(vec![1, 2]));
+        desk.picture(1);
+        assert_eq!(desk.next().await, Err((Some(1), 1)));
+        desk.confirm(1);
+        desk.say(MessageType::ShowDisplay, r#"{"id":2}"#);
+        desk.settle().await;
+        desk.picture(2);
+        assert_eq!(desk.next().await, Err((Some(2), 2)));
+        desk.confirm(2);
+
+        desk.screens.see(vec![left]);
+        assert_eq!(desk.next().await, Ok(vec![id]));
+        if id == 2 {
+            assert_eq!(desk.next().await, Err((Some(2), 3)), "a whole picture");
+        }
+        desk.screens.see(both());
+        assert_eq!(desk.next().await, Ok(vec![1, 2]));
+        desk.settle().await;
+        desk.confirm(3);
+        desk.say(MessageType::Text, r#"{"text":"secret"}"#);
+        desk.settle().await;
+        let typed = desk.typed();
+        assert!(
+            !typed.iter().any(|line| line == "typed secret"),
+            "{typed:?}"
+        );
+    }
 }
 
 /// Two that say the same about themselves can't be told apart once one is gone.
