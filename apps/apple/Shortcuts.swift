@@ -58,11 +58,11 @@ struct WithShortcutKey<Content: View>: View {
 @MainActor
 final class Shortcuts {
     #if os(macOS)
-    private static let letters = "DSGFCL"
+    private var key = OwnKey(letters: "DSGFCL")
     #else
-    private static let letters = "DSGMCL"
+    /// On a German keyboard right Option and L write @, and iOS doesn't say what a keyboard writes. Nobody may leave by typing.
+    private var key = OwnKey(letters: "DSGMCL", onlyInList: "L")
     #endif
-    private var key = OwnKey(letters: Shortcuts.letters)
     private var clock: Timer?
     private let controls: SessionControls
     /// Our key, to the other computer.
