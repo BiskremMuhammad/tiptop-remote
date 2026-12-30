@@ -793,6 +793,9 @@ static partial class Demo
         Log($"Windows' own buttons: {window.AppWindow.TitleBar.RightInset}");
         Must(Button() != null && !HasBar() && Math.Abs(At() - wide / 2) < 1 && window.AppWindow.TitleBar.RightInset == 0, "one round button in the middle, and no bar, also none of Windows");
         await Picture(window, "small-" + look);
+        window.Activated += (_, e) => Log($"window: {e.WindowActivationState}");
+        await Click(window, 200, 400);
+        Must(Heard().EndsWith(click), "a click in the picture");
         await Click(window, 200, 20);
         Must(Heard() == click && !IsOpen(), "the top of the picture is the other computer's now, and moves no window");
         await Click(window, wide - 30, 20);
