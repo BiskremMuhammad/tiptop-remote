@@ -930,22 +930,24 @@ async fn a_dropped_picture_of_a_still_screen_is_sent_again() {
     let picture = soon(viewer.next_picture()).await.unwrap();
     assert!(!picture.is_keyframe && number(&picture) == 2);
 
-    // An encoder that never makes one isn't asked for ever, but a new picture gets its chance.
-    studio.drops.store(usize::MAX, Ordering::SeqCst);
+    // However often it takes. After 20 quick tries it goes on once a second.
+    let since = tokio::time::Instant::now();
+    studio.drops.store(25, Ordering::SeqCst);
     studio.video.submit(3);
-    until(|| studio.encoded().len() > 4).await;
-    let mut tried = 0;
-    while studio.encoded().len() - 4 != tried {
-        tried = studio.encoded().len() - 4;
-        assert!(tried <= 21);
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-    assert!(tried > 1);
-    assert_eq!(studio.video.stage(), Stage::GaveUp);
-    studio.drops.store(0, Ordering::SeqCst);
+    let slow = Duration::from_secs(30);
+    let picture = timeout(slow, viewer.next_picture()).await.unwrap();
+    assert_eq!(number(&picture.unwrap()), 3);
+    assert_eq!(studio.encoded().len(), 4 + 26);
+    assert!(since.elapsed() >= Duration::from_secs(7));
+    until(|| studio.video.stage() == Stage::Sent).await;
+
+    // A newer one doesn't wait for that, and the old one never follows it.
+    studio.drops.store(usize::MAX, Ordering::SeqCst);
     studio.video.submit(4);
-    assert_eq!(number(&soon(viewer.next_picture()).await.unwrap()), 4);
-    assert_eq!(studio.video.stage(), Stage::Sent);
+    until(|| studio.video.stage() == Stage::GaveUp).await;
+    studio.video.submit(5);
+    studio.drops.store(0, Ordering::SeqCst);
+    assert_eq!(number(&soon(viewer.next_picture()).await.unwrap()), 5);
 }
 
 /// Input goes the other way, so a picture stuck in the network can't hold it up.

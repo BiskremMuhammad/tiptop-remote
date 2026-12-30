@@ -27,10 +27,12 @@ pub const H264: &str = "h264";
 const SWITCH: Duration = Duration::from_secs(5);
 /// A picture the encoder dropped is tried again, because on a still screen no other one comes.
 const PAUSE: Duration = Duration::from_millis(100);
-const TRIES: u32 = 20;
-/// For all of them together, because a broken encoder may take a second to fail.
+/// So often after `PAUSE`, and then after `LONG_PAUSE`, until it gets through or a newer one comes.
+const QUICK_TRIES: u32 = 20;
+const LONG_PAUSE: Duration = Duration::from_secs(1);
+/// For all quick ones together, because a broken encoder may take a second to fail.
 const TRYING: Duration = Duration::from_secs(5);
-/// A whole picture that was asked for may never come, because the host's encoder gave up. On a still screen no other one comes by
+/// A whole picture that was asked for may never come, because the host's encoder drops it. On a still screen no other one comes by
 /// itself. It may be large, so this counts from the last piece of something large.
 const ASK_AGAIN: Duration = Duration::from_secs(2);
 /// Also while something large arrives, because it may be a file. Nobody can tell before all of it is there.
@@ -499,7 +501,7 @@ pub enum Stage {
     NoScreen,
     /// The encoder has one, and none was ever sent.
     Encoding,
-    /// The encoder failed too often with the newest one. Only another one or a request of the viewer starts it again.
+    /// The encoder failed too often with the newest one, which is now tried only once a second.
     GaveUp,
     Sent,
 }
@@ -800,13 +802,11 @@ impl<P> Slot<P> {
             return;
         }
         let since = *self.dropped_since.get_or_insert_with(Instant::now);
-        if self.drops < TRIES && since.elapsed() < TRYING {
-            self.latest_is_sent = self.latest.is_none();
-            self.drops += 1;
-            self.pause = Some(Instant::now() + PAUSE);
-        } else {
-            self.gave_up = true;
-        }
+        self.gave_up = self.drops >= QUICK_TRIES || since.elapsed() >= TRYING;
+        self.latest_is_sent = self.latest.is_none();
+        self.drops = self.drops.saturating_add(1);
+        let pause = if self.gave_up { LONG_PAUSE } else { PAUSE };
+        self.pause = Some(Instant::now() + pause);
     }
 }
 
@@ -892,7 +892,7 @@ impl<P> Desk<P> {
             let is_sent = encoded.is_some_and(|encoded| send(sender, sequence, &encoded).is_ok());
             let mut slot = self.lock();
             if is_sent {
-                slot.has_sent = true;
+                (slot.has_sent, slot.gave_up) = (true, false);
                 if is_new && encoder.adapts() {
                     slot.repeats.earn();
                 }
@@ -1057,9 +1057,9 @@ mod tests {
 
     /// The number of tries has a test in `tests/session.rs`.
     #[test]
-    fn trying_a_dropped_picture_again_ends_after_some_seconds() {
+    fn a_dropped_picture_is_tried_less_often_after_some_seconds() {
         let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds));
-        for (dropped_since, tries_again) in [(None, true), (ago(4), true), (ago(6), false)] {
+        for (dropped_since, is_quick) in [(None, true), (ago(4), true), (ago(6), false)] {
             let mut slot = Slot {
                 display: None,
                 other: None,
@@ -1081,8 +1081,11 @@ mod tests {
                 over: false,
             };
             slot.dropped();
-            assert_eq!(!slot.latest_is_sent, tries_again);
-            assert_eq!(slot.gave_up, !tries_again);
+            assert!(!slot.latest_is_sent);
+            assert_eq!(slot.gave_up, !is_quick);
+            let pause = slot.pause.unwrap().duration_since(Instant::now());
+            assert_eq!(pause <= PAUSE, is_quick, "{pause:?}");
+            assert!(pause <= LONG_PAUSE);
             // A newer one always gets its chance.
             slot.send_latest();
             assert!(!slot.latest_is_sent && slot.dropped_since.is_none() && !slot.gave_up);
