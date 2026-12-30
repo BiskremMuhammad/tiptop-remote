@@ -51,7 +51,7 @@ MainActor.assumeIsolated {
         return pace
     }, check: check, isBusy: { has("busy") }, isAway: { quiet in has("away") || has("away-\(Int(quiet))") }) else { print("NO UPDATES"); exit(1) }
     if has("manual") { updates.isAutomatic = false }
-    let pace = Updates.Pace.usual(isFirst: Updates.isFirst)
+    let pace = Updates.Pace.usual(isFirst: updates.isFirst)
     print("PACE", Int(pace.every.lowerBound), Int(pace.every.upperBound), Int(pace.pause), Int(pace.quiet))
     var last = ""
     Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in

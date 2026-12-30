@@ -26,10 +26,6 @@ final class Updates: NSObject {
         /// A Mac that gets versions first is there to try them soon.
         static func usual(isFirst: Bool) -> Pace { isFirst ? Pace(every: 4.5 * 60...5.5 * 60, pause: 4 * 60, quiet: 2 * 60) : Pace() }
     }
-    /// This Mac gets new versions first: its settings name the early list as `SUFeedURL`, which Sparkle then asks instead of the one in the app.
-    /// Nothing is less strict there, only what our key signed goes in.
-    static var isFirst: Bool { UserDefaults.standard.string(forKey: "SUFeedURL").flatMap(URL.init(string:))?.lastPathComponent == "early.xml" }
-
     /// Set as soon as there is one, so that quitting can ask it.
     private(set) static var current: Updates?
     private(set) var state = State.quiet
@@ -60,6 +56,12 @@ final class Updates: NSObject {
     @ObservationIgnored private let wait: TimeInterval
     @ObservationIgnored private let pace: (Bool) -> Pace
     @ObservationIgnored private let check: UpdateCheck
+    /// This Mac gets new versions first: its settings name the early list as `SUFeedURL`, and Sparkle asks that instead of the one in the app.
+    /// Only exactly the one beside ours counts, on the same website. Nothing is less strict there: only what our key signed goes in.
+    var isFirst: Bool {
+        guard let usual = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, usual.hasSuffix("/mac.xml") else { return false }
+        return updater?.feedURL?.absoluteString == usual.dropLast("mac.xml".count) + "early.xml"
+    }
     @ObservationIgnored private var updater: SPUUpdater?
     /// Answers Sparkle: load the one that was found.
     @ObservationIgnored private var begin: ((SPUUserUpdateChoice) -> Void)?
@@ -181,7 +183,7 @@ final class Updates: NSObject {
 
     private func planNext() {
         next?.invalidate()
-        next = Timer.scheduledTimer(withTimeInterval: .random(in: pace(Self.isFirst).every), repeats: false) { [weak self] _ in
+        next = Timer.scheduledTimer(withTimeInterval: .random(in: pace(isFirst).every), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.planNext()
                 self?.lookByItself()
@@ -190,7 +192,7 @@ final class Updates: NSObject {
     }
 
     /// The last look is long enough ago. A date in the future comes from a clock that was wrong.
-    private var isRested: Bool { !(0..<pace(Self.isFirst).pause).contains(Date().timeIntervalSince(lastLook)) }
+    private var isRested: Bool { !(0..<pace(isFirst).pause).contains(Date().timeIntervalSince(lastLook)) }
 
     /// Every hour or at its own pace, when the app starts, when this Mac wakes, and when the app comes to the front.
     private func lookByItself() {
@@ -214,7 +216,7 @@ final class Updates: NSObject {
     private func tryNow() {
         guard !isBusy() else { (isWaiting, wasBusy) = (wasAsked, true); return waitForTheMoment() }
         // Somebody who pressed the button is waiting for it.
-        if install != nil, !wasAsked, !(isAutomatic && isAway(pace(Self.isFirst).quiet)) {
+        if install != nil, !wasAsked, !(isAutomatic && isAway(pace(isFirst).quiet)) {
             guard isCritical else { return }
             if wasBusy { return wasBusy = false }
         }
@@ -316,7 +318,7 @@ extension Updates: SPUUpdaterDelegate {
     }
 
     /// A version that not everybody gets yet is marked "first" in the signed list. Only a Mac that asks the early list takes it.
-    func allowedChannels(for updater: SPUUpdater) -> Set<String> { Self.isFirst ? ["first"] : [] }
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> { isFirst ? ["first"] : [] }
 
     /// Sparkle looks by itself at the start only when its hour is over. If it isn't, this one does.
     func updater(_ updater: SPUUpdater, willScheduleUpdateCheckAfterDelay delay: TimeInterval) {
