@@ -41,7 +41,7 @@ sealed partial class SessionControls : Grid
             if (to is not { } value) return;
             zoom(value);
             Refresh();
-            Ui.Say(number, ZoomSteps.Spoken(session.Zoom));
+            Ui.Say(number!, ZoomSteps.Spoken(session.Zoom));
         }
         Button Small(string glyph, string spoken, Func<double, double?> next)
         {
