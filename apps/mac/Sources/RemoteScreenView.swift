@@ -127,7 +127,7 @@ final class RemoteScreenView: NSView {
         default: return false
         }
     }
-    private func now(_ flags: NSEvent.ModifierFlags) -> OwnKey.Now { .init(own: ShortcutKey.now.usage, macFlags: flags.rawValue, cover: isAsked ? .question : cover == .none ? .none : .ours) }
+    private func now(_ flags: NSEvent.ModifierFlags) -> OwnKey.Now { .init(own: ShortcutKey.now.usage, down: shortcuts.held, macFlags: flags.rawValue, cover: isAsked ? .question : cover == .none ? .none : .ours) }
 
     func stop() {
         shortcuts.forget()

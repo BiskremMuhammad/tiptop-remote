@@ -362,10 +362,10 @@ struct Tips: View {
         case touch, mouse, zoom
         /// Whether they were shown on this device.
         var setting: String { switch self { case .touch: "tips.touch"; case .mouse: "tips.mouse"; case .zoom: "tips.zoom" } }
-        @MainActor fileprivate var title: String { switch self { case .touch: "Touch"; case .mouse: "Mouse"; case .zoom: ShortcutKey.now == .off ? "Zoom" : "Tips" } }
-        @MainActor fileprivate var all: [(sign: TipSign, does: String, what: String)] {
+        fileprivate func title(_ key: ShortcutKey) -> String { switch self { case .touch: "Touch"; case .mouse: "Mouse"; case .zoom: key == .off ? "Zoom" : "Tips" } }
+        fileprivate func all(_ key: ShortcutKey) -> [(sign: TipSign, does: String, what: String)] {
             var all = fixed
-            if self == .zoom, let key = TipSign.shortcuts(ShortcutKey.now) { all.append((key, "Hold", "Shortcuts")) }
+            if self == .zoom, let sign = TipSign.shortcuts(key) { all.append((sign, "Hold", "Shortcuts")) }
             return all
         }
         private var fixed: [(sign: TipSign, does: String, what: String)] {
@@ -412,13 +412,14 @@ struct Tips: View {
         .onAppear { isRead = true }
     }
 
-    private func card(_ gap: CGFloat) -> some View {
+    private func card(_ gap: CGFloat) -> some View { WithShortcutKey { lines($0.wrappedValue, gap) } }
+    private func lines(_ key: ShortcutKey, _ gap: CGFloat) -> some View {
         VStack(spacing: gap) {
             FadingScroll {
                 VStack(spacing: gap) {
-                    Text(kind.title).font(.system(size: Theme.title, weight: .semibold)).accessibilityAddTraits(.isHeader).accessibilityFocused($isRead)
+                    Text(kind.title(key)).font(.system(size: Theme.title, weight: .semibold)).accessibilityAddTraits(.isHeader).accessibilityFocused($isRead)
                     Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: Self.between) {
-                        let all = kind.all, columns = Theme.isHuge ? 1 : columns
+                        let all = kind.all(key), columns = Theme.isHuge ? 1 : columns
                         ForEach(Array(stride(from: 0, to: all.count, by: columns)), id: \.self) { first in
                             GridRow { ForEach(first..<min(first + columns, all.count), id: \.self) { tip(all[$0]) } }
                         }

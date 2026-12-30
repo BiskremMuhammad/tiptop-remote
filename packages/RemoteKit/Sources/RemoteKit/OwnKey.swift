@@ -30,7 +30,7 @@ public struct OwnKey: Sendable {
         public var own: UInt16?
         /// No other Shift, Control, Option or Command is down.
         public var isAlone: Bool
-        /// Whether our key is down, as the system knows it. Nil: it can't tell.
+        /// Whether our key is down, as the system knows it: the one that is held, else `own`. Nil: it can't tell.
         public var isHeld: Bool?
         public var cover: Cover
         public init(own: UInt16?, isAlone: Bool = true, isHeld: Bool? = nil, cover: Cover = .none) { (self.own, self.isAlone, self.isHeld, self.cover) = (own, isAlone, isHeld, cover) }
@@ -58,6 +58,8 @@ public struct OwnKey: Sendable {
 
     /// Our key while it is down and the other computer doesn't know. Nothing that goes there may say that it is held.
     public var hidden: UInt16? { phase == .up || phase == .through ? nil : held }
+    /// Our key while it is down at all. It stays this one also when another one was chosen meanwhile, or another keyboard.
+    public var down: UInt16? { phase == .up ? nil : held }
 
     /// `can`: whether a letter has something to do now.
     public mutating func down(_ key: UInt16, letter: Character?, isRepeat: Bool = false, _ now: Now, can: (Character) -> Bool) -> Answer {
@@ -138,7 +140,7 @@ public struct OwnKey: Sendable {
         return clock + [.send(held, down: true)]
     }
     /// Its end went somewhere else.
-    private mutating func endIfLost(_ key: UInt16?, _ now: Now) -> [Act] { phase != .up && now.isHeld == false && key != held && held == now.own ? end() : [] }
+    private mutating func endIfLost(_ key: UInt16?, _ now: Now) -> [Act] { phase != .up && now.isHeld == false && key != held ? end() : [] }
     private mutating func end() -> [Act] {
         defer { phase = .up }
         return switch phase { case .up, .used: []; case .waiting: [.clock(false)]; case .listed: [.list(false)]; case .through: [.send(held, down: false)] }
@@ -164,9 +166,8 @@ public struct OwnKey: Sendable {
 }
 
 extension OwnKey.Now {
-    /// On a Mac, where every event says exactly what is held. `flags` with the bits that tell left from right.
-    public init(own: UInt16?, macFlags flags: UInt, cover: Cover) {
-        let code = own.flatMap(MacKeyCodes.keyCode)
-        self.init(own: own, isAlone: MacKeyCodes.isAlone(modifier: code, flags: flags), isHeld: code.flatMap { MacKeyCodes.isSurelyDown(modifier: $0, flags: flags) }, cover: cover)
+    /// On a Mac, where every event says exactly what is held. `down`: from `OwnKey`. `flags` with the bits that tell left from right.
+    public init(own: UInt16?, down: UInt16?, macFlags flags: UInt, cover: Cover) {
+        self.init(own: own, isAlone: MacKeyCodes.isAlone(modifier: own.flatMap(MacKeyCodes.keyCode), flags: flags), isHeld: (down ?? own).flatMap(MacKeyCodes.keyCode).flatMap { MacKeyCodes.isSurelyDown(modifier: $0, flags: flags) }, cover: cover)
     }
 }

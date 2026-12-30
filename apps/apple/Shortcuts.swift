@@ -11,17 +11,47 @@ struct Shortcut: Identifiable {
     var hasRow: Bool { !letter.isNumber }
 }
 
-/// The key that one holds for them. The person's choice, for this device.
+/// The key that one holds for them. For this device.
 enum ShortcutKey: String {
     case option, command, off
     static let setting = "shortcutKey"
-    static var now: ShortcutKey { UserDefaults.standard.string(forKey: setting).flatMap(ShortcutKey.init) ?? .option }
+    /// What the person chose, else what fits the keyboard.
+    @MainActor static var now: ShortcutKey { now(UserDefaults.standard.string(forKey: setting).flatMap(ShortcutKey.init)) }
+    @MainActor static func now(_ chosen: ShortcutKey?) -> ShortcutKey {
+        if let chosen, choices.contains(where: { $0.0 == chosen }) { return chosen }
+        #if os(macOS)
+        return KeyboardLayout.needsOption ? .command : .option
+        #else
+        return .option
+        #endif
+    }
 
     var usage: UInt16? { switch self { case .option: OwnKey.rightOption; case .command: OwnKey.rightCommand; case .off: nil } }
     /// In the middle of a line.
     var name: String? { switch self { case .option: "right ⌥"; case .command: "right ⌘"; case .off: nil } }
     var spoken: String? { switch self { case .option: "Right Option"; case .command: "Right Command"; case .off: nil } }
+    #if os(macOS)
     static let choices: [(ShortcutKey, String)] = [(.option, "Right ⌥"), (.command, "Right ⌘"), (.off, "Off")]
+    #else
+    /// Holding ⌘ brings up the iPad's own list of shortcuts.
+    static let choices: [(ShortcutKey, String)] = [(.option, "Right ⌥"), (.off, "Off")]
+    #endif
+}
+
+/// Shows the key that counts, and shows it anew when somebody chooses another one or another keyboard.
+struct WithShortcutKey<Content: View>: View {
+    @ViewBuilder let content: (Binding<ShortcutKey>) -> Content
+    @AppStorage(ShortcutKey.setting) private var chosen: ShortcutKey?
+    @State private var changes = 0
+    var body: some View {
+        let _ = changes
+        let shown = content(Binding { ShortcutKey.now(chosen) } set: { chosen = $0 })
+        #if os(macOS)
+        shown.onReceive(DistributedNotificationCenter.default().publisher(for: KeyboardLayout.changed).receive(on: DispatchQueue.main)) { _ in changes += 1 }
+        #else
+        shown
+        #endif
+    }
 }
 
 /// Between a connected keyboard and the other computer: takes our key and our letters out, and shows the list. The screen asks it first about every key.
@@ -44,6 +74,7 @@ final class Shortcuts {
 
     /// Down here, and the other computer doesn't know.
     var hidden: UInt16? { key.hidden }
+    var held: UInt16? { key.down }
 
     /// Whether it was ours. Else it is for whoever has the keys.
     func down(_ usage: UInt16, written: String?, isRepeat: Bool = false, _ now: OwnKey.Now) -> Bool {
@@ -161,10 +192,9 @@ extension View {
 }
 private struct Says: ViewModifier {
     let name: String, letter: Character
-    @AppStorage(ShortcutKey.setting) private var key = ShortcutKey.option
     func body(content: Content) -> some View {
         #if os(macOS)
-        content.help(key.name.map { "\(name), \($0) + \(String(letter))" } ?? "")
+        WithShortcutKey { key in content.help(key.wrappedValue.name.map { "\(name), \($0) + \(String(letter))" } ?? "") }
         #else
         content
         #endif

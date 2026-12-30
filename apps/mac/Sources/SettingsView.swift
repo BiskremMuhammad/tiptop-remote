@@ -10,7 +10,6 @@ struct SettingsView: View {
     @AppStorage(IdleClose.setting) fileprivate var idleMinutes = 0
     @AppStorage(ClipboardSync.setting) fileprivate var clipboard = true
     @AppStorage(KeySwap.setting) fileprivate var altIsCommand = false
-    @AppStorage(ShortcutKey.setting) fileprivate var shortcutKey = ShortcutKey.option
     @AppStorage(SmallControls.setting) fileprivate var hasSmallControls = false
 
     private enum Page: Hashable { case account, thisMac, security, experience }
@@ -75,7 +74,7 @@ private extension SettingsView {
             Line()
             Row("Alt works as Command", "For a Windows keyboard on this Mac") { Switch("Alt works as Command", $altIsCommand) }
             Line()
-            Row("Shortcuts", "Hold this key to see them") { Choice(ShortcutKey.choices, $shortcutKey) }
+            Row("Shortcuts", "Hold this key to see them") { WithShortcutKey { Choice(ShortcutKey.choices, $0) } }
             Line()
             Row("Small controls", "One icon instead of the bar") { Switch("Small controls", $hasSmallControls) }
         }

@@ -22,7 +22,7 @@ import Testing
         private static let bits: [UInt16: UInt] = [0xE1: 0x2_0002, 0xE5: 0x2_0004, 0xE0: 0x4_0001, 0xE4: 0x4_2000, 0xE2: 0x8_0020, 0xE6: 0x8_0040, 0xE3: 0x10_0008, 0xE7: 0x10_0010]
         static func isModifier(_ key: UInt16) -> Bool { bits[key] != nil }
         var flags: UInt { held.reduce(0) { $0 | (Self.bits[$1] ?? 0) } }
-        var now: OwnKey.Now { .init(own: key, macFlags: flags, cover: question ? .question : lists || controls ? .ours : .none) }
+        var now: OwnKey.Now { .init(own: key, down: own.down, macFlags: flags, cover: question ? .question : lists || controls ? .ours : .none) }
         var isCovered: Bool { question || lists || controls }
 
         mutating func send(_ usage: UInt16, _ down: Bool) {
@@ -194,6 +194,45 @@ import Testing
         mac.down(right); mac.wait(); mac.down(Self.s); mac.up(Self.s); mac.up(right); #expect(mac.said() == ["e6+", "16+", "16-", "e6-"])
     }
 
+    /// Another keyboard was chosen while the key is held, so the other one counts from now on.
+    @Test(arguments: [OwnKey.rightOption, OwnKey.rightCommand], [false, true]) func anotherKeyboardWhileItIsHeld(first: UInt16, swaps: Bool) {
+        let second = first == OwnKey.rightOption ? OwnKey.rightCommand : OwnKey.rightOption
+        let before: [(inout Mac) -> Void] = [
+            { _ in }, { $0.wait() }, { $0.down(Self.d); $0.up(Self.d) }, { $0.down(Self.x); $0.up(Self.x) }, { $0.down(Self.x) }, { $0.click() }, { $0.down(Self.c); $0.up(Self.c) },
+        ]
+        let after: [(inout Mac) -> Void] = [
+            { _ in }, { $0.wait() }, { $0.down(Self.x); $0.up(Self.x) }, { $0.down(Self.s); $0.up(Self.s) }, { $0.click() },
+            { $0.down(second); $0.up(second) }, { $0.down(second); $0.wait(); $0.up(second) }, { $0.down(second); $0.down(Self.x); $0.up(second); $0.up(Self.x) }, { $0.key = nil }, { $0.key = first },
+        ]
+        for (a, one) in before.enumerated() { for (b, two) in after.enumerated() { for isLost in [false, true] {
+            var mac = Mac()
+            (mac.key, mac.swaps) = (first, swaps)
+            mac.down(first); one(&mac)
+            mac.key = second
+            two(&mac)
+            // Its end may go to the system's own list of keyboards. The next key tells.
+            if isLost { mac.held.remove(first); mac.cover { $0.controls = false }; mac.down(0x1D) } else { mac.up(first) }
+            for key in mac.held { mac.up(key) }
+            #expect(mac.there.isEmpty && !mac.lists && !mac.clock && mac.own.down == nil, "\(a), \(b), lost: \(isLost)")
+            mac.cover { $0.controls = false }
+            mac.key = second; mac.did = []
+            mac.down(second); mac.down(Self.s); mac.up(Self.s); mac.up(second)
+            #expect(mac.said() == ["S"], "\(a), \(b): the other one works")
+        } } }
+    }
+
+    /// VoiceOver's own keys are Control and Option.
+    @Test func withControlThereIsNoList() {
+        for keys in [[Self.control, right], [right, Self.control]] {
+            var mac = Mac()
+            for key in keys { mac.down(key) }
+            mac.wait(); #expect(!mac.lists && !mac.clock)
+            mac.down(Self.d); mac.up(Self.d)
+            for key in keys { mac.up(key) }
+            #expect(!mac.did.contains("D") && mac.there.isEmpty)
+        }
+    }
+
     /// Whatever is pressed in whatever order: with every key up here none is down there, and nothing is ever down there that isn't held here.
     @Test(arguments: [false, true], [false, true]) func nothingStaysHeld(swaps: Bool, isArabic: Bool) {
         let keys = [right, right, right, OwnKey.rightCommand, Self.shift, Self.control, Self.left, Self.command, Self.c, Self.d, Self.s, Self.x, 0x1E]
@@ -244,7 +283,7 @@ import Testing
     }
 
     @Test func aMacSaysWhichSide() {
-        func now(_ flags: UInt) -> OwnKey.Now { .init(own: right, macFlags: flags, cover: .none) }
+        func now(_ flags: UInt) -> OwnKey.Now { .init(own: right, down: nil, macFlags: flags, cover: .none) }
         #expect(now(0x8_0040).isHeld == true && now(0x8_0040).isAlone)
         #expect(now(0x8_0020).isHeld == false && !now(0x8_0020).isAlone)
         #expect(now(0x8_0060).isHeld == true && !now(0x8_0060).isAlone)
