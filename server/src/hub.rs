@@ -380,3 +380,25 @@ impl Room {
             .is_some_and(|live| Arc::ptr_eq(&live.connection, connection))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one that makes room for a new device may take a moment to go.
+    #[test]
+    fn a_connection_that_was_told_to_end_takes_no_place() {
+        let (hub, account) = (Hub::default(), Id([0; 16]));
+        for (place, first) in [(Place::Waiting, 100), (Place::WaitingByAddress, 200)] {
+            let most = place.most().unwrap() as u8;
+            let connect = |number: u8| hub.connect(account, Id([number; 16]), place).is_some();
+            assert!((first..first + most).all(connect));
+            assert!(!connect(first + most));
+            // Told to end, and still there.
+            hub.close(account, Some(Id([first; 16])));
+            assert!(hub.presence(account, Id([first; 16])).0);
+            assert!(connect(first + most));
+            assert!(!connect(first + most + 1), "it made room for only one");
+        }
+    }
+}
