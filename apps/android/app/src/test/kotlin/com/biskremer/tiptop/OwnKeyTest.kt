@@ -42,6 +42,17 @@ class OwnKeyTest {
         did("D", "D")
     }
 
+    @Test fun `held all the time, D works again after the display changed in between`() {
+        down(ALT); down(D); up(D)
+        // The change lets go of everything over there, as with every button.
+        there.clear()
+        down(D); again(D)
+        there.clear()
+        up(D); down(D); up(D); up(ALT)
+        did("D", "D", "D")
+        assertTrue(there.isEmpty())
+    }
+
     @Test fun `the list comes when nothing else does, and goes with the key`() {
         down(ALT); halfASecond(); did("list")
         again(ALT); up(ALT); did("gone")

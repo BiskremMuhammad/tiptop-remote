@@ -5,6 +5,7 @@ import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.PickedFile
+import com.biskremer.tiptop.engine.SmallPicture
 
 /** One open computer, as the screen needs it: the engine's session, or the demo's. Letting go of it means opening it again, which asks again. */
 interface Computer {
@@ -23,6 +24,8 @@ interface Computer {
         fun cover()
         /** The first picture of this display is on the screen. */
         fun sees(display: UInt)
+        /** A small still picture of a display, after `showPreviews`. Null: there is none, also no older one. */
+        fun preview(display: UInt, picture: SmallPicture?)
         /** Something was typed and thrown away. See `typingWaits`. */
         fun typedInVain()
         fun roundTrip(milliseconds: Double)
@@ -38,6 +41,8 @@ interface Computer {
 
     /** The old picture stays until the new one is there. False: that one is gone. */
     fun showDisplay(id: UInt): Boolean
+    /** Only while the choice between the displays is open. It brings small pictures of the others, one after the other. */
+    fun showPreviews(on: Boolean)
     /** After a change of the display typing goes nowhere until a click, because its window may be on the display one left. */
     val typingWaits: Boolean
     /** Since the last piece of a picture came. On a slow line a new display takes long. */

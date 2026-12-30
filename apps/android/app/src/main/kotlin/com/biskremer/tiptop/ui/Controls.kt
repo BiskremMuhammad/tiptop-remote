@@ -94,10 +94,10 @@ fun Controls(
             val hasTouch = LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
             // A phone on its side has no height to spare: the displays stand beside the choice.
             val isBeside = isLow && hasTouch && !hasLargeText
-            if (displays.isNotEmpty() && !isBeside) DisplayPicker(displays, shown, Modifier.padding(bottom = 16.dp), choose = choose)
+            if (displays.isNotEmpty() && !isBeside) DisplayPicker(displays, shown, session.pictures, Modifier.padding(bottom = 16.dp), choose = choose)
             if (hasTouch) Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.spacedBy(12.dp)) {
                 val isMouse = settings.fingerIsMouse
-                if (displays.isNotEmpty() && isBeside) DisplayPicker(displays, shown, inRow = true, choose = choose)
+                if (displays.isNotEmpty() && isBeside) DisplayPicker(displays, shown, session.pictures, inRow = true, choose = choose)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
                     Choice(listOf(false to "Touch", true to "Mouse"), isMouse, Modifier.fillMaxWidth(), isWide = true) { settings.fingerIsMouse = it }
                     Text(if (isMouse) "Your finger moves the pointer" else "Tap where you want to click", size = Theme.small, color = Theme.colors.soft, align = TextAlign.Center)

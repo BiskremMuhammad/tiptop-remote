@@ -4,10 +4,12 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProgress
+import com.biskremer.tiptop.engine.SmallPicture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +28,9 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     var isSlow by mutableStateOf(false); private set
     val files = SharedFiles(this, scope)
     val displays = SeenDisplays(scope, { keys.releaseAll() }, { computer.secondsSincePiece }) { computer.showDisplay(it) }
+    val pictures = SmallPictures<ImageBitmap>(displays, { computer.showPreviews(it) }) { done -> copying?.invoke(done) ?: done(null) }
+    /** Makes a small copy of what is on the screen now. */
+    var copying: ((done: (ImageBitmap?) -> Unit) -> Unit)? = null
     /** Set while the clipboard is shared. */
     var received: ((String) -> Unit)? = null
     /** Just before the screen goes, whoever or whatever ends it. */
@@ -71,6 +76,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
         isOver = true
         clock?.cancel()
         displays.stop()
+        if (::keys.isInitialized) pictures.isInFront = false
         if (::keys.isInitialized) { keys.releaseAll(); computer.leave() }
         reason = why
         closing?.invoke()
@@ -81,14 +87,15 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
 
     override fun size(width: Int, height: Int) = main { size = width to height }
     override fun shown() { if (!hasPicture) main { hasPicture = true } }
-    override fun displays(now: List<Display>) = main { displays.listed(now) }
+    override fun displays(now: List<Display>) = main { displays.listed(now); pictures.look() }
     override fun cover() {
         val done = CountDownLatch(1)
         main { covering?.invoke(done::countDown) ?: done.countDown() }
         // Behind another app nothing is drawn, and nobody sees it either.
         done.await(300, TimeUnit.MILLISECONDS)
     }
-    override fun sees(display: UInt) = main { displays.sees(display) }
+    override fun sees(display: UInt) = main { displays.sees(display); pictures.look() }
+    override fun preview(display: UInt, picture: SmallPicture?) { val made = picture?.let { SmallPictures.bitmap(it) }; main { pictures.arrived(display, made) } }
     override fun typedInVain() = main { displays.typedInVain() }
     override fun roundTrip(milliseconds: Double) { roundTrip = milliseconds; answered = SystemClock.elapsedRealtime() }
     override fun clipboard(text: String) = main { received?.invoke(text) }

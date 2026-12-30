@@ -75,6 +75,9 @@ class ViewerService(
     /** One that has no computer on the screen to stand with. */
     val looseProblem get() = problem?.takeIf { problem -> devices.none { it.id == problem.id } }
     var session by mutableStateOf<RemoteSession?>(null); private set
+    /** Somebody has the app in front, unlocked. */
+    var isInUse = false
+        set(value) { field = value; session?.pictures?.isInFront = value }
     var codeCheck by mutableStateOf<CodeCheck?>(null); private set
     var hasPin by mutableStateOf(opener.hasPin); private set
 
@@ -232,6 +235,7 @@ class ViewerService(
                 )
                 if (session.isOver) session.reason?.let { say(it, last ?: device) } else {
                     this@ViewerService.session = session
+                    session.pictures.isInFront = isInUse
                     if (device.isPaired && files.isNotEmpty()) session.files.send(files)
                 }
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {

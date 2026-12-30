@@ -210,7 +210,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         if (shortcuts) Box(Modifier.fillMaxSize().closes { view?.closeList() })
         Box(Modifier.fillMaxSize().padding(top = if (!onSide && !isSmall) BAR.dp else 0.dp).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), Alignment.Center) {
             androidx.compose.animation.AnimatedVisibility(shortcuts, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
-                ShortcutList(displays, shown, ::can, onSide, Modifier, { view?.closeList(); if (can(it)) act(it) }, { view?.closeList(); go(it) }) { view?.closeList() }
+                ShortcutList(displays, shown, session.pictures, ::can, onSide, Modifier, { view?.closeList(); if (can(it)) act(it) }, { view?.closeList(); go(it) }) { view?.closeList() }
             }
         }
     }

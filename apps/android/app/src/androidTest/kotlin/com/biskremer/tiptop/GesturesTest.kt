@@ -35,6 +35,7 @@ class GesturesTest {
         override val name = "Test"
         override fun draw(on: Surface?) {}
         override fun showDisplay(id: UInt) = false
+        override fun showPreviews(on: Boolean) {}
         override val typingWaits get() = false
         override val secondsSincePiece get() = 0.0
         override fun pointer(at: Point) { heard += "point %.2f %.2f".format(at.x, at.y) }

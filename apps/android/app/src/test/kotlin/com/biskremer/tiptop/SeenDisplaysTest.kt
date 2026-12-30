@@ -30,6 +30,15 @@ class SeenDisplaysTest {
         assertTrue(asked.isEmpty())
     }
 
+    @Test fun `a computer that sent no list is asked for nothing`() = runTest {
+        val displays = SeenDisplays(backgroundScope, { letGo++ }, { 60.0 }) { asked += it; true }
+        displays.next(); displays.choose(1u); displays.clicked()
+        pass(10_000)
+        assertTrue(displays.list.isEmpty())
+        assertTrue(asked.isEmpty()); assertEquals(0, letGo)
+        assertNull(displays.shown); assertNull(displays.slowNumber); assertNull(displays.note)
+    }
+
     @Test fun `a quick change says nothing, and lets go of all keys first`() = runTest {
         val displays = begun(1u, 2u)
         displays.next()
