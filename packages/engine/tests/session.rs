@@ -1818,7 +1818,7 @@ async fn a_small_picture_that_waits_twice_still_comes() {
     let own = painted.clone();
     let previews = Previews::new(move |handle| {
         (own.lock().unwrap()).push((handle.into(), std::time::Instant::now()));
-        let takes = if handle == "handle a" { 300 } else { 2000 };
+        let takes = if handle == "handle a" { 300 } else { 2600 };
         std::thread::sleep(Duration::from_millis(takes));
         Some(Pixels::plain([1, 2, 3]))
     });
@@ -1829,8 +1829,8 @@ async fn a_small_picture_that_waits_twice_still_comes() {
     until(|| painted.lock().unwrap().len() == 1).await;
     let start = tokio::time::Instant::now();
     other.say(MessageType::PreviewRequest, r#"{"id":1}"#);
-    // Just before the same display may be painted again.
-    tokio::time::sleep_until(start + Duration::from_millis(1700)).await;
+    // Before the same display may be painted again, and it takes until long after that.
+    tokio::time::sleep_until(start + Duration::from_millis(1100)).await;
     desk.say(MessageType::PreviewRequest, r#"{"id":2}"#);
     let (id, bytes) = small(&mut other).await;
     assert!(id == 1 && bytes > 0, "{id} {bytes}");
