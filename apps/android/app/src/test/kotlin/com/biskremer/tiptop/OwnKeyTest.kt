@@ -31,29 +31,29 @@ class OwnKeyTest {
     private fun down(key: Int, letter: Char? = OwnKey.letter(key, 0, false)) { if (!own.down(key, letter, false)) there(key, true) }
     private fun again(key: Int) { if (!own.down(key, OwnKey.letter(key, 0, false), true)) did += "${key.toString(16)}*" }
     private fun up(key: Int) { if (!own.up(key)) there(key, false) }
-    private fun wait() { if (clockRuns) { clockRuns = false; own.waited() } }
+    private fun halfASecond() { if (clockRuns) { clockRuns = false; own.waited() } }
     private fun did(vararg expected: String) { assertEquals(expected.toList(), did); did.clear() }
 
     @Test fun `a letter within half a second works at once, and again and again, without the list`() {
         down(ALT); again(ALT); down(D); again(D); up(D); down(D); up(D)
         assertFalse(clockRuns)
-        wait(); up(ALT)
+        halfASecond(); up(ALT)
         did("D", "D")
     }
 
     @Test fun `the list comes when nothing else does, and goes with the key`() {
-        down(ALT); wait(); did("list")
+        down(ALT); halfASecond(); did("list")
         again(ALT); up(ALT); did("gone")
         assertTrue(there.isEmpty())
     }
 
     @Test fun `a letter from the list does it, and the list goes first`() {
-        down(ALT); wait(); down(S); did("list", "gone", "S")
+        down(ALT); halfASecond(); down(S); did("list", "gone", "S")
         up(ALT); up(S); did()
     }
 
     @Test fun `while the list shows nothing else gets to the computer, also when it goes up later`() {
-        down(ALT); wait(); down(SHIFT); down(X); down(D); up(ALT)
+        down(ALT); halfASecond(); down(SHIFT); down(X); down(D); up(ALT)
         did("list", "gone")
         again(X); up(X); up(SHIFT); up(D); did()
     }
@@ -61,7 +61,7 @@ class OwnKeyTest {
     @Test fun `a letter with nothing to do goes nowhere, and the list stays`() {
         cannot = setOf('D')
         down(ALT); down(D); up(D); up(ALT); did()
-        down(ALT); wait(); down(D); did("list")
+        down(ALT); halfASecond(); down(D); did("list")
         up(D); up(ALT); did("gone")
     }
 
@@ -98,10 +98,10 @@ class OwnKeyTest {
     }
 
     @Test fun `after leaving nothing is waited for`() {
-        down(ALT); wait(); own.forget(); did("list", "gone")
+        down(ALT); halfASecond(); own.forget(); did("list", "gone")
         down(ALT); own.forget(); assertFalse(clockRuns); up(ALT.also { there += it })
         did("e6-")
-        down(ALT); wait(); did("list")
+        down(ALT); halfASecond(); did("list")
     }
 
     @Test fun `when only the system knows that it is held, the letters still work`() {
@@ -127,7 +127,7 @@ class OwnKeyTest {
                 when (random.nextInt(8)) {
                     0, 1, 2 -> keys.random(random).let { if (it !in held) { held += it; down(it) } }
                     3, 4 -> held.randomOrNull(random)?.let { held -= it; up(it) }
-                    5 -> wait()
+                    5 -> halfASecond()
                     6 -> held.randomOrNull(random)?.let(::again)
                     else -> when (random.nextInt(4)) { 0 -> own.clicked(); 1 -> own.picked(); 2 -> key = listOf(ALT, OwnKey.RIGHT_CONTROL, null).random(random); else -> cannot = if (cannot.isEmpty()) setOf('D') else emptySet() }
                 }
