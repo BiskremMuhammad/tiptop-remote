@@ -1,9 +1,10 @@
 import AppKit
 import RemoteKit
 
-/// Replays a viewer's mouse and keyboard on this Mac. Used from one task only.
+/// Replays a viewer's mouse and keyboard on this Mac. Used by one at a time only.
 final class InputInjector {
-    private let display: CGDirectDisplayID
+    /// Where positions count. After `releaseAll` it may change.
+    var display: CGDirectDisplayID
     private let source = CGEventSource(stateID: .hidSystemState)
     private var position = CGPoint.zero
     private var buttons: Set<Int> = []
@@ -12,7 +13,11 @@ final class InputInjector {
 
     init(display: CGDirectDisplayID) { self.display = display }
 
+    /// One that was just unplugged has no place any more, and everything would land in the corner of another one.
+    private var isThere: Bool { !CGDisplayBounds(display).isEmpty }
+
     func move(_ pointer: Pointer) {
+        guard isThere else { return }
         let target = point(pointer.x, pointer.y)
         let held = buttons.min()
         let type: CGEventType = switch held { case nil: .mouseMoved; case 0: .leftMouseDragged; case 1: .rightMouseDragged; default: .otherMouseDragged }
@@ -23,10 +28,11 @@ final class InputInjector {
         event?.post(tap: .cghidEventTap)
     }
 
-    func press(_ press: Button) {
-        guard (0..<32).contains(press.button) else { return }
-        position = point(press.x, press.y)
-        if press.down { buttons.insert(press.button) } else { buttons.remove(press.button) }
+    func press(_ press: Button, isHere: Bool = true) {
+        guard (0..<32).contains(press.button), isThere || !press.down else { return }
+        // What isn't held can't be let go. In a picture that isn't shown any more, it is let go where the pointer is.
+        if press.down { buttons.insert(press.button) } else if buttons.remove(press.button) == nil { return }
+        if isHere, isThere { position = point(press.x, press.y) }
         post(press.button, down: press.down, clicks: press.clicks, flags: flags(press.modifiers))
     }
 

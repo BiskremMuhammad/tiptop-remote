@@ -4,11 +4,25 @@ import RemoteKit
 import ScreenCaptureKit
 import os
 
-/// One authenticated viewer: sends this Mac's main display and applies its input.
+/// One authenticated viewer: sends one of this Mac's displays and applies its input.
 final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let channel: SecureChannel
     private let captureQueue = DispatchQueue(label: "tiptop.capture", qos: .userInteractive)
-    private var sender: VideoSender?
+
+    /// The pictures of one display.
+    private struct Capture: @unchecked Sendable { let stream: SCStream, display: CGDirectDisplayID, width: Int, height: Int }
+    /// What changes together when another display is shown, so all of it is behind one lock.
+    private struct Desk {
+        var displays: HostDisplays
+        let input: InputInjector
+        /// Whose pictures go out, and the one that only starts, until its first picture.
+        var live: Capture?, next: (id: DisplayID, capture: Capture)?
+        var sender: VideoSender?
+        /// Nothing may be shown or typed any more.
+        var isClosed = false
+    }
+    private let lock = NSLock()
+    private var desk: Desk?
 
     private let ended = OSAllocatedUnfairLock(initialState: false)
 
@@ -20,6 +34,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     /// Takes effect at once: closing lets the last bytes out first, and nothing more may be shown or typed meanwhile.
     func end() { ended.withLock { $0 = true }; channel.close() }
     private var isOver: Bool { ended.withLock { $0 } }
+    private static var now: Double { ProcessInfo.processInfo.systemUptime }
 
     /// Returns when the viewer leaves or something breaks.
     func run() async {
@@ -27,56 +42,71 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         IOPMAssertionDeclareUserActivity("Tiptop viewer connected" as CFString, kIOPMUserActiveRemote, &activity)
         IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                     "Tiptop viewer connected" as CFString, &awake)
-        var capture: Capture?
         let files = FileTransfers(channel: channel, isHost: true, inbox: Inbox.folder) { progress in
             if case .stopped(let why) = progress.state { log.info("Files stopped: \(why.localizedDescription, privacy: .public)") }
         }
         defer { files.close() }
         let clipboard = await ClipboardSync(channel: channel, sendsCurrent: false) { files.copied($0) }
         do {
-            let started: Capture
             do {
                 // macOS doesn't always answer. Nobody should wait for that, and the menu shouldn't say that somebody is viewing.
-                started = try await giveUp(after: .seconds(10), late: { try? await $0.stream.stopCapture() }) { try await self.startCapture() }
+                try await giveUp(after: .seconds(10)) { try await self.begin() }
             } catch {
                 sayNoPicture()
                 // What starts too late must show nothing.
                 end()
                 throw error
             }
-            capture = started
             await isSending(true)
             let silence = Task { [channel] in await channel.closeWhenSilent() }
             defer { silence.cancel() }
-            let input = InputInjector(display: started.display)
-            defer { input.releaseAll() }
+            let looking = Task { [weak self] in
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .milliseconds(250))
+                    self?.look()
+                }
+            }
+            defer { looking.cancel() }
             while true {
-                let (type, payload) = try await channel.receive()
+                let (type, payload) = try await channel.receive(skipping: MessageType.notAnsweredByMac)
                 if isOver { throw StreamError.closed }
                 switch type {
-                case .videoAck: sender?.confirm(try decode(payload, VideoAck.self).sequence)
-                case .keyframeRequest: sender?.requestKeyframe()
-                case .videoRequest: try sender?.use(try decode(payload))
-                case .pointer: input.move(try decode(payload))
-                case .button: input.press(try decode(payload))
-                case .scroll: input.scroll(try decode(payload))
-                case .key: input.key(try decode(payload))
-                case .text: input.type(try decode(payload))
-                case .releaseAll: input.releaseAll()
+                case .videoAck:
+                    let sequence = try decode(payload, VideoAck.self).sequence
+                    change { if $0.sender?.confirm(sequence) == true { $0.displays.confirmed() }; return [] }
+                case .keyframeRequest: change { $0.sender?.requestKeyframe(); return [] }
+                case .videoRequest: try lock.withLock { desk?.sender }?.use(try decode(payload))
+                case .showDisplay: if let wish = ShowDisplay.read(payload) { change { $0.displays.show(wish.id, at: Self.now) } }
+                case .pointer: let pointer: Pointer = try decode(payload); input { if $0.displays.accepts(pointer.display) { $0.input.move(pointer) } }
+                case .scroll: let scroll: Scroll = try decode(payload); input { if $0.displays.accepts(scroll.display) { $0.input.scroll(scroll) } }
+                case .button:
+                    let button: Button = try decode(payload)
+                    input {
+                        if !button.down { $0.input.press(button, isHere: $0.displays.accepts(button.display)) }
+                        else if $0.displays.accepts(button: button.button, on: button.display) { $0.input.press(button) }
+                    }
+                case .key: let key: Key = try decode(payload); input { if !key.down || $0.displays.acceptsTyping { $0.input.key(key) } }
+                case .text: let text: Typed = try decode(payload); input { if $0.displays.acceptsTyping { $0.input.type(text) } }
+                case .releaseAll: input { $0.input.releaseAll() }
                 case .clipboard: await clipboard.receive(try decode(payload))
                 case .ping: try channel.send(.pong, payload)
-                case .showDisplay, .previewRequest: break // Not on a list, because this Mac sends none yet.
                 default: guard try files.receive(type, payload) else { throw ChannelError.unexpected(type) }
                 }
             }
         } catch {
             log.info("Session ended: \(error.forLog, privacy: .public)")
         }
+        let captures = lock.withLock { () -> [Capture] in
+            guard let old = desk else { return [] }
+            old.input.releaseAll()
+            desk?.isClosed = true
+            desk?.sender = nil
+            return [old.live, old.next?.capture].compactMap { $0 }
+        }
         await isSending(false)
         channel.close()
         await clipboard.stop()
-        // Nor does it always answer to this.
-        if let capture { try? await giveUp(after: .seconds(3)) { try await capture.stream.stopCapture() } }
+        for capture in captures { await Self.stop(capture.stream) }
         IOPMAssertionRelease(awake)
         IOPMAssertionRelease(activity)
     }
@@ -86,19 +116,107 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     /// Otherwise the other device only sees that the connection ended.
     private func sayNoPicture() { try? channel.send(.noPicture, json: NoPicture(isAllowed: CGPreflightScreenCaptureAccess())) }
 
-    private struct Capture: @unchecked Sendable { let stream: SCStream, display: CGDirectDisplayID }
+    // MARK: The displays
 
-    private func startCapture() async throws -> Capture {
+    private func input(_ act: (inout Desk) -> Void) { change { act(&$0); return [] } }
+
+    /// Everything about the displays goes through here, one at a time.
+    private func change(_ act: (inout Desk) -> [HostDisplays.Act]) {
+        lock.withLock {
+            // Also after waiting for the lock: once it is over, nothing more is typed.
+            guard desk != nil, !desk!.isClosed, !isOver else { return }
+            for next in act(&desk!) {
+                switch next {
+                case .list(let list): try? channel.send(.displays, json: list)
+                case .whole: desk!.sender?.wholePicture()
+                case .start(let id, let key): Task { await self.start(id, key) }
+                case .giveUp: sayNoPicture(); channel.close()
+                }
+            }
+        }
+    }
+
+    private func look() {
+        let now = Self.displaysOn()
+        change { $0.displays.look(now, at: Self.now) }
+    }
+
+    /// All that are on. Of those that show the same, macOS calls one the main one of them.
+    private static func displaysOn() -> [HostDisplays.Seen] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 64), count: UInt32 = 0
+        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).filter { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }.map { id in
+            let place = CGDisplayBounds(id)
+            return .init(key: key(id), x: Int(place.minX), y: Int(place.minY), width: Int(place.width), height: Int(place.height), isMain: id == CGMainDisplayID())
+        }
+    }
+    /// macOS may give a number again to another display. Two of the same kind may have the same name. Both together are sure enough.
+    private static func key(_ id: CGDirectDisplayID) -> String {
+        let name = CGDisplayCreateUUIDFromDisplayID(id).flatMap { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String? } ?? ""
+        return "\(id) \(name)"
+    }
+
+    private func begin() async throws {
+        let capture = try await makeCapture(nil)
+        let seen = Self.displaysOn(), key = Self.key(capture.display)
+        guard var displays = HostDisplays(seen, first: key) else { throw StreamError.closed }
+        let sender = VideoSender(encoder: try VideoEncoder(width: capture.width, height: capture.height), channel: channel, display: displays.shown)
+        // The list is out before the first picture.
+        for case .list(let list) in displays.look(seen, at: Self.now) { try channel.send(.displays, json: list) }
+        lock.withLock { desk = Desk(displays: displays, input: InputInjector(display: capture.display), live: capture, sender: sender) }
+        try await capture.stream.startCapture()
+        // Too late: macOS would show that this Mac is being recorded.
+        if isOver { await Self.stop(capture.stream) }
+    }
+
+    /// Another display. The old one goes on until the new one has a picture.
+    private func start(_ id: DisplayID, _ key: String) async {
+        var started: Capture?
+        do {
+            let capture = try await giveUp(after: .seconds(3), late: { [self] in if !isLive($0) { await Self.stop($0.stream) } }) { [self] in
+                let capture = try await makeCapture(key)
+                let isWanted = lock.withLock { () -> Bool in
+                    guard let desk, !desk.isClosed, desk.displays.isWanted(id) else { return false }
+                    self.desk!.next = (id, capture)
+                    return true
+                }
+                guard isWanted else { throw StreamError.closed }
+                try await capture.stream.startCapture()
+                // Too late: macOS would show that this Mac is being recorded.
+                if isOver { await Self.stop(capture.stream); throw StreamError.closed }
+                return capture
+            }
+            started = capture
+            // Its first picture comes at once, also when nothing moves there.
+            for _ in 0..<40 where lock.withLock({ desk?.next?.capture.stream === capture.stream && desk?.displays.isWanted(id) == true }) { try await Task.sleep(for: .milliseconds(50)) }
+        } catch {
+            log.info("Another display didn't start: \(error.localizedDescription, privacy: .public)")
+        }
+        var unused: Capture?
+        change { [started] desk in
+            if let started, desk.live?.stream === started.stream { return [] }
+            unused = desk.next?.capture ?? started
+            desk.next = nil
+            return desk.displays.ended(id, isShown: false, at: Self.now)
+        }
+        if let unused { await Self.stop(unused.stream) }
+    }
+
+    private func isLive(_ capture: Capture) -> Bool { lock.withLock { desk?.live?.stream === capture.stream } }
+
+    /// Nor does macOS always answer to this.
+    private static func stop(_ stream: SCStream) async { try? await giveUp(after: .seconds(3)) { try await stream.stopCapture() } }
+
+    /// Nil: the main one. It is looked up again each time.
+    private func makeCapture(_ key: String?) async throws -> Capture {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         // Too late: macOS would show that this Mac is being recorded.
         guard !isOver else { throw StreamError.closed }
-        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else { throw StreamError.closed }
+        let wanted = content.displays.first { key.map { [id = $0.displayID] in $0 == Self.key(id) } ?? ($0.displayID == CGMainDisplayID()) }
+        guard let display = wanted ?? (key == nil ? content.displays.first : nil) else { throw StreamError.closed }
         let mode = CGDisplayCopyDisplayMode(display.displayID)
         // Encoders need even sizes.
         let width = (mode?.pixelWidth ?? display.width) & ~1, height = (mode?.pixelHeight ?? display.height) & ~1
-
-        let sender = VideoSender(encoder: try VideoEncoder(width: width, height: height), channel: channel)
-        self.sender = sender
 
         let configuration = SCStreamConfiguration()
         configuration.width = width
@@ -113,20 +231,48 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
 
         let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
-        try await stream.startCapture()
-        return Capture(stream: stream, display: display.displayID)
+        return Capture(stream: stream, display: display.displayID, width: width, height: height)
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard !isOver, type == .screen, let image = sample.imageBuffer,
               let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               let status = info[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
+        // Pictures are told apart by where they come from: two displays are often equally big.
+        var isNew = false
+        let sender = lock.withLock { () -> VideoSender? in
+            isNew = desk?.next?.capture.stream === stream
+            return desk?.live?.stream === stream ? desk?.sender : nil
+        }
         sender?.submit(image)
+        if isNew { change(to: stream, image) }
+    }
+
+    private func change(to stream: SCStream, _ image: CVPixelBuffer) {
+        var old: Capture?, unused: Capture?
+        change { desk in
+            guard let next = desk.next, next.capture.stream === stream, desk.displays.isWanted(next.id) else { return [] }
+            // Before the first picture, while the old display still counts.
+            desk.input.releaseAll()
+            do { try desk.sender?.show(next.id, width: next.capture.width, height: next.capture.height, image: image) } catch {
+                log.error("No pictures of another display: \(error.localizedDescription, privacy: .public)")
+                // Once is enough.
+                unused = next.capture
+                desk.next = nil
+                return []
+            }
+            old = desk.live
+            (desk.live, desk.next) = (next.capture, nil)
+            desk.input.display = next.capture.display
+            return desk.displays.ended(next.id, isShown: true, at: Self.now)
+        }
+        for capture in [old, unused].compactMap({ $0 }) { Task { await Self.stop(capture.stream) } }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         log.error("Capture stopped: \(error.localizedDescription, privacy: .public)")
-        sayNoPicture()
-        channel.close()
+        // Somebody pressed "Stop" in this Mac's menu bar.
+        if (error as? SCStreamError)?.code == .userStopped { sayNoPicture(); end(); return }
+        change { $0.live?.stream === stream ? $0.displays.stopped(at: Self.now) : [] }
     }
 }
