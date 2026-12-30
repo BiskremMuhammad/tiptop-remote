@@ -512,7 +512,9 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         if (event.action == KeyEvent.ACTION_DOWN) {
             // So that copy here, then paste there, works.
             if (usage == Usages.V && event.repeatCount == 0) clipboard.send()
-            keys.press(usage, event.repeatCount > 0, event.isCapsLockOn)
+            // Shift goes past the on-screen keyboard and this key didn't: typed fast, Shift is up again before this one arrives.
+            if (event.isShiftPressed && Usages.modifier(usage) == 0 && keys.modifiers and Usages.modifier(Usages.SHIFT) == 0) keys.tap(usage, shift = true)
+            else keys.press(usage, event.repeatCount > 0, event.isCapsLockOn)
         } else if (event.action == KeyEvent.ACTION_UP) keys.release(usage)
         return true
     }

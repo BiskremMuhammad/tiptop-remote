@@ -11,6 +11,8 @@ let log = Logger(subsystem: "com.biskremer.tiptop", category: "app")
 /// Lets paired devices open this Mac. Off until the user turns it on.
 @MainActor @Observable
 final class HostService {
+    /// For the end of the app.
+    @ObservationIgnored private(set) static weak var current: HostService?
     struct Request { let deviceName: String; let code: String }
 
     let control: HostingControl
@@ -42,6 +44,10 @@ final class HostService {
     @ObservationIgnored private var starts = 0
     @ObservationIgnored private var session: HostSession?
     @ObservationIgnored private var viewerKey: Data?
+    @ObservationIgnored private let lockAgain = ScreenLock.again()
+    @ObservationIgnored private var isQuitting = false
+    /// Quitting now would leave a screen open that was locked.
+    var mustLock: Bool { lockAgain.isOwed }
     @ObservationIgnored private var strangers = Strangers()
     /// Devices that fetch this Mac's wallpaper without opening it. Until `show` was called once they wait, and then fail.
     @ObservationIgnored let visits = WallpaperVisits()
@@ -66,6 +72,7 @@ final class HostService {
         self.key = key; self.ownViewerKey = ownViewerKey; self.name = name; store = devices; self.pin = pin; control = HostingControl(hosting); self.port = port
         self.wallpaper = WallpaperSharing(visits, saved: wallpaper, window: .ofThisMac) { WallpaperSharing.ask() }
         self.devices = devices.all
+        Self.current = self
         self.wallpaper.hinted = { [weak self] in self?.sharingHint = $0 }
         // They hear at once that there is none, until this Mac can be opened and shares its own.
         visits.show(nil)
@@ -230,12 +237,15 @@ final class HostService {
     }
 
     private func serve(_ peer: Peer, _ channel: SecureChannel) async {
-        guard control.isChosen, store.peer(withKey: peer.key) != nil else { channel.close(); return }
+        guard control.isChosen, !isQuitting, store.peer(withKey: peer.key) != nil else { channel.close(); return }
+        let id = UUID()
+        // Before the older one ends, or its end would lock the new one's screen.
+        lockAgain.began(id)
         // One viewer at a time: the newest wins.
         session?.end()
-        let id = UUID()
         let session = HostSession(channel: channel) { [weak self] isSending in
             guard let self else { return }
+            if !isSending { lockAgain.ended(id) }
             // Everybody on this list is one of the owner's own, and got here with the biometric or the PIN.
             if isSending { wallpaper.sessionBegan(id) { [store] in store.peer(withKey: peer.key) != nil } } else { wallpaper.sessionEnds(id) }
         }
@@ -247,6 +257,15 @@ final class HostService {
     }
 
     func disconnectViewer() { session?.end() }
+
+    /// Returns when the screen is locked again, if it was locked before or while somebody had this Mac open. Nobody gets in any more.
+    func quit() async {
+        isQuitting = true
+        disconnectViewer()
+        await lockAgain.quit()
+    }
+    /// It didn't end after all.
+    func staysOn() { isQuitting = false }
 
     /// This Mac left the account.
     func signedOut() { wallpaper.forget() }

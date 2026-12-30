@@ -8,25 +8,32 @@ final class RemoteScreenView: NSView {
     private let channel: SecureChannel
     private let video = AVSampleBufferDisplayLayer()
     private var pictureSize = CGSize(width: 16, height: 10)
+    private var gate = KeyGate()
+    private var buttons = ButtonGate()
+    private let controls: SessionControls
     private var keys: Any?
     private var lookedAway: Any?
     /// Takes what is dropped on the picture.
     weak var files: SharedFiles?
-    /// By a question of this Mac. Then the keys are for that, and nothing stays down on the other computer.
-    var isCovered = false {
-        didSet {
-            guard isCovered, !oldValue else { return }
-            try? channel.send(.releaseAll)
-        }
+    /// By a question of this Mac.
+    var isAsked = false { didSet { if isAsked != oldValue { look() } } }
+    /// Then the keys are for that, and nothing stays down on the other computer.
+    private var cover = KeyGate.Cover.none
+    private func look() {
+        let was = cover
+        cover = isAsked ? .asks : controls.cover
+        guard was == .none, cover != .none else { return }
+        // Not the gate: what is down here is let go sometime.
+        buttons.forget()
+        try? channel.send(.releaseAll)
     }
-    /// Pressed for a question, and not let go yet. Until then they mean nothing to the other computer.
-    private var otherKeys: Set<UInt16> = []
 
     var renderer: AVSampleBufferVideoRenderer { video.sampleBufferRenderer }
 
-    init(channel: SecureChannel) {
-        self.channel = channel
+    init(channel: SecureChannel, controls: SessionControls) {
+        self.channel = channel; self.controls = controls
         super.init(frame: .zero)
+        controls.changed = { [weak self] in self?.look() }
         wantsLayer = true
         video.videoGravity = .resizeAspect
         video.backgroundColor = .black
@@ -47,25 +54,35 @@ final class RemoteScreenView: NSView {
         }
     }
 
-    /// Whether the key is for the other computer. It has it then.
+    /// Whether the other computer or the controls took it. Else it is for this window.
     func take(_ event: NSEvent, _ clipboard: ClipboardSync) -> Bool {
-        if event.type == .flagsChanged, event.keyCode == MacKeyCodes.capsLock {
-            // It says only once that it was pressed.
-            if isCovered { return false }
-        } else if event.type == .flagsChanged {
-            if isCovered { if isDown(event) { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }; return false }
-        } else if isCovered {
-            if event.type == .keyDown { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }
-            return false
+        let key = event.keyCode, kind: KeyGate.Event = switch event.type {
+        case .flagsChanged: key == MacKeyCodes.capsLock ? .capsLock : .modifier(key, down: MacKeyCodes.isDown(modifier: key, flags: event.modifierFlags.rawValue))
+        case .keyDown: .down(key, isRepeat: event.isARepeat)
+        default: .up(key)
         }
-        if otherKeys.contains(event.keyCode) {
-            let isNew = event.type == .keyDown && !event.isARepeat
-            if event.type != .keyDown || isNew { otherKeys.remove(event.keyCode) }
-            if !isNew { return true }
+        let isShortcut = event.type == .keyDown && KeyGate.isShortcut(flags: event.modifierFlags.rawValue, key: key, letter: event.characters(byApplyingModifiers: []))
+        switch gate.take(kind, cover: cover, isShortcut: isShortcut) {
+        case .send(let isDown, let isRepeat):
+            // So copy here, then paste there, works however fast you are.
+            if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
+            sendKey(event, down: isDown, isRepeat: isRepeat)
+        case .sendCapsLock: sendKey(event, down: true); sendKey(event, down: false)
+        case .openControls: controls.openByKeyboard()
+        case .closeTips: controls.closeTips()
+        case .nothing: break
+        case .window:
+            // ⌘ with a key is for the menu bar.
+            guard event.type == .keyDown, !isAsked, controls.isOpen, !event.modifierFlags.contains(.command) else { return false }
+            // One that was down already when they opened only repeats.
+            guard !event.isARepeat else { return true }
+            switch key {
+            case MacKeyCodes.escape: controls.close()
+            case MacKeyCodes.tab: controls.moveFocus(back: event.modifierFlags.contains(.shift))
+            case MacKeyCodes.enter, MacKeyCodes.padEnter, MacKeyCodes.space: controls.pressFocus()
+            default: break
+            }
         }
-        // So copy here, then paste there, works however fast you are.
-        if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
-        sendKey(event)
         return true
     }
 
@@ -129,8 +146,13 @@ final class RemoteScreenView: NSView {
         func fraction(_ value: Double, _ start: Double, _ length: Double) -> Double { length > 0 ? max(0, min(1, (value - start) / length)) : 0 }
         return (fraction(point.x, picture.minX, picture.width), fraction(point.y, picture.minY, picture.height))
     }
-    private func move(_ event: NSEvent) { guard !isCovered else { return }; let p = position(event); try? channel.send(.pointer, json: Pointer(x: p.x, y: p.y)) }
+    private func move(_ event: NSEvent) { guard cover == .none else { return }; let p = position(event); try? channel.send(.pointer, json: Pointer(x: p.x, y: p.y)) }
     private func press(_ event: NSEvent, down: Bool) {
+        guard buttons.passes(event.buttonNumber, down: down, isCovered: cover != .none) else {
+            // Beside the controls. It closes them and does nothing else.
+            if down, !isAsked { controls.closeAll() }
+            return
+        }
         let p = position(event)
         try? channel.send(.button, json: Button(x: p.x, y: p.y, button: event.buttonNumber, down: down, clicks: event.clickCount, modifiers: modifiers(event)))
     }
@@ -146,31 +168,19 @@ final class RemoteScreenView: NSView {
     override func otherMouseDown(with event: NSEvent) { press(event, down: true) }
     override func otherMouseUp(with event: NSEvent) { press(event, down: false) }
     override func scrollWheel(with event: NSEvent) {
+        guard cover == .none else { return }
         try? channel.send(.scroll, json: Scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, modifiers: modifiers(event)))
     }
 
     // MARK: Keyboard
 
-    private func isDown(_ modifier: NSEvent) -> Bool { MacKeyCodes.isDown(modifier: modifier.keyCode, flags: modifier.modifierFlags.rawValue) }
-
-    private func sendKey(_ event: NSEvent) {
+    private func sendKey(_ event: NSEvent, down: Bool, isRepeat: Bool = false) {
         guard let usage = MacKeyCodes.usage(forKeyCode: event.keyCode).map({ KeySwap.isOn ? KeySwap.swap($0) : $0 }) else { return }
-        func send(_ down: Bool, isRepeat: Bool = false) {
-            try? channel.send(.key, json: Key(usage: usage, down: down, isRepeat: isRepeat, modifiers: modifiers(event)))
-        }
-        switch event.type {
-        case .keyDown: send(true, isRepeat: event.isARepeat)
-        case .keyUp: send(false)
-        case .flagsChanged where event.keyCode == MacKeyCodes.capsLock:
-            send(true); send(false)
-        case .flagsChanged:
-            send(isDown(event))
-        default: break
-        }
+        try? channel.send(.key, json: Key(usage: usage, down: down, isRepeat: isRepeat, modifiers: modifiers(event)))
     }
 
     private func releaseAll() {
-        otherKeys = []
+        gate.forget(); buttons.forget()
         try? channel.send(.releaseAll)
     }
 
@@ -191,5 +201,5 @@ final class RemoteScreenView: NSView {
 struct RemoteScreen: NSViewRepresentable {
     let session: RemoteSession, isCovered: Bool
     func makeNSView(context: Context) -> RemoteScreenView { session.screen }
-    func updateNSView(_ view: RemoteScreenView, context: Context) { view.isCovered = isCovered }
+    func updateNSView(_ view: RemoteScreenView, context: Context) { view.isAsked = isCovered }
 }
