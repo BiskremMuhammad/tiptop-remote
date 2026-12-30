@@ -105,6 +105,7 @@ A device that may open a computer sees every display that is on, not only the ma
 | Use our Apple certificate alone | Not enough without the update key. Nothing can take that key's place |
 | Steal the update key **and** break into our website | The app takes only Tiptop itself, signed by our team at Apple. It checks that before anything is put in. **Not stopped** if our Apple certificate is stolen as well |
 | Hide that there is a new version | **Not stopped.** Whoever controls the website or the network can go on showing the old list |
+| Point a Mac at another list, as a program of its own user | Every list and every file must still be signed with the update key, and nothing older goes in |
 | Interrupt somebody with an update | It waits while this Mac is open, has another one open or adds a device |
 
 ### Somebody after your wallpapers

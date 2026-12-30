@@ -14,12 +14,24 @@ final class Updates: NSObject {
         case offline, failed, unsafe, misplaced
     }
 
+    /// How often it looks, and how long it waits.
+    struct Pace: Equatable {
+        /// Until the next look. Never the same for everybody, and Sparkle's own hour in project.yml is only there in case this one fails.
+        var every: ClosedRange<TimeInterval> = 45 * 60...60 * 60
+        /// By itself it never looks again sooner than this.
+        var pause: TimeInterval = 10 * 60
+        /// A new version goes in when nobody has touched this Mac for that long.
+        var quiet: TimeInterval = 10 * 60
+
+        /// A Mac that gets versions first is there to try them soon.
+        static func usual(isFirst: Bool) -> Pace { isFirst ? Pace(every: 4.5 * 60...5.5 * 60, pause: 4 * 60, quiet: 2 * 60) : Pace() }
+    }
     /// Set as soon as there is one, so that quitting can ask it.
     private(set) static var current: Updates?
     private(set) var state = State.quiet
     /// Somebody pressed the button while somebody was connected. It happens afterwards.
     private(set) var isWaiting = false
-    /// Load new versions, and put them in while nobody is here. It looks for them every hour either way.
+    /// Load new versions, and put them in while nobody is here. It looks for them either way.
     var isAutomatic = true {
         didSet {
             guard isAutomatic != oldValue else { return }
@@ -39,14 +51,17 @@ final class Updates: NSObject {
 
     /// Somebody is using a computer through this app, or is in the middle of something.
     @ObservationIgnored private let isBusy: () -> Bool
-    /// Nobody is at this Mac, so nobody sees the app go and come back.
-    @ObservationIgnored private let isAway: () -> Bool
+    /// Nobody has been at this Mac for that long, so nobody sees the app go and come back.
+    @ObservationIgnored private let isAway: (TimeInterval) -> Bool
     @ObservationIgnored private let wait: TimeInterval
-    /// How long until the next look. Never the same for everybody, and Sparkle's own hour in project.yml is only there in case this one fails.
-    @ObservationIgnored private let every: ClosedRange<TimeInterval>
-    /// By itself it never looks again sooner than this.
-    @ObservationIgnored private let pause: TimeInterval
+    @ObservationIgnored private let pace: (Bool) -> Pace
     @ObservationIgnored private let check: UpdateCheck
+    /// This Mac gets new versions first: its settings name the early list as `SUFeedURL`, and Sparkle asks that instead of the one in the app.
+    /// Only exactly the one beside ours counts, on the same website. Nothing is less strict there: only what our key signed goes in.
+    var isFirst: Bool {
+        guard let usual = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, usual.hasSuffix("/mac.xml") else { return false }
+        return updater?.feedURL?.absoluteString == usual.dropLast("mac.xml".count) + "early.xml"
+    }
     @ObservationIgnored private var updater: SPUUpdater?
     /// Answers Sparkle: load the one that was found.
     @ObservationIgnored private var begin: ((SPUUserUpdateChoice) -> Void)?
@@ -87,14 +102,14 @@ final class Updates: NSObject {
     @ObservationIgnored private var anHour: Timer?
 
     /// Nil in a copy that wasn't made for people: it has no update key, and nothing may replace it.
-    init?(wait: TimeInterval = 30, every: ClosedRange<TimeInterval> = 45 * 60...60 * 60, pause: TimeInterval = 10 * 60, check: UpdateCheck = .ours,
-          isBusy: @escaping () -> Bool, isAway: @escaping () -> Bool = Updates.nobodyIsHere) {
+    init?(wait: TimeInterval = 30, pace: @escaping (Bool) -> Pace = Pace.usual, check: UpdateCheck = .ours,
+          isBusy: @escaping () -> Bool, isAway: @escaping (TimeInterval) -> Bool = Updates.nobodyIsHere) {
         guard let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String, !key.isEmpty,
               let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, !feed.isEmpty else { return nil }
-        (self.wait, self.every, self.pause, self.check, self.isBusy, self.isAway) = (wait, every, pause, check, isBusy, isAway)
+        (self.wait, self.pace, self.check, self.isBusy, self.isAway) = (wait, pace, check, isBusy, isAway)
         super.init()
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
-        // Our website and GitHub see the internet address, because there is no other way, and nothing else: not which version this is, nor the
+        // Whoever keeps the list and the files for us sees the internet address, because there is no other way, and nothing else: not which version this is, nor the
         // languages of this Mac, which the system would add. The privacy page says so.
         updater.userAgentString = "Tiptop"
         updater.httpHeaders = ["Accept-Language": "en"]
@@ -121,14 +136,14 @@ final class Updates: NSObject {
     #if DEBUG
     /// For looking at a state: nothing is fetched, and no button does anything.
     init(showing state: State, isWaiting: Bool = false, isBusy: @escaping () -> Bool = { false }) {
-        (self.wait, self.every, self.pause, self.check, self.isBusy, self.isAway) = (0, 0...0, 0, .ours, isBusy, { false })
+        (self.wait, self.pace, self.check, self.isBusy, self.isAway) = (0, Pace.usual, .ours, isBusy, { _ in false })
         super.init()
         (self.state, self.isWaiting) = (state, isWaiting)
     }
     #endif
 
-    nonisolated static func nobodyIsHere() -> Bool {
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 10 * 60
+    nonisolated static func nobodyIsHere(for quiet: TimeInterval) -> Bool {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > quiet
     }
 
     /// The button in the row: looks for a new version, loads the one that was found, or puts in the one that is ready.
@@ -168,7 +183,7 @@ final class Updates: NSObject {
 
     private func planNext() {
         next?.invalidate()
-        next = Timer.scheduledTimer(withTimeInterval: .random(in: every), repeats: false) { [weak self] _ in
+        next = Timer.scheduledTimer(withTimeInterval: .random(in: pace(isFirst).every), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.planNext()
                 self?.lookByItself()
@@ -177,9 +192,9 @@ final class Updates: NSObject {
     }
 
     /// The last look is long enough ago. A date in the future comes from a clock that was wrong.
-    private var isRested: Bool { !(0..<pause).contains(Date().timeIntervalSince(lastLook)) }
+    private var isRested: Bool { !(0..<pace(isFirst).pause).contains(Date().timeIntervalSince(lastLook)) }
 
-    /// Every hour, when the app starts, when this Mac wakes, and when the app comes to the front.
+    /// Every hour or at its own pace, when the app starts, when this Mac wakes, and when the app comes to the front.
     private func lookByItself() {
         guard let updater, isRested, install == nil else { return }
         if let begin {
@@ -201,7 +216,7 @@ final class Updates: NSObject {
     private func tryNow() {
         guard !isBusy() else { (isWaiting, wasBusy) = (wasAsked, true); return waitForTheMoment() }
         // Somebody who pressed the button is waiting for it.
-        if install != nil, !wasAsked, !(isAutomatic && isAway()) {
+        if install != nil, !wasAsked, !(isAutomatic && isAway(pace(isFirst).quiet)) {
             guard isCritical else { return }
             if wasBusy { return wasBusy = false }
         }
@@ -301,6 +316,9 @@ extension Updates: SPUUpdaterDelegate {
         waitForTheMoment()
         throw CocoaError(.userCancelled)
     }
+
+    /// A version that not everybody gets yet is marked "first" in the signed list. Only a Mac that asks the early list takes it.
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> { isFirst ? ["first"] : [] }
 
     /// Sparkle looks by itself at the start only when its hour is over. If it isn't, this one does.
     func updater(_ updater: SPUUpdater, willScheduleUpdateCheckAfterDelay delay: TimeInterval) {
