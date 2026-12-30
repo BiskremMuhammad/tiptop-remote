@@ -51,15 +51,14 @@ sealed class RemoteSession : Observable, ScreenEvents
         if (screen != null)
         {
             screen.Resize(width, height, scale);
-            // In a very large window the most is a little less.
-            if (Zoom > 1) ZoomTo(Zoom, width / scale / 2, height / scale / 2);
+            AskZoom();
             return;
         }
         try { screen = new(session, panel, window, width, height, scale, settings.AltIsCommand, this); screen.TakeKeys(takesKeys); }
         catch (EngineException) { End(OpeningProblem.Failed); }
     }
 
-    void ScreenEvents.Sized(uint width, uint height) => Queue.TryEnqueue(() => { Size = (width, height); HasPicture = true; Notify(); });
+    void ScreenEvents.Sized(uint width, uint height) => Queue.TryEnqueue(() => { Size = (width, height); HasPicture = true; AskZoom(); Notify(); });
     /// Somebody pressed the shortcut for Controls.
     public event Action? ControlsAsked;
     void ScreenEvents.Controls() => Queue.TryEnqueue(() => { if (!isOver) ControlsAsked?.Invoke(); });
@@ -103,6 +102,8 @@ sealed class RemoteSession : Observable, ScreenEvents
     /// 1 shows all of the picture. What is at `x`, `y` in the panel stays there.
     public double Zoom { get; private set; } = 1;
     public void ZoomTo(double to, double x, double y) { if (screen != null && !isOver) Zoom = screen.Zoom(to, x, y); }
+    /// In a very large window the most is a little less, and the engine doesn't tell. Where nothing had to change, this changes nothing.
+    void AskZoom() { if (Zoom > 1) ZoomTo(Zoom, 0, 0); }
     /// Moves a zoomed picture right and down. How far it really went: exactly nothing where its edge is there already.
     public (double X, double Y) Move(double dx, double dy) => screen != null && !isOver && screen.MovePicture(dx, dy) is var moved ? (moved.X, moved.Y) : (0, 0);
     /// The place on the other computer's screen that is drawn here.

@@ -637,6 +637,15 @@ static partial class Demo
         await Still();
         await Mouse(window, wide - 10, middle.Y, (0x4, 0));
         Must(session.Spot(wide, 0).X > 0.998 && Heard() == "button 0 down x1 held 0, button 0 up x1 held 0", "also while it drags, and only the drag goes there");
+        // Dragged up onto the bar: it goes on while the button is held, and stands still once that is let go there.
+        await Mouse(window, middle.X, middle.Y, (0x2, 0));
+        await Mouse(window, middle.X, bar / 2);
+        Must(session.Spot(0, 0).Y is > 0.002 and < 0.3, $"dragged out onto the bar, the picture still comes ({session.Spot(0, 0).Y:0.000})");
+        await Mouse(window, middle.X, bar / 2, (0x4, 0));
+        var let = session.Spot(0, 0);
+        await Task.Delay(700);
+        Must(session.Spot(0, 0) == let && let.Y > 0.002, $"let go there, it stands still at once ({let.Y:0.000})");
+        Must(Heard() == "button 0 down x1 held 0, button 0 up x1 held 0", "and nothing stays pressed");
         await Mouse(window, middle.X, middle.Y);
         await Picture(window, "zoomed-" + look);
 

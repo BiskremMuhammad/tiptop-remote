@@ -341,8 +341,18 @@ sealed partial class SessionView : Grid
         // While a button is held, the mouse still counts out there.
         panel.PointerExited += (_, _) => { if (pressed.Count == 0) mouse = null; };
         panel.PointerPressed += (_, e) => { panel.CapturePointer(e.Pointer); Press(e.GetCurrentPoint(panel)); e.Handled = true; };
-        panel.PointerReleased += (_, e) => { Press(e.GetCurrentPoint(panel)); panel.ReleasePointerCapture(e.Pointer); e.Handled = true; };
-        panel.PointerCanceled += (_, _) => { pressed.Clear(); session.ReleaseAll(); };
+        panel.PointerReleased += (_, e) =>
+        {
+            var point = e.GetCurrentPoint(panel);
+            Press(point);
+            // Let go out there, where nothing else tells that the mouse is gone.
+            if (pressed.Count == 0 && !IsOver(point.Position)) mouse = null;
+            panel.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+        };
+        // After a release this comes too, and then it says nothing new.
+        panel.PointerCaptureLost += (_, _) => { if (pressed.Count > 0) mouse = null; };
+        panel.PointerCanceled += (_, _) => { mouse = null; pressed.Clear(); session.ReleaseAll(); };
         panel.PointerWheelChanged += (_, e) =>
         {
             var point = e.GetCurrentPoint(panel);
@@ -393,6 +403,7 @@ sealed partial class SessionView : Grid
         return true;
     }
 
+    bool IsOver(Windows.Foundation.Point at) => at.X >= 0 && at.Y >= 0 && at.X < panel.ActualWidth && at.Y < panel.ActualHeight;
     void PointThere(Windows.Foundation.Point at) { var (x, y) = session.Spot(at.X, at.Y); session.Pointer(x, y); }
 
     // MARK: Zoom
