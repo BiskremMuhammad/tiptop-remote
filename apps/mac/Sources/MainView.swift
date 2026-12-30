@@ -378,6 +378,10 @@ private struct SessionView: View {
     let session: RemoteSession, isCovered: Bool
     @State private var isFull = false
     @State private var showsBar = false
+    @State private var icon = CGRect.zero
+    /// The system's window for choosing files, while it is up.
+    @State private var chooser: NSOpenPanel?
+    private var controls: SessionControls { session.controls }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -385,23 +389,40 @@ private struct SessionView: View {
             RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).padding(.top, isFull ? 0 : 40)
             if session.files.isDropping { dropHint.transition(.opacity) }
             // In full screen there is no bar to say it in.
-            if isFull, !showsBar, !session.files.isQuiet {
+            if isFull, !showsBar, !controls.isOpen, !session.files.isQuiet {
                 FileStatus(files: session.files).padding(.horizontal, 14).frame(height: 34).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
                     .padding(.top, 12).transition(.opacity.combined(with: .offset(y: -8)))
             }
-            if !isFull || showsBar { bar.transition(.move(edge: .top)) }
+            if !isFull || showsBar || controls.isOpen { bar.transition(.move(edge: .top)) }
+            if !isCovered {
+                ControlsLayer(session: session, icon: icon, bar: 40, tiles: Tile.files(session, send: chooseFiles) + [
+                    Tile(name: isFull ? "Exit full screen" : "Full screen", icon: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") { controls.close(); session.screen.window?.toggleFullScreen(nil) }])
+            }
         }
+        .animation(.easeOut(duration: 0.2), value: controls.isOpen)
+        .onChange(of: isCovered) { if isCovered { controls.close() } }
+        // The computer is gone, so there is nobody to send them to.
+        .onDisappear { chooser?.cancel(nil) }
         .animation(.easeOut(duration: 0.2), value: session.files.isDropping).animation(.easeOut(duration: 0.25), value: session.files.isQuiet)
         .onContinuousHover { phase in
             guard isFull, case .active(let point) = phase else { return }
             // Pushing against the top edge shows the bar, so the other computer's own menu bar stays reachable.
             if point.y < 2 { withAnimation(.easeOut(duration: 0.2)) { showsBar = true } }
-            else if point.y > 80, showsBar { withAnimation(.easeOut(duration: 0.2)) { showsBar = false } }
+            else if point.y > 80, showsBar, !controls.isOpen { withAnimation(.easeOut(duration: 0.2)) { showsBar = false } }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = true; showsBar = false } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = false } }
         .onAppear { isFull = session.screen.window?.styleMask.contains(.fullScreen) ?? false; session.screen.files = session.files }
         .ignoresSafeArea()
+    }
+
+    private func chooseFiles() {
+        guard let window = session.screen.window else { return }
+        let panel = NSOpenPanel(), files = session.files
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        chooser = panel
+        panel.beginSheetModal(for: window) { chooser = nil; if $0 == .OK { files.send(panel.urls) } }
     }
 
     private var dropHint: some View {
@@ -423,10 +444,11 @@ private struct SessionView: View {
                 Spacer()
                 SlowConnection(session: session).padding(.trailing, 8)
                 if isFull { Button("Exit full screen") { session.screen.window?.toggleFullScreen(nil) } }
+                ControlsButton(session: session, frame: $icon) { ControlsSign(session: session) }
                 Button("Leave") { session.leave() }
             }
             .buttonStyle(QuietButton()).padding(.trailing, 10)
         }
-        .frame(height: 40).background(Theme.base)
+        .frame(height: 40).background { Theme.base.gesture(TapGesture().onEnded { controls.closeAll() }, including: controls.isOpen ? .all : .none) }
     }
 }

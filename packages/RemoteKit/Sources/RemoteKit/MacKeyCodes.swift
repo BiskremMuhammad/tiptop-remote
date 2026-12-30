@@ -3,7 +3,7 @@ public enum MacKeyCodes {
     public static func usage(forKeyCode code: UInt16) -> UInt16? { toUsage[code] }
     public static func keyCode(forUsage usage: UInt16) -> UInt16? { toKeyCode[usage] }
 
-    public static let capsLock: UInt16 = 0x39
+    public static let capsLock: UInt16 = 0x39, escape: UInt16 = 0x35, tab: UInt16 = 0x30, space: UInt16 = 0x31, enter: UInt16 = 0x24, padEnter: UInt16 = 0x4C
 
     /// Whether ⇧ ⌃ ⌥ or ⌘ went down or up, when the system says only that it changed. `flags` as the event has them, with the bits that tell left from right.
     /// Never by counting: one that was held before Tiptop came to the front would be the wrong way round from then on, and stay down over there.
