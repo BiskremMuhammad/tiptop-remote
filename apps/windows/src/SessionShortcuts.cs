@@ -51,6 +51,7 @@ sealed partial class SessionView
         session.HasList = false;
         PlaceArrow();
         ShowBar();
+        Arrive();
     }
 
     /// Only what works here and now.
@@ -134,7 +135,7 @@ sealed partial class ShortcutList : Grid
             Ui.Sinks(row);
             rows.Children.Add(row);
         }
-        var picker = new DisplayPicker(displays, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 8));
+        var picker = new DisplayPicker(displays, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 16));
         var scroll = new ScrollViewer { Content = Ui.Column(0, picker, rows), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
         var card = new Border
         {

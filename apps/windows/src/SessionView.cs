@@ -182,6 +182,7 @@ sealed partial class SessionView : Grid
         session.HasControls = false;
         // It may have been chosen just now what fingers do.
         PlaceArrow();
+        Arrive();
     }
 
     void Return()
@@ -233,6 +234,7 @@ sealed partial class SessionView : Grid
         PlaceArrow();
         Return();
         session.HasTips = false;
+        Arrive();
     }
 
     /// Something else comes in front of the picture.

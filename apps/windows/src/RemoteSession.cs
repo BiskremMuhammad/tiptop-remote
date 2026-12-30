@@ -107,7 +107,7 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     /// Another display is asked for, and nothing may stay held on this one.
     public event Action? LetsGo;
-    void LetGo() { LetsGo?.Invoke(); ReleaseAll(); }
+    void LetGo() { LetsGo?.Invoke(); LetGoThere(); }
 
     /// Gives back how to stop it.
     Action Later(double seconds, Action work)
@@ -163,6 +163,8 @@ sealed class RemoteSession : Observable, ScreenEvents
     }
     public void Scroll(double dx, double dy, bool precise) { if (!takesKeys) return; screen?.BeforeClick(); session.Scroll(dx, dy, precise, Modifiers); }
     public void ReleaseAll() => screen?.ReleaseAll();
+    /// The same, but the key for shortcuts stays ours while it is held.
+    public void LetGoThere() => screen?.LetGo();
 
     /// This PC asks something in front of the picture: its keys stay here, and nothing stays pressed there.
     public bool IsAsked { set { isAsked = value; TakeKeys(); screen?.TakeShortcuts(TakesShortcuts); } }

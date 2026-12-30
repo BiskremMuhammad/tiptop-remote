@@ -654,6 +654,16 @@ impl RemoteScreen {
         self.session.release_all();
     }
 
+    /// Another display is asked for: nothing may stay pressed there. Whoever still holds the key for shortcuts can go on with it.
+    pub fn let_go(&self) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::let_go();
+        } else {
+            self.session.release_all();
+        }
+    }
+
     /// Off while the app asks something over the screen, so that it can be answered with the keyboard. Keys are Windows' own then, and
     /// nothing stays pressed there. A key that is down while this changes does nothing on the other side of the change. On at first.
     pub fn take_keys(&self, on: bool) {

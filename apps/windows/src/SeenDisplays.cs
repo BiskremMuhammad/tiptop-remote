@@ -20,7 +20,8 @@ sealed class SeenDisplays(Action letGo, Func<uint, bool> show, Func<double, Acti
         };
     }
 
-    const double Slow = 1, Patience = 5;
+    /// `Longest`: the old picture may move, and its pieces count too.
+    const double Slow = 1, Patience = 5, Longest = 20;
     IReadOnlyList<Desk> all = [];
     /// Chosen, and not there yet.
     uint? wanted;
@@ -55,7 +56,7 @@ sealed class SeenDisplays(Action letGo, Func<uint, bool> show, Func<double, Acti
         // Back to the one that is there: that ends it.
         wanted = id == Shown ? null : id;
         if (What is not Note.Gone) Say(null);
-        if (wanted != null) waiting = after(Slow, () => { SlowNumber = number; waiting = after(Patience - Slow, () => GiveUp(number)); Changed?.Invoke(); });
+        if (wanted != null) waiting = after(Slow, () => { SlowNumber = number; waiting = after(Patience - Slow, () => GiveUp(number, Patience)); Changed?.Invoke(); });
         Changed?.Invoke();
     }
 
@@ -64,10 +65,15 @@ sealed class SeenDisplays(Action letGo, Func<uint, bool> show, Func<double, Acti
     /// Pressed again while it still changes, it goes one further.
     public void Next() { if (DisplayShapes.Next(List, wanted ?? Shown) is { } next) Choose(next.Id); }
 
-    void GiveUp(int number)
+    void GiveUp(int number, double waited)
     {
         // On a slow line it may be on its way.
-        if (quiet?.Invoke() is { } now && now < Patience) { waiting = after(Patience - now, () => GiveUp(number)); return; }
+        if (quiet?.Invoke() is { } now && now < Patience && waited < Longest)
+        {
+            var more = Math.Min(Patience - now, Longest - waited);
+            waiting = after(more, () => GiveUp(number, waited + more));
+            return;
+        }
         // So that it can't come late, by surprise.
         if (Shown is { } old) show(old);
         Fail(number);
@@ -89,7 +95,9 @@ sealed class SeenDisplays(Action letGo, Func<uint, bool> show, Func<double, Acti
         all = now;
         // Everything is on the one that is left.
         if (now.Count == 1 && What is Note.ClickFirst) Say(null);
-        if (failed is { } number)
+        // Without the one that is shown the other computer chooses, and that is what there is to say.
+        if (gone != null) { Stop(); wanted = null; }
+        else if (failed is { } number)
         {
             if (Shown is { } old) show(old);
             Fail(number);
@@ -106,8 +114,8 @@ sealed class SeenDisplays(Action letGo, Func<uint, bool> show, Func<double, Acti
         if (id == null || id == Shown) return;
         var isOther = IsOther(id);
         Shown = id;
-        Stop();
-        wanted = null;
+        // It may be one on the way to the one that was asked for last. Then the waiting goes on.
+        if (id == wanted) { Stop(); wanted = null; }
         if (isOther)
         {
             if (gone is { } number) Say(new Note.Gone(number), 4); else Say(null);
@@ -117,7 +125,8 @@ sealed class SeenDisplays(Action letGo, Func<uint, bool> show, Func<double, Acti
         Changed?.Invoke();
     }
 
-    public void TypedInVain() { if (What is Note.ClickFirst) return; Say(new Note.ClickFirst()); Changed?.Invoke(); }
+    /// With one display left typing goes on without a click.
+    public void TypedInVain() { if (List.Count == 0 || What is Note.ClickFirst) return; Say(new Note.ClickFirst()); Changed?.Invoke(); }
     /// On the picture, left or right. From then on typing goes there.
     public void Clicked() { if (What is Note.ClickFirst) Close(); }
     public void Close() { if (What == null) return; Say(null); Changed?.Invoke(); }

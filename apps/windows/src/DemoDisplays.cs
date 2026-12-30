@@ -103,8 +103,30 @@ static partial class Demo
         await Wide(720, "The 3 in the list never brought the third one");
         await Strike(window, Own(false));
         Must(!Find<ShortcutList>(window).Any() && !Heard().Contains("key "), "then the list is gone, and none of these keys went there");
-        view.ShowDisplay(2);
-        await Wide(1280, "2 never came");
+        view.ShowDisplay(1);
+        await Wide(1600, "1 never came");
+        await Click(window, wide / 2, high / 2);
+        Heard();
+        // Held all the time, first quicker than the pictures come.
+        await Strike(window, Own(true), (0x44, 0x20, true), (0x44, 0x20, false), (0x44, 0x20, true), (0x44, 0x20, false));
+        await Wide(720, "D twice never went two further");
+        await Strike(window, (0x44, 0x20, true), (0x44, 0x20, false));
+        await Wide(1600, "D once more never went back to the first");
+        await Strike(window, (0x32, 0x03, true), (0x32, 0x03, false));
+        await Wide(1280, "The 2 never brought the second one");
+        await Strike(window, Own(false));
+        Must(!Heard().Contains("key "), "with our key held each one changes the display, and nothing is typed there");
+        view.ShowDisplay(1);
+        await Wide(1600, "1 never came back");
+        await Shortcut(window);
+        Must(IsOpen(), "Controls opens from the keyboard");
+        await Strike(window, (0x09, 0x0F, true), (0x09, 0x0F, false));
+        await Picture(window, "displays-ring-" + look);
+        await Strike(window, (0x25, 0x4B, true), (0x25, 0x4B, false));
+        await Picture(window, "displays-ring-beside-" + look);
+        await Strike(window, (0x0D, 0x1C, true), (0x0D, 0x1C, false));
+        await Wide(1280, "Tab, the left arrow and Enter never chose the one on the left");
+        Must(!IsOpen() && Heard() is var there && !there.Contains("key 2") && !there.Contains("key 5"), "and those keys stay here");
         Press(window, "Controls");
         await Task.Delay(700);
         Desk("1,3");
@@ -124,7 +146,7 @@ static partial class Demo
         Must(Heard().Contains("key 04 down"), "with one left, typing goes on without a click");
     }
 
-    /// The small controls with several displays. Starts with two, and ends with one.
+    /// The small controls with several displays. Starts with two.
     static async Task Pill(MainWindow window, AppModel model, string look)
     {
         var session = model.Viewer.Session!;
@@ -163,6 +185,25 @@ static partial class Demo
         await Touch(window, [(0, at - 20, 44), (0.06, at - 20, 44)]);
         await Until(model.Viewer, () => session.Size.Width == 1280, "A finger a little below the left sign never brought the next one");
         Must(!Heard().Contains(" down ") && !Find<SessionControls>(window).Any(), "and it is no click there");
+        await Task.Delay(500);
+        Must(Pill().ActualWidth == 88, "for a finger it is larger");
+        await Picture(window, "small-displays-touch-" + look);
+        await Touch(window, [(0, at + 20, 46), (0.06, at + 20, 46)]);
+        await Task.Delay(700);
+        Must(Find<SessionControls>(window).Any() && !Heard().Contains(" down "), "and beside the right sign it opens Controls");
+        Press(window, "Tips");
+        await Task.Delay(700);
+        await Picture(window, "small-displays-tips-" + look);
+        await Click(window, 60, high / 2);
+        Desk("1,2/1");
+        view.NextDisplay();
+        await Until(model.Viewer, () => Says(window, "Can’t show Display 1"), "It never gave up");
+        await Task.Delay(300);
+        await Picture(window, "small-displays-failed-" + look);
+        Desk("1,3");
+        await Until(model.Viewer, () => Says(window, "Display 2 was disconnected"), "It never said that it is gone");
+        await Task.Delay(300);
+        await Picture(window, "small-displays-gone-" + look);
 
         Task Letter() => Strike(window, (0x41, 0x1E, true), (0x41, 0x1E, false));
     }
