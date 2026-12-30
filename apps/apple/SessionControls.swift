@@ -102,8 +102,9 @@ struct ControlsSign: View {
 /// On the icon while there are files that nobody saved yet.
 struct FilesDot: View {
     let session: RemoteSession, ring: Color
+    var size: CGFloat = 8
     var body: some View {
-        ZStack { if session.files.offers.isNew { Circle().fill(Theme.accent).frame(width: 8, height: 8).background { Circle().fill(ring).padding(-2) }.transition(.opacity) } }
+        ZStack { if session.files.offers.isNew { Circle().fill(Theme.accent).frame(width: size, height: size).background { Circle().fill(ring).padding(-2) }.transition(.opacity) } }
             .animation(Theme.quick, value: session.files.offers.isNew)
     }
 }
@@ -115,8 +116,10 @@ struct ControlsLayer: View {
     let session: RemoteSession
     /// Of the icon, in the window.
     let icon: CGRect
-    /// Where the bar ends, in the window.
+    /// Where the bar ends, or the one button that stands for it, in the window.
     let bar: CGFloat
+    /// Where no bar says it.
+    var name: String?
     /// On a phone on its side: beside the icon, and wide instead of high.
     var isOnSide = false
     var setZoom: ((Double) -> Void)?
@@ -129,7 +132,7 @@ struct ControlsLayer: View {
             if session.controls.isOpen {
                 let room = space.frame(in: .global)
                 Hanging(icon: icon.offsetBy(dx: -room.minX, dy: -room.minY), bar: bar - room.minY, width: isOnSide ? 580 : Controls.width, isBeside: isOnSide) {
-                    Controls(session: session, setZoom: setZoom, showsAlt: showsAlt, tiles: tiles, columns: Theme.isHuge ? 1 : isOnSide ? 4 : 2).environment(\.layoutDirection, direction)
+                    Controls(session: session, name: name, setZoom: setZoom, showsAlt: showsAlt, tiles: tiles, columns: Theme.isHuge ? 1 : isOnSide ? 4 : 2).environment(\.layoutDirection, direction)
                 }
                 // Where the icon stands is measured from the left.
                 .environment(\.layoutDirection, .leftToRight).transition(.opacity)
@@ -147,14 +150,16 @@ private struct Hanging: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let margin = Self.margin, isOnRight = icon.midX > bounds.width / 2
-        let wide = min(width, isBeside ? (isOnRight ? icon.minX : bounds.width - icon.maxX) - 8 - margin : bounds.width - 2 * margin)
+        // Dragged to the middle it has no room beside it.
+        let beside = (isOnRight ? icon.minX : bounds.width - icon.maxX) - 8 - margin, isBeside = isBeside && beside >= 480
+        let wide = min(width, isBeside ? beside : bounds.width - 2 * margin)
         let top = isBeside ? margin : bar + 8, most = max(0, bounds.height - top - margin)
         for subview in subviews {
             let high = min(most, subview.sizeThatFits(.init(width: wide, height: most)).height)
             let x: CGFloat = if isBeside { isOnRight ? icon.minX - 8 - wide : icon.maxX + 8 }
                 // On a phone in the middle.
                 else if bounds.width < 500 { (bounds.width - wide) / 2 }
-                else { max(margin, min(bounds.width - margin - wide, isOnRight ? bounds.width : 0)) }
+                else { max(margin, min(bounds.width - margin - wide, icon.midX - wide / 2)) }
             let y = isBeside ? max(top, min(bounds.height - margin - high, icon.midY - high / 2)) : top
             subview.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: .init(width: wide, height: high))
         }
@@ -178,7 +183,7 @@ private extension View {
 
 /// Everything one can do with an open computer besides using it.
 private struct Controls: View {
-    let session: RemoteSession, setZoom: ((Double) -> Void)?, showsAlt: Bool, tiles: [Tile], columns: Int
+    let session: RemoteSession, name: String?, setZoom: ((Double) -> Void)?, showsAlt: Bool, tiles: [Tile], columns: Int
     @AppStorage(KeySwap.setting) private var altIsCommand = false
     private var controls: SessionControls { session.controls }
     @AccessibilityFocusState private var isRead: Bool
@@ -195,6 +200,9 @@ private struct Controls: View {
         VStack(spacing: 0) {
             FadingScroll {
                 VStack(spacing: 0) {
+                    if let name {
+                        VStack(spacing: 0) { Text(name).fontWeight(.semibold).lineLimit(Theme.lines(1)).accessibilityAddTraits(.isHeader); SlowConnection(session: session) }.padding(.top, 10).padding(.bottom, 6)
+                    }
                     #if os(iOS)
                     hands
                     Line()
@@ -346,7 +354,10 @@ struct Tips: View {
     }
     /// Of the picture below them.
     static let blur: CGFloat = 3
-    let kind: Kind, columns: Int, close: () -> Void
+    let kind: Kind, columns: Int
+    /// The card stays this far away from the top, where the one button stands.
+    var top: CGFloat = 0
+    let close: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var isSolid
     @Environment(\.colorSchemeContrast) private var contrast
     @AccessibilityFocusState private var isRead: Bool
@@ -362,14 +373,14 @@ struct Tips: View {
         ZStack {
             // A press on it goes to the screen below, which closes the tips and keeps the press for itself.
             Theme.base.opacity(isSolid ? 0.94 : 0.76).ignoresSafeArea().allowsHitTesting(false)
-            ViewThatFits(in: .horizontal) { card(gap).fixedSize(horizontal: true, vertical: false); card(gap) }
+            Clear(top: top) { ViewThatFits(in: .horizontal) { card(gap).fixedSize(horizontal: true, vertical: false); card(gap) }
                 .padding(columns > 2 ? 16 : 24)
                 .background {
                     // Around the card only: it is see-through.
                     shape.fill(.black).shadow(color: Theme.shadow, radius: 18, y: 8).mask { Rectangle().padding(-80).overlay { shape.blendMode(.destinationOut) }.compositingGroup() }
                     shape.fill(Theme.panel.opacity(isSolid ? 1 : 0.8))
                 }
-                .contentShape(shape).onTapGesture(perform: close).padding(12)
+                .contentShape(shape).onTapGesture(perform: close).padding(12) }
         }
         .foregroundStyle(Theme.text)
         // Not modal: Leave and the controls work through them.
@@ -403,6 +414,18 @@ struct Tips: View {
             .font(.system(size: Theme.body))
         }
         .accessibilityElement(children: .ignore).accessibilityLabel([tip.sign.spoken, tip.does, tip.what].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+/// In the middle, or further down when something stands at the top.
+private struct Clear: Layout {
+    let top: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            let size = subview.sizeThatFits(.init(width: bounds.width, height: bounds.height - top))
+            subview.place(at: CGPoint(x: bounds.midX, y: bounds.minY + max(top, (bounds.height - size.height) / 2)), anchor: .top, proposal: .init(size))
+        }
     }
 }
 

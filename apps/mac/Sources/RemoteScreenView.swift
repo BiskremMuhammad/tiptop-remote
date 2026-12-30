@@ -22,6 +22,12 @@ final class RemoteScreenView: NSView {
     private var lookedAway: Any?
     /// Takes what is dropped on the picture.
     weak var files: SharedFiles?
+    /// It has a window. That comes before `onAppear` or after it.
+    var entered: ((NSWindow) -> Void)? { didSet { tellWindow() } }
+    private func tellWindow() {
+        // SwiftUI is still putting its views in place.
+        DispatchQueue.main.async { [weak self] in if let self, let window { entered?(window) } }
+    }
     /// By a question of this Mac.
     var isAsked = false { didSet { if isAsked != oldValue { look() } } }
     /// Then the keys are for that, and nothing stays down on the other computer.
@@ -103,6 +109,8 @@ final class RemoteScreenView: NSView {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    /// Without a bar the other computer's own menu bar is at the very top of the window.
+    override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func layout() {
@@ -134,8 +142,10 @@ final class RemoteScreenView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        window?.acceptsMouseMovedEvents = true
-        window?.makeFirstResponder(self)
+        guard let window else { return }
+        window.acceptsMouseMovedEvents = true
+        window.makeFirstResponder(self)
+        tellWindow()
     }
 
     override func updateTrackingAreas() {
