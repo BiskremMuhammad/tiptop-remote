@@ -47,7 +47,7 @@ Turning on "Let my devices open this PC" and adding a device ask with Windows' `
 - The first picture tells whether a PC can really make or show HEVC. Where that fails, both sides go on with H.264.
 - The "N" editions of Windows need Microsoft's free Media Feature Pack.
 - One screen is shared: the main one, and only when it isn't rotated.
-- While a computer is open, every key goes there. The one exception is Ctrl+Alt+Shift+T, which opens Controls. Windows keeps Ctrl+Alt+Del.
+- While a computer is open, every key goes there. The exceptions are Ctrl+Alt+Shift+T, which opens Controls, and the key for shortcuts: right Alt, or right Ctrl where the keyboard writes characters with right Alt. The engine holds it back until it is clear what it is for (`own_key.rs`). Nobody has tried it with Sticky Keys or Narrator yet. Windows keeps Ctrl+Alt+Del.
 - Two things zoom here instead of scrolling there: the wheel with Ctrl and Alt held, and a pinch on the touchpad. Windows reports a pinch as a wheel with Ctrl, and Tiptop's keyboard hook knows that nobody holds one (`Zooming.cs`). Nobody has tried a real touchpad yet. If it reports something else, that goes to the other computer as scrolling.
 - Files can be picked in Controls, dropped on the picture or copied. Whole folders only by dropping. Received ones carry Windows' mark for downloads, so it asks before it starts a program among them.
 - In a plain copy Windows Firewall asks once, the first time this PC is made openable. The package brings its own rule, for private networks.
