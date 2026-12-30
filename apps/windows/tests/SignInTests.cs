@@ -844,6 +844,43 @@ await Test("Displays: what is shown, waited for and said", () =>
     Same("0  ", $"{old.List.Count} {old.Shown} {Words(old)}");
     return Task.CompletedTask;
 });
+await Test("A new version: when Windows fails right after its yes, the app stays, and the next look brings it", () =>
+{
+    var (isReady, doesStart, fails, now, note, started) = (true, true, 0, 1_000_000L, (string?)null, new List<string>());
+    // Each question that Windows can fail at, once.
+    T Asks<T>(int question, T answer) { if (fails != question) return answer; fails = 0; throw new InvalidOperationException("Element not found"); }
+    var waiting = new WaitingVersion(() => Asks(1, isReady), () => Asks(2, ("Tiptop_x", "1.0.0.0")), () => Asks(3, note), text => note = text,
+        family => { started.Add(family); return doesStart; }, () => now);
+    foreach (var question in (int[])[1, 2, 3])
+    {
+        (fails, note) = (question, null);
+        Same(false, waiting.Look());
+        Same((0, null), (started.Count, note));
+        now += 60;
+        Same(true, waiting.Look());
+        Same($"Tiptop_x 1.0.0.0 {now}", $"{string.Join(",", started)} {note}");
+        started.Clear();
+    }
+    // It came back as the same version: not again before a day is over. An error in between changes nothing about that.
+    now += 60;
+    Same(false, waiting.Look());
+    fails = 2;
+    Same(false, waiting.Look());
+    now += 24 * 60 * 60 - 61;
+    Same(false, waiting.Look());
+    now += 1;
+    Same(true, waiting.Look());
+    // The note of another version doesn't count, and one that nobody can read neither.
+    foreach (var other in (string[])[$"0.9.0.0 {now}", "1.0.0.0", "1.0.0.0 soon"]) { note = other; Same(true, waiting.Look()); }
+    // Windows doesn't start it again: it stays, and that was a try.
+    (note, doesStart) = (null, false);
+    Same(false, waiting.Look());
+    Same($"1.0.0.0 {now}", note);
+    (note, isReady) = (null, false);
+    Same(false, waiting.Look());
+    Same(null, note);
+    return Task.CompletedTask;
+});
 await Test("Files: what waits on the other computer, and long names cut in the middle", () =>
 {
     static bool All(string words) => true;

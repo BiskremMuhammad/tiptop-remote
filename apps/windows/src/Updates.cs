@@ -29,20 +29,26 @@ sealed class Updates
     /// `quit`: ends the app in order. Only for a copy in a package.
     public Updates(MainWindow window, Func<AppModel> model, Action quit)
     {
+        var waiting = new WaitingVersion(() => IsWaiting, Own, () => Notes.Values[Tried] as string, tried => Notes.Values[Tried] = tried,
+            family => ComeBack(family, Native.GetForegroundWindow() == window.Handle), () => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         timer = window.DispatcherQueue.CreateTimer();
         timer.Interval = Every;
         timer.Tick += (_, _) =>
         {
             // The quick questions first.
-            if (model().IsBusy || Native.Idle() < Away || !IsWaiting || WasTried) return;
+            if (model().IsBusy || Native.Idle() < Away || !waiting.Look()) return;
             timer.Stop();
-            if (ComeBack(Native.GetForegroundWindow() == window.Handle)) quit(); else timer.Start();
+            quit();
         };
         timer.Start();
     }
 
     static ApplicationDataContainer Notes => ApplicationData.Current.LocalSettings;
-    static string Version { get { var own = Package.Current.Id.Version; return $"{own.Major}.{own.Minor}.{own.Build}.{own.Revision}"; } }
+    static (string Family, string Version) Own()
+    {
+        var own = Package.Current.Id;
+        return (own.FamilyName, $"{own.Version.Major}.{own.Version.Minor}.{own.Version.Build}.{own.Version.Revision}");
+    }
 
     /// Windows has a new version ready and waits for this one to end.
     public static bool IsWaiting
@@ -59,31 +65,12 @@ sealed class Updates
         }
     }
 
-    /// Once a day at most, or a version that Windows can't put in would have it restart all day.
-    static bool WasTried
-    {
-        get
-        {
-            try
-            {
-                return Notes.Values[Tried] is string tried && tried.Split(' ') is [var version, var time] && version == Version
-                    && long.TryParse(time, out var then) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - then is >= 0 and < 24 * 60 * 60;
-            }
-            // While Windows puts the new one aside, it sometimes doesn't find this app. The next look asks again.
-            catch (Exception) { return true; }
-        }
-    }
-
     /// Has Windows start this app a few seconds after it ended, which puts the new version in. Returns false if that can't be done.
-    static bool ComeBack(bool wasInFront)
+    static bool ComeBack(string family, bool wasInFront)
     {
         try
         {
-            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            // Before anything is noted: when Windows doesn't find this app just now, this was no try.
-            var (family, version) = (Package.Current.Id.FamilyName, Version);
-            Notes.Values[Tried] = $"{version} {now}";
-            Notes.Values[Back] = $"{(wasInFront ? "shown" : "hidden")} {now}";
+            Notes.Values[Back] = $"{(wasInFront ? "shown" : "hidden")} {DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
 #if DEMO
             Demo.Keep(Notes);
 #endif
