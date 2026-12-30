@@ -480,6 +480,33 @@ mod tests {
         assert!(is_free(&target));
     }
 
+    /// Each of these changes the display, and everything there is let go at that.
+    #[test]
+    fn held_through_a_change_of_display_it_stays_ours() {
+        for through in [false, true] {
+            let (mut target, from) = listening();
+            assert!(key(&mut target, A, false, true));
+            own(&mut target, true);
+            if through {
+                target.go_through(false);
+            }
+            sent(&from);
+            for _ in 0..3 {
+                tap(&mut target, D);
+                target.release();
+                // Still held, and it doesn't begin again.
+                assert!(key(&mut target, A, false, true));
+                own(&mut target, true);
+                assert_eq!(sent(&from), [ours(b'D'), None]);
+            }
+            assert_eq!(target.modifiers(false), 0);
+            own(&mut target, false);
+            assert!(key(&mut target, A, false, false));
+            assert_eq!(sent(&from), []);
+            assert!(is_free(&target));
+        }
+    }
+
     #[test]
     fn with_another_modifier_it_is_a_usual_key() {
         let (mut target, from) = listening();

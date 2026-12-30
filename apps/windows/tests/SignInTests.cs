@@ -764,6 +764,34 @@ await Test("Displays: what is shown, waited for and said", () =>
     clock2.Pass(4.6);
     Same("Can’t show Display 2", Words(slow));
 
+    // The old picture moves, so there are always new pieces.
+    piece = 0;
+    slow.ChooseNumber(2);
+    clock2.Pass(19.9);
+    Same(null, Words(slow));
+    clock2.Pass(0.2);
+    Same("Can’t show Display 2", Words(slow));
+
+    // Pressed twice, and the one in between comes on the way.
+    var (twice, clock5, asked5) = Begun();
+    twice.Next();
+    twice.Next();
+    twice.Sees(6);
+    twice.Next();
+    Same("let go 6 let go 7 let go 5", string.Join(' ', asked5));
+    twice.Sees(5);
+    twice.Next();
+    twice.Next();
+    twice.Sees(6);
+    clock5.Pass(5.1);
+    Same("Can’t show Display 3", Words(twice));
+    // The one that is shown goes while another one is asked for: only that is said.
+    twice.Choose(5);
+    twice.Listed(All(5, 7));
+    Same(null, Words(twice));
+    twice.Sees(5);
+    Same("Display 2 was disconnected", Words(twice));
+
     // Unplugged: the one that is seen, with the number it had, and another one.
     var (gone, clock3, _) = Begun();
     gone.ChooseNumber(2);
@@ -804,6 +832,8 @@ await Test("Displays: what is shown, waited for and said", () =>
     typing.TypedInVain();
     // All windows are on the one that is left.
     typing.Listed(All(5));
+    Same(null, Words(typing));
+    typing.TypedInVain();
     Same(null, Words(typing));
 
     // A computer that sent no list.

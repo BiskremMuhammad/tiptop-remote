@@ -53,6 +53,7 @@ sealed partial class SessionView
         session.HasList = false;
         PlaceArrow();
         ShowBar();
+        Arrive();
     }
 
     /// Only what works here and now.

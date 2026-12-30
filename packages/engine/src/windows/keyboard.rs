@@ -159,6 +159,14 @@ impl KeyboardHook {
         }
     }
 
+    /// Everything there is let go, and what is still down here does nothing more until it is pressed anew. Only the key for shortcuts stays
+    /// ours, so that the next letter with it doesn't go there.
+    pub fn let_go() {
+        if let Some(target) = &mut *target() {
+            target.release();
+        }
+    }
+
     /// The window lost the keyboard: nothing is held any more.
     pub fn forget_held() {
         if let Some(target) = &mut *target() {

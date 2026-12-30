@@ -13,6 +13,9 @@ sealed partial class SessionView
     /// Nothing to see: a screen reader hears here which one it is.
     readonly TextBlock voice = new() { IsHitTestVisible = false };
 
+    /// The pointer of the other computer isn't on this display yet.
+    bool isElsewhere;
+
     // MARK: For shortcuts
 
     /// D does something.
@@ -65,16 +68,27 @@ sealed partial class SessionView
     /// The first picture of another display is there.
     void Switched(int? number)
     {
+        // The picture is there a moment before this. What was pressed in between is held on the new one, and its release wouldn't go there.
+        var isHeld = pressed.Count > 0 || reads.IsDragging;
         LetGo();
+        if (isHeld) session.LetGoThere();
         StopGliding();
         last = default;
         hasPlace = false;
         PlaceArrow();
-        // Over there the pointer is still on the old one, and scrolling would go there.
+        isElsewhere = true;
+        Arrive();
+        if (number is { } now) Ui.Say(voice, DisplayShapes.Name(now));
+    }
+
+    /// Over there the pointer is still on the old display, and scrolling would go there. With something in front of the picture this waits.
+    void Arrive()
+    {
+        if (!isElsewhere || controls != null || tips != null || list != null) return;
+        isElsewhere = false;
         if (session.TouchIsMouse && !hasOwnPointer) session.Pointer(pointer.There.X, pointer.There.Y);
         else if (hasOwnPointer && Cursor() is { } at) PointThere(at);
         else session.Pointer(0.5, 0.5);
-        if (number is { } now) Ui.Say(voice, DisplayShapes.Name(now));
     }
 
     /// Where the mouse is, seen from the picture.
