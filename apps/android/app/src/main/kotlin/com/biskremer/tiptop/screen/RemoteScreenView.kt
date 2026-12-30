@@ -103,8 +103,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     /** The new picture comes out of the dark. A copy of the old one would lie in the window, where screenshots could see it. */
     private var fadesSince: Long? = null
     private val dark = Paint().apply { color = 0xFF000000.toInt() }
-    override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
+    private fun drawFade(canvas: Canvas) {
         val since = fadesSince ?: return
         val part = (SystemClock.uptimeMillis() - since) / FADE
         if (part >= 1) { fadesSince = null; return }
@@ -398,6 +397,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     /** The usual arrow, over the picture and never larger with zoom. */
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
+        drawFade(canvas)
         if (!isMouse || !isPointerShown || isUnderTips || session.size == null || viewport.seen.isEmpty) return
         val at = tip
         canvas.withTranslation(at.x, at.y) { scale(unit, unit); drawArrow(this) }
