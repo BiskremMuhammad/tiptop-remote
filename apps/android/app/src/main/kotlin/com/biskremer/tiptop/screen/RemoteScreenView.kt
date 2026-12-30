@@ -19,6 +19,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -444,7 +445,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> mouseMoved(event.at())
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> button(event.actionButton, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS, event.at(), event.eventTime)
-            MotionEvent.ACTION_SCROLL -> computer.scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL) * -LINES, event.getAxisValue(MotionEvent.AXIS_VSCROLL) * LINES, false, keys.modifiers)
+            MotionEvent.ACTION_SCROLL -> { own.clicked(); computer.scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL) * -LINES, event.getAxisValue(MotionEvent.AXIS_VSCROLL) * LINES, false, keys.modifiers) }
         }
         return true
     }
@@ -540,13 +541,14 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         override fun act(letter: Char) = does(letter)
         override fun list(shows: Boolean) { if (shows) letGoOfAll(); lists(shows) }
         override fun clock(runs: Boolean) { if (runs) postDelayed(waited, OwnKey.PATIENCE) else removeCallbacks(waited) }
-    })
+    }) { context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled }
     fun closeList() = own.picked()
 
+    private fun layoutOf(event: KeyEvent) = event.device?.takeIf { !it.isVirtual }?.keyCharacterMap ?: event.keyCharacterMap
     private fun keepsOwn(event: KeyEvent, usage: Int): Boolean {
         if (event.action == KeyEvent.ACTION_UP) return own.up(usage)
         if (event.action != KeyEvent.ACTION_DOWN) return false
-        val map = event.device?.takeIf { !it.isVirtual }?.keyCharacterMap ?: event.keyCharacterMap
+        val map = layoutOf(event)
         layout = map
         val state = event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK)
         val isHeld = when (ownKey()) { OwnKey.RIGHT_ALT -> state == KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON; OwnKey.RIGHT_CONTROL -> state == KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_RIGHT_ON; else -> false }
@@ -581,11 +583,11 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     /** Where shortcuts go before the on-screen keyboard sees them. Google’s keeps Alt to itself, with Shift too, and shows up. */
     var beforeKeyboard: (KeyEvent) -> Boolean = { false }
-    private val shortcuts = ShortcutKeys { keys.altIsCommand() || ownKey() == OwnKey.RIGHT_ALT }
+    private val shortcuts = ShortcutKeys({ keys.altIsCommand() }, chosenKey)
     override fun onKeyPreIme(code: Int, event: KeyEvent): Boolean {
         // Not every keyboard says with each key what else is down. Shift itself takes the short way, so by now the other computer has it.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !KeyEvent.isModifierKey(code)) onTheWay[code] = SystemClock.uptimeMillis() to (event.isShiftPressed || keys.modifiers and Usages.modifier(Usages.SHIFT) != 0)
-        return shortcuts.has(code, event.action == KeyEvent.ACTION_DOWN, event.metaState) && beforeKeyboard(event)
+        return shortcuts.has(code, event.action == KeyEvent.ACTION_DOWN, event.metaState, { key, state -> layoutOf(event).get(key, state) }) && beforeKeyboard(event)
     }
 
     private val keyboard get() = context.getSystemService(InputMethodManager::class.java)
