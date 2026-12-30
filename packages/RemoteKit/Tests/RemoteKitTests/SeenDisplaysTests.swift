@@ -142,6 +142,42 @@ import Testing
         yes(!again.types())
     }
 
+    /// The one that was asked for is gone before its picture comes.
+    @Test func aLatePictureOfOneThatIsGoneDoesNotShutTyping() {
+        var seen = seen(list(1, 2, 3))
+        _ = seen.ask(id(2), at: 0); _ = seen.sees(id(2))
+        _ = seen.ask(id(3), at: 1)
+        _ = seen.listed(list(1)); _ = seen.sees(id(3))
+        yes(!seen.types(), "What one sees isn't there any more")
+        _ = seen.sees(id(1))
+        yes(seen.types() && seen.note != .clickFirst)
+        // Connected again before the picture of the first one came.
+        var back = self.seen(list(1, 2, 3))
+        _ = back.ask(id(3), at: 1); _ = back.listed(list(1)); _ = back.sees(id(3)); _ = back.listed(list(1, 3))
+        yes(!back.types(), "Nobody clicked there")
+    }
+
+    /// Typed on the only one: the keys are there now, as if it had been clicked.
+    @Test func beingAloneCountsAsTheLastClick() {
+        var seen = self.seen(list(1, 2))
+        _ = seen.ask(id(2), at: 0); _ = seen.sees(id(2))
+        _ = seen.listed(list(2)); _ = seen.sees(id(2))
+        yes(seen.types())
+        _ = seen.listed(list(1, 2)); _ = seen.ask(id(1), at: 9); _ = seen.sees(id(1))
+        yes(!seen.types())
+        _ = seen.ask(id(2), at: 10); _ = seen.sees(id(2))
+        yes(seen.types())
+    }
+
+    /// It comes after all, but the old one was asked for by then and follows. The message says why one is back there.
+    @Test func aPictureThatComesTooLateDoesNotTakeTheMessageAway() {
+        var seen = seen(list(1, 2))
+        _ = seen.ask(id(2), at: 0)
+        yes(seen.look(piece: nil, at: 5) == id(1) && seen.note == .cannotShow(2))
+        yes(seen.sees(id(2)) && seen.sees(id(1)) && seen.note == .cannotShow(2))
+        yes(seen.types())
+    }
+
     // MARK: Against the other side
 
     /// Both sides with the same wishes, breaks and clicks, and messages that cross: a click never counts for another display than the one that was
@@ -150,7 +186,7 @@ import Testing
         struct Random: RandomNumberGenerator { var state: UInt64; mutating func next() -> UInt64 { state = state &* 6364136223846793005 &+ 1442695040888963407; return state ^ state >> 29 } }
         enum ToViewer { case list([Display]), picture(DisplayID) }
         enum ToHost { case show(DisplayID), click(DisplayID?), key, confirm }
-        var changes = 0, clicks = 0, keys = 0
+        var changes = 0, clicks = 0, keys = 0, alone = 0
         for seed in 1...400 as ClosedRange<UInt64> {
             var random = Random(state: seed), time = 0.0
             let all = (0..<4).map { HostDisplays.Seen(key: "\($0)", x: $0 * 1000, y: 0, width: 1000, height: 800, isMain: $0 == 0) }
@@ -205,15 +241,16 @@ import Testing
                 time += 0.5
                 if let id = starting { starting = nil; act(host.ended(id, isShown: host.isWanted(id), at: time)); if host.shown == id { down.append(.picture(id)) } }
                 act(host.look(desk, at: time))
-                for one in down { switch one { case .list(let list): if let old = viewer.listed(list) { up.append(.show(old)) }; case .picture(let id): _ = viewer.sees(id) } }
+                for one in down { switch one { case .list(let list): if let old = viewer.listed(list) { up.append(.show(old)) }; case .picture(let id): _ = viewer.sees(id); up.append(.confirm) } }
                 down = []
                 if let old = viewer.look(piece: nil, at: time) { up.append(.show(old)) }
-                for one in up { if case .show(let id) = one { act(host.show(id, at: time)) } }
+                for one in up { switch one { case .show(let id): act(host.show(id, at: time)); case .confirm: host.confirmed(); default: break } }
                 up = []
             }
             yes(viewer.shown == host.shown && viewer.acceptsPointer && viewer.number(viewer.shown) != nil, "\(seed)")
+            if viewer.all.count == 1 { yes(viewer.types() && host.acceptsTyping, "\(seed): one display needs no click"); alone += 1 }
         }
-        yes(changes > 1000 && clicks > 1000 && keys > 1000)
+        yes(changes > 1000 && clicks > 1000 && keys > 1000 && alone > 50)
     }
 
     // MARK: Shapes

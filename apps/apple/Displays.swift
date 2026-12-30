@@ -183,7 +183,7 @@ struct DisplayShapes: View {
                 Desk(displays: all, high: high, isInRow: isInRow) {
                     ForEach(Array(all.enumerated()), id: \.element.id) { place, display in
                         DisplayShape(number: place + 1, picture: session.displays.pictures[display.id], isShown: display.id == session.displays.shown) { session.show(display.id) }
-                            .ring(focus == place, Theme.corner.inner).accessibilitySortPriority(Double(-place))
+                            .ring(focus == place, Theme.corner.inner).zIndex(focus == place ? 1 : 0).accessibilitySortPriority(Double(-place))
                     }
                 }
                 // It is the real desk, in every language.

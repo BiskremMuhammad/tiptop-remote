@@ -128,7 +128,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     /// Everything about the displays goes through here, one at a time.
     private func change(_ act: (inout Desk) -> [HostDisplays.Act]) {
         lock.withLock {
-            guard desk != nil, !desk!.isClosed else { return }
+            // Also after waiting for the lock: once it is over, nothing more is typed.
+            guard desk != nil, !desk!.isClosed, !isOver else { return }
             for next in act(&desk!) {
                 switch next {
                 case .list(let list): try? channel.send(.displays, json: list)
@@ -189,6 +190,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 }
                 guard isWanted else { throw StreamError.closed }
                 try await capture.stream.startCapture()
+                // Too late: macOS would show that this Mac is being recorded.
+                if isOver { await Self.stop(capture.stream); throw StreamError.closed }
                 return capture
             }
             started = capture
@@ -266,13 +269,16 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     }
 
     private func change(to stream: SCStream, _ image: CVPixelBuffer) {
-        var old: Capture?
+        var old: Capture?, unused: Capture?
         change { desk in
             guard let next = desk.next, next.capture.stream === stream, desk.displays.isWanted(next.id) else { return [] }
             // Before the first picture, while the old display still counts.
             desk.input.releaseAll()
             do { try desk.sender?.show(next.id, width: next.capture.width, height: next.capture.height, image: image) } catch {
                 log.error("No pictures of another display: \(error.localizedDescription, privacy: .public)")
+                // Once is enough.
+                unused = next.capture
+                desk.next = nil
                 return []
             }
             old = desk.live
@@ -280,7 +286,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             desk.input.display = next.capture.display
             return desk.displays.ended(next.id, isShown: true, at: Self.now)
         }
-        if let old { Task { await Self.stop(old.stream) } }
+        for capture in [old, unused].compactMap({ $0 }) { Task { await Self.stop(capture.stream) } }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

@@ -48,12 +48,12 @@ class GesturesTest {
     }
 
     /** A picture of 1600 x 1000 on a view of 800 x 500 dp: one dp here is one point there. */
-    private fun onScreen(work: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync {
+    private fun onScreen(ownKey: String = "", work: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val settings = Settings(context, "test")
         val session = RemoteSession(settings, MainScope()) { _, _ -> }
         session.start(Listening(session))
-        view = RemoteScreenView(context, session, ClipboardSync(context, session, settings))
+        view = RemoteScreenView(context, session, ClipboardSync(context, session, settings)) { ownKey }
         val room = Box(0f, 0f, 800 * unit, 500 * unit)
         view.setPictureSize(1600, 1000)
         view.setRoom(room, room)
@@ -170,6 +170,16 @@ class GesturesTest {
         view.onGenericMotionEvent(fingers(MotionEvent.ACTION_HOVER_MOVE, 0, 200 to 125, source = mouse))
         view.onGenericMotionEvent(fingers(MotionEvent.ACTION_SCROLL, 10, 200 to 125, source = mouse) { setAxisValue(MotionEvent.AXIS_VSCROLL, 1f) })
         assertEquals(listOf("point 0.25 0.25", "scroll 0 3 lines"), heard)
+    }
+
+    /** Its wheel goes with right Alt, though nobody knew yet that it wasn't for Tiptop. */
+    @Test fun rightAltIsThereBeforeTheWheel() = onScreen(ownKey = "alt") {
+        val state = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        view.key(KeyEvent(start, start, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ALT_RIGHT, 0, state))
+        assertEquals(emptyList<String>(), heard)
+        view.onGenericMotionEvent(fingers(MotionEvent.ACTION_SCROLL, 10, 200 to 125, source = InputDevice.SOURCE_MOUSE) { setAxisValue(MotionEvent.AXIS_VSCROLL, 1f) })
+        view.key(KeyEvent(start, start, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ALT_RIGHT, 0, 0))
+        assertEquals(listOf("key e6 down", "scroll 0 3 lines", "key e6 up"), heard)
     }
 
     /** Android tells every view below the mouse about its buttons, also when something lies over that view. The press itself comes only to the one in front. */

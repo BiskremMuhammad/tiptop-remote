@@ -389,6 +389,23 @@ struct TypingFieldTests {
         #expect(!field.stretch.isEmpty, "iOS may still correct it")
     }
 
+    /// What was written while nothing could go out went nowhere, so the field forgets it. A correction after that deletes nothing that was there before.
+    @Test func whatWasThrownAwayIsNotCorrected() {
+        var field = TypingField()
+        field.open()
+        #expect(field.write(at: 0, mayWrite: true, isDictating: false, isKey: true) { $0.insert("ㅎ", isSpoken: $1) } == [.type("ㅎ")])
+        let place = field.stretch.length - 1..<field.stretch.length, round = field.round
+        field.forget()
+        #expect(field.round != round, "The place iOS still knows means nothing")
+        #expect(field.write(at: 1, mayWrite: true, isDictating: false, isKey: true) { $0.replace(place, with: "하", isSpoken: $1) } == [.type("하")])
+
+        var spoken = speaking("send it to an")
+        #expect(spoken.look(at: 1, mayWrite: true, isDictating: true) == [.type("send it to an")])
+        spoken.forget()
+        #expect(spoken.write(at: 2, mayWrite: true, isDictating: true) { $0.insert("Anna", isSpoken: $1) }.isEmpty)
+        #expect(spoken.look(at: 3, mayWrite: true, isDictating: true) == [.type("Anna")])
+    }
+
     /// The last correction comes late and is still right. Then it is gone.
     @Test func itIsGoneSoonAfterTheDictation() {
         var field = speaking("hello there")

@@ -988,6 +988,18 @@ static partial class Demo
         await Touch(window, [(0, At(), y), (0.1, At(), y), (0.5, At() - 150, y + 10), (0.6, At() - 150, y + 10)]);
         await Task.Delay(400);
         Must(Math.Abs(At() - wide / 2 + 150) < 12 && !IsOpen() && Heard() == "", $"a finger drags it too ({At():0})");
+        // 44 for a finger, 32 for the mouse.
+        await Click(window, At() + 20, y);
+        Must(!IsOpen() && Heard().EndsWith(click), "the mouse beside it is in the picture");
+        await Touch(window, [(0, At() + 20, y), (0.1, At() + 20, y)]);
+        await Task.Delay(700);
+        Must(IsOpen() && Nothing(), "a finger there means the button, and doesn't go there");
+        await Click(window, 60, high / 2);
+        Must(!IsOpen() && Nothing(), "and Controls closes as ever");
+        var before = At();
+        await Touch(window, [(0, before - 20, y), (0.1, before - 20, y), (0.5, before + 60, y + 10), (0.6, before + 60, y + 10)]);
+        await Task.Delay(400);
+        Must(Math.Abs(At() - before - 80) < 12 && !IsOpen() && Nothing(), $"from there it can be dragged too ({At():0})");
         await Drag(At(), wide / 2);
 
         EngineTools.DemoCopy([Sample("Report.pdf", 3)]);
@@ -1835,6 +1847,18 @@ static partial class Demo
     {
         Must(ClipboardText.Write("one\ntwo", isSecret: false) && ClipboardText.TryRead(out var text) && text == "one\ntwo", "copied text comes back with the same lines");
         Must(ClipboardText.Write("secret", isSecret: true) && ClipboardText.TryRead(out text) && text == null, "text marked as secret is never read");
+        var (isLocked, sent) = (false, new List<string>());
+        var sync = new ClipboardSync(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(), sendsCurrent: false, () => true, sent.Add, files => sent.Add($"{files.Length} files"), () => isLocked);
+        isLocked = true;
+        Must(ClipboardText.Write("while locked", isSecret: false), "something is copied while this PC is locked");
+        await Task.Delay(1000);
+        isLocked = false;
+        await Task.Delay(1000);
+        Must(sent is ["0 files"], $"it isn't sent, also not after unlocking ({string.Join(", ", sent)})");
+        Must(ClipboardText.Write("unlocked", isSecret: false), "something is copied after that");
+        await Task.Delay(1000);
+        sync.Stop();
+        Must(sent is ["0 files", "0 files", "unlocked"], $"and that is sent ({string.Join(", ", sent)})");
         var file = Path.Combine(Folder, "settings.json");
         var settings = Settings.Read(file);
         (settings.IdleMinutes, settings.Looks["a"]) = (60, "laptop-pro-sand");
