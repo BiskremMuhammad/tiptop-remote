@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.screen.Box as Area
 import com.biskremer.tiptop.screen.ClipboardSync
@@ -99,6 +100,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     // The one button instead of the bar: how far it is dragged, how far down the words below it go, and what the bar would say, for a moment.
     val dragged = rememberDragged()
     var below by remember { mutableFloatStateOf(0f) }
+    var isUnderPanel by remember { mutableStateOf(false) }
     var saysSlow by remember { mutableStateOf(false) }
     LaunchedEffect(session.isSlow) { saysSlow = session.isSlow; delay(4000); saysSlow = false }
 
@@ -149,8 +151,8 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         if (isSmall) {
             val density = LocalDensity.current.density
             androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { SmallName(at, dragged::floatValue, onSide) { below = it / density } }
-            androidx.compose.animation.AnimatedVisibility(controls, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
-                Hanging(at, dragged::floatValue, onSide, 8f, least = 480f, isPanel = true, bottom = low) { Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, !onSide, Modifier, send, save, { type(true) }, ::explain, ::uncover) }
+            androidx.compose.animation.AnimatedVisibility(controls, Modifier.zIndex(if (isUnderPanel) 1f else 0f), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
+                Hanging(at, dragged::floatValue, onSide, 8f, least = 480f, isPanel = true, bottom = low, covers = { isUnderPanel = it }) { Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, !onSide, Modifier, send, save, { type(true) }, ::explain, ::uncover) }
             }
             SmallButton(at, Modifier.align(AbsoluteAlignment.TopLeft), dragged::floatValue, { dragged.floatValue = it; session.touch() }, controlsName(session.files), session.files.isNew, tips, ::control)
         } else if (onSide && !isUp) {

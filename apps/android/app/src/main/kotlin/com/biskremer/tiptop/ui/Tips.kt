@@ -92,7 +92,7 @@ fun Tips(title: String, tips: List<Tip>, isLow: Boolean, top: Float = 0f, close:
             Modifier.heightIn(max = maxHeight - with(LocalDensity.current) { above.toDp() }).floats(shape).background(Theme.colors.panel.copy(alpha = if (isClear) 1f else 0.9f), shape).padding(if (isLow) 16.dp else 24.dp),
             Arrangement.spacedBy(gap), Alignment.CenterHorizontally,
         ) {
-            Column(Modifier.weight(1f, fill = false).scrolls(rememberScrollState()), Arrangement.spacedBy(gap), Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f, fill = false).scrolls(rememberScrollState(), ground = null), Arrangement.spacedBy(gap), Alignment.CenterHorizontally) {
                 Text(title, Modifier.semantics { heading() }, size = Theme.title, weight = FontWeight.SemiBold, align = TextAlign.Center)
                 Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                     for (column in 0 until columns) Column(Modifier.weight(1f, fill = false), Arrangement.spacedBy(12.dp)) { for (tip in tips.filterIndexed { at, _ -> at % columns == column }) Shown(tip) }

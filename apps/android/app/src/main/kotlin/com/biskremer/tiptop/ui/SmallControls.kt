@@ -106,10 +106,10 @@ fun SmallName(at: SmallPlace, dragged: () -> Float, isBeside: Boolean, ended: (F
 
 /**
  * Below the one button, in the middle of it, or beside it, and never closer than 12 to the edges. `least`: with less room beside it, it goes below too.
- * `isPanel`: on a narrow screen in the middle of that one.
+ * `isPanel`: on a narrow screen in the middle of that one, and with too little room beside and below it, over the button. `covers` says whether it is.
  */
 @Composable
-fun Hanging(at: SmallPlace, dragged: () -> Float, isBeside: Boolean, gap: Float, least: Float = 0f, isPanel: Boolean = false, bottom: Float = 0f, content: @Composable () -> Unit) = Layout(content) { parts, room ->
+fun Hanging(at: SmallPlace, dragged: () -> Float, isBeside: Boolean, gap: Float, least: Float = 0f, isPanel: Boolean = false, bottom: Float = 0f, covers: (Boolean) -> Unit = {}, content: @Composable () -> Unit) = Layout(content) { parts, room ->
     fun Float.px() = (this * density).roundToInt()
     val margin = TopEdge.MARGIN
     val middle = at.middle(dragged())
@@ -119,13 +119,16 @@ fun Hanging(at: SmallPlace, dragged: () -> Float, isBeside: Boolean, gap: Float,
     val top = if (goesBeside) margin else at.top + ROUND + gap
     val wide = (if (goesBeside) beside else at.width - at.left - at.right - 2 * margin).coerceAtLeast(0f).px()
     val high = (room.maxHeight - (top + bottom + margin).px()).coerceAtLeast(0)
-    val placed = parts.map { it.measure(Constraints(maxWidth = wide, maxHeight = high)) }
+    val mayCover = isPanel && isBeside && !goesBeside
+    val placed = parts.map { it.measure(Constraints(maxWidth = wide, maxHeight = if (mayCover) (room.maxHeight - (margin + bottom + margin).px()).coerceAtLeast(0) else high)) }
+    val isOver = mayCover && placed.any { it.height > high }
     layout(room.maxWidth, room.maxHeight) {
+        covers(isOver)
         for (part in placed) {
             val (first, last) = (at.left + margin).px() to (at.width - at.right - margin).px() - part.width
             val x = if (goesBeside) (if (isOnRight) (middle - ROUND / 2 - gap).px() - part.width else (middle + ROUND / 2 + gap).px())
                 else (if (isPanel && at.width < 500) (room.maxWidth - part.width) / 2 else middle.px() - part.width / 2).coerceIn(first, maxOf(first, last))
-            val y = if (goesBeside) ((at.top + ROUND / 2).px() - part.height / 2).coerceAtLeast(if (isPanel) margin.px() else 0) else top.px()
+            val y = if (goesBeside || isOver) ((at.top + ROUND / 2).px() - part.height / 2).coerceAtLeast(if (isPanel) margin.px() else 0) else top.px()
             // From the left in every language, as the button.
             part.place(x, y)
         }

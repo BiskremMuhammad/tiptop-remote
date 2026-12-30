@@ -52,9 +52,12 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -199,13 +202,16 @@ fun HeldCard(title: String, note: String, content: @Composable () -> Unit) = Box
 /** `all`: what the words need, `free`: what the rest leaves them. With less than `least` they get everything, and the whole card scrolls. */
 internal fun wordsHeight(all: Int, free: Int, least: Int) = if (all <= free || free < least) all else free
 
-/** Scrolls, and fades out where there is more below. That covers a third at most. */
+/** Scrolls, and fades out where there is more below. That covers a third at most. Without a `ground`, on something see-through, what scrolls fades out itself. */
 @Composable
-internal fun Modifier.scrolls(state: ScrollState, ground: Color = Theme.colors.panel): Modifier {
-    return drawWithContent {
+internal fun Modifier.scrolls(state: ScrollState, ground: Color? = Theme.colors.panel): Modifier {
+    val layer = if (ground == null) graphicsLayer { compositingStrategy = if (state.canScrollForward) CompositingStrategy.Offscreen else CompositingStrategy.Auto } else this
+    return layer.drawWithContent {
         drawContent()
         val high = minOf(36.dp.toPx(), size.height / 3)
-        if (state.canScrollForward) drawRect(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground), size.height - high, size.height), Offset(0f, size.height - high), Size(size.width, high))
+        if (!state.canScrollForward) return@drawWithContent
+        val colors = if (ground == null) listOf(Color.Black, Color.Transparent) else listOf(ground.copy(alpha = 0f), ground)
+        drawRect(Brush.verticalGradient(colors, size.height - high, size.height), Offset(0f, size.height - high), Size(size.width, high), blendMode = if (ground == null) BlendMode.DstIn else BlendMode.SrcOver)
     }.verticalScroll(state)
 }
 
