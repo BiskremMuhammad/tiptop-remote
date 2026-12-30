@@ -6,6 +6,10 @@ import SwiftUI
 final class SessionControls {
     private(set) var isOpen = false
     private(set) var tips: Tips.Kind?
+    /// The list of shortcuts, while their key is held.
+    private(set) var isListing = false
+    /// What our letters do now, in the order of the list. The session's view says so. It holds the session, so the end of that empties it.
+    @ObservationIgnored var shortcuts: (() -> [Shortcut])?
     /// 1 shows all of the picture. The screen says so whenever it changes.
     var zoom: Double = 1
     /// Nothing of the picture is hidden above. Only then the pointer pushes the bar and not the picture.
@@ -19,7 +23,7 @@ final class SessionControls {
     static let mouse = "fingerIsMouse"
     static var isMouse: Bool { UserDefaults.standard.bool(forKey: mouse) }
 
-    var cover: KeyGate.Cover { tips != nil ? .tips : isOpen ? .asks : .none }
+    var cover: KeyGate.Cover { tips != nil ? .tips : isOpen || isListing ? .asks : .none }
 
     /// What a keyboard can reach in the controls, in the order they stand there.
     enum Stop: Hashable { case zoomOut, fit, zoomIn, alt, tile(Int), leave }
@@ -29,9 +33,9 @@ final class SessionControls {
     /// What a press on each does. The controls say so while they are open. It holds the session, so closing them empties it.
     @ObservationIgnored var stops: [(stop: Stop, press: () -> Void)] = []
 
-    private func set(_ open: Bool, _ kind: Tips.Kind?, _ stop: Stop? = nil) {
-        guard open != isOpen || kind != tips else { return }
-        (isOpen, tips, ring) = (open, kind, FocusRing(stop))
+    private func set(_ open: Bool, _ kind: Tips.Kind?, _ stop: Stop? = nil, list: Bool = false) {
+        guard open != isOpen || kind != tips || list != isListing else { return }
+        (isOpen, tips, ring, isListing) = (open, kind, FocusRing(stop), list)
         if !open { stops = [] }
         changed?()
     }
@@ -42,8 +46,11 @@ final class SessionControls {
     func moveFocus(back: Bool) { ring.move(back: back, through: stops.map(\.stop)) }
     /// Return or the space bar. Nothing without a ring.
     func pressFocus() { stops.first { $0.stop == focus }?.press() }
-    func close() { set(false, tips) }
-    func closeTips() { set(isOpen, nil) }
+    func close() { set(false, tips, list: isListing) }
+    func closeTips() { set(isOpen, nil, list: isListing) }
+    /// It takes the place of whatever is there.
+    func openList() { set(false, nil, list: true) }
+    func closeList() { if isListing { set(false, nil) } }
     func closeAll() { set(false, nil) }
     func toggle() { isOpen ? close() : open() }
 
@@ -75,7 +82,7 @@ struct ControlsButton<Sign: View>: View {
 
     var body: some View {
         Button { session.controls.toggle() } label: { sign }
-            .buttonStyle(.plain).accessibilityLabel(session.files.offers.isNew ? "Controls, files to save" : "Controls").accessibilityFocused($isRead)
+            .buttonStyle(.plain).accessibilityLabel(session.files.offers.isNew ? "Controls, files to save" : "Controls").accessibilityFocused($isRead).says("Controls", "C")
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
             .onChange(of: session.controls.isOpen) { if !session.controls.isOpen { isRead = true } }
     }
@@ -220,7 +227,7 @@ private struct Controls: View {
                 .padding(.horizontal, 16).font(.system(size: Theme.body)).foregroundStyle(Theme.text).accessibilityFocused($isRead)
             }
             // Return presses it only while it has the ring. Else somebody who still types for the other computer would leave.
-            Button { session.leave() } label: { Text("Leave").frame(maxWidth: .infinity) }.buttonStyle(MainButton()).ring(controls.focus == .leave).padding(.horizontal, 16)
+            Button { session.leave() } label: { Text("Leave").frame(maxWidth: .infinity) }.buttonStyle(MainButton()).says("Leave", "L").ring(controls.focus == .leave).padding(.horizontal, 16)
         }
         .padding(.top, 8).padding(.bottom, 16)
         .background { RoundedRectangle(cornerRadius: Theme.corner.card).fill(Theme.panel).shadow(color: Theme.shadow, radius: 45, y: 20) }
@@ -300,6 +307,8 @@ private struct ZoomRow: View {
 struct Tile: View {
     let name: String, icon: String
     var note = "", spoken: String?, hasNews = false, isOff = false
+    /// Our letter for it.
+    var letter: Character?
     let action: () -> Void
     #if os(macOS)
     private static let height: CGFloat = 52
@@ -307,6 +316,9 @@ struct Tile: View {
     private static let height: CGFloat = 60
     #endif
     var body: some View {
+        if let letter { button.says(letter == "G" ? "Get files" : name, letter) } else { button }
+    }
+    private var button: some View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 17)).frame(height: 20)
@@ -327,11 +339,18 @@ struct Tile: View {
         let files = session.files, controls = session.controls
         let get: Tile = if let copied = files.offers.now {
             Tile(name: copied.count > 1 ? "Get \(copied.count) files" : "Get 1 file", icon: "square.and.arrow.down", note: copied.count > 1 ? "\(copied.name) …" : copied.name,
-                        spoken: "Get \(copied.count) file\(copied.count > 1 ? "s" : ""), \(copied.name)" + (copied.count > 1 ? " and \(copied.count - 1) more" : ""), hasNews: true, isOff: files.isSaving) { controls.close(); files.get() }
+                        spoken: "Get \(copied.count) file\(copied.count > 1 ? "s" : ""), \(copied.name)" + (copied.count > 1 ? " and \(copied.count - 1) more" : ""), hasNews: true, isOff: files.isSaving, letter: "G") { controls.close(); files.get() }
         } else {
-            Tile(name: "Get files", icon: "square.and.arrow.down", note: "from \(files.computer)", isOff: files.isSaving) { controls.close(); files.get() }
+            Tile(name: "Get files", icon: "square.and.arrow.down", note: "from \(files.computer)", isOff: files.isSaving, letter: "G") { controls.close(); files.get() }
         }
-        return [Tile(name: "Send files", icon: "square.and.arrow.up", note: "to \(files.computer)", isOff: files.isSending) { controls.close(); send() }, get]
+        return [Tile(name: "Send files", icon: "square.and.arrow.up", note: "to \(files.computer)", isOff: files.isSending, letter: "S") { controls.close(); send() }, get]
+    }
+}
+
+extension Tile {
+    /// The same two by our letters.
+    @MainActor static func shortcuts(_ session: RemoteSession, send: @escaping () -> Void) -> [Shortcut] {
+        zip(files(session, send: send), [("S", "Send files"), ("G", "Get files")] as [(Character, String)]).map { Shortcut(letter: $1.0, words: $1.1, isOff: $0.isOff, press: $0.action) }
     }
 }
 
@@ -343,8 +362,13 @@ struct Tips: View {
         case touch, mouse, zoom
         /// Whether they were shown on this device.
         var setting: String { switch self { case .touch: "tips.touch"; case .mouse: "tips.mouse"; case .zoom: "tips.zoom" } }
-        fileprivate var title: String { switch self { case .touch: "Touch"; case .mouse: "Mouse"; case .zoom: "Zoom" } }
-        fileprivate var all: [(sign: TipSign, does: String, what: String)] {
+        fileprivate func title(_ key: ShortcutKey) -> String { switch self { case .touch: "Touch"; case .mouse: "Mouse"; case .zoom: key == .off ? "Zoom" : "Tips" } }
+        fileprivate func all(_ key: ShortcutKey) -> [(sign: TipSign, does: String, what: String)] {
+            var all = fixed
+            if self == .zoom, let sign = TipSign.shortcuts(key) { all.append((sign, "Hold", "Shortcuts")) }
+            return all
+        }
+        private var fixed: [(sign: TipSign, does: String, what: String)] {
             switch self {
             case .touch: [(.tap, "Tap", "Click"), (.hold, "Hold", "Right click"), (.slide, "Slide", "Drag"), (.slideTwo, "Slide two fingers", "Scroll"), (.pinch, "Pinch", "Zoom")]
             case .mouse: [(.move, "Slide", "Move the pointer"), (.tap, "Tap", "Click"), (.tapTwo, "Tap with two", "Right click"), (.holdSlide, "Hold, then slide", "Drag"), (.slideTwo, "Slide two fingers", "Scroll"), (.pinch, "Pinch", "Zoom")]
@@ -388,13 +412,14 @@ struct Tips: View {
         .onAppear { isRead = true }
     }
 
-    private func card(_ gap: CGFloat) -> some View {
+    private func card(_ gap: CGFloat) -> some View { WithShortcutKey { lines($0.wrappedValue, gap) } }
+    private func lines(_ key: ShortcutKey, _ gap: CGFloat) -> some View {
         VStack(spacing: gap) {
             FadingScroll {
                 VStack(spacing: gap) {
-                    Text(kind.title).font(.system(size: Theme.title, weight: .semibold)).accessibilityAddTraits(.isHeader).accessibilityFocused($isRead)
+                    Text(kind.title(key)).font(.system(size: Theme.title, weight: .semibold)).accessibilityAddTraits(.isHeader).accessibilityFocused($isRead)
                     Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: Self.between) {
-                        let all = kind.all, columns = Theme.isHuge ? 1 : columns
+                        let all = kind.all(key), columns = Theme.isHuge ? 1 : columns
                         ForEach(Array(stride(from: 0, to: all.count, by: columns)), id: \.self) { first in
                             GridRow { ForEach(first..<min(first + columns, all.count), id: \.self) { tip(all[$0]) } }
                         }
@@ -431,7 +456,7 @@ private struct Clear: Layout {
 
 /// Fingertips and arrows, on a ground of 72 x 52. They don't turn round from right to left, because fingers don't.
 struct TipSign: View {
-    private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]), dots(CGPoint, CGPoint), key(String, CGFloat), frame(CGRect), pointer(CGPoint, CGFloat) }
+    private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]), dots(CGPoint, CGPoint), key(String, CGFloat, wide: CGFloat = 34), frame(CGRect), pointer(CGPoint, CGFloat) }
     private let parts: [Part]
     /// Only where the words don't say it: which keys.
     let spoken: String?
@@ -447,6 +472,8 @@ struct TipSign: View {
     static let slideTwo = TipSign(.finger(27, 26), .finger(45, 26), .line([points((36, 15), (36, 5)), points((32.5, 8.5), (36, 5), (39.5, 8.5)), points((36, 37), (36, 47)), points((32.5, 43.5), (36, 47), (39.5, 43.5))]))
     static let pinch = TipSign(.finger(24, 36), .finger(48, 16), .line([points((15, 43), (9, 48)), points((9, 42), (9, 48), (15, 48)), points((57, 9), (63, 4)), points((57, 4), (63, 4), (63, 10))]))
     static let controlOption = TipSign(.key("⌃", 0), .key("⌥", 38), spoken: "Control and Option")
+    /// The one that counts.
+    static func shortcuts(_ key: ShortcutKey) -> TipSign? { key.name.map { TipSign(.key($0, 0, wide: 72), spoken: key.spoken) } }
     static let edge = TipSign(.frame(CGRect(x: 8, y: 6, width: 56, height: 40)), .line([points((44, 26), (54, 26)), points((50, 22), (54, 26), (50, 30))]), .pointer(CGPoint(x: 28, y: 18), 1))
     static let move = TipSign(.finger(18, 34), .dots(CGPoint(x: 28, y: 30), CGPoint(x: 38, y: 24)), .pointer(CGPoint(x: 45, y: 12), 1.25))
     static let tapTwo = TipSign(.finger(27, 26), .finger(45, 26), .ring(27, 26, 12.5), .ring(45, 26, 12.5))
@@ -461,8 +488,8 @@ struct TipSign: View {
                     canvas.fill(circle(x, y, 8), with: .color(Theme.accent))
                     canvas.fill(circle(x, y, 3.4), with: .color(Theme.panel))
                 case .ring(let x, let y, let radius): canvas.stroke(circle(x, y, radius), with: .color(Theme.accent.opacity(0.55)), lineWidth: 1.6)
-                case .key(let name, let x):
-                    let cap = CGRect(x: x, y: 12, width: 34, height: 28)
+                case .key(let name, let x, let wide):
+                    let cap = CGRect(x: x, y: 12, width: wide, height: 28)
                     canvas.stroke(Path(roundedRect: cap.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 7.25), with: .color(Theme.text), lineWidth: 1.5)
                     canvas.draw(Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text), at: CGPoint(x: cap.midX, y: cap.midY))
                 case .frame(let frame): canvas.stroke(Path(roundedRect: frame, cornerRadius: 6), with: .color(Theme.text), lineWidth: 1.7)
