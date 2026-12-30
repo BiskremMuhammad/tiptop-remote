@@ -48,10 +48,10 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
         waiting = scope.launch {
             delay(SLOW)
             slowNumber = number
-            // Counted from the last piece: a big picture may be on its way over a slow line.
+            // Counted from the last piece: a big picture may be on its way over a slow line. But pieces of the old display count too, so not for ever.
             var passed = SLOW
             while (true) {
-                val left = PATIENCE - minOf(passed, (sincePiece() * 1000).toLong())
+                val left = minOf(PATIENCE - minOf(passed, (sincePiece() * 1000).toLong()), LONGEST - passed)
                 if (left <= 0) break
                 delay(left)
                 passed += left
@@ -104,5 +104,6 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
     private companion object {
         const val SLOW = 1000L
         const val PATIENCE = 5000L
+        const val LONGEST = 20_000L
     }
 }

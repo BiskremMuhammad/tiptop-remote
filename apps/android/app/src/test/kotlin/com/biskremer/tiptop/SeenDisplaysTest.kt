@@ -97,6 +97,16 @@ class SeenDisplaysTest {
         assertEquals(listOf(2u, 1u), asked)
     }
 
+    @Test fun `the old display goes on moving, and after twenty seconds it gives up all the same`() = runTest {
+        val displays = begun(1u, 2u)
+        displays.choose(2u)
+        repeat(199) { pass(100); piece = testScheduler.currentTime }
+        assertNull(displays.note)
+        pass(200)
+        assertEquals(Note.CannotShow(2), displays.note)
+        assertEquals(listOf(2u, 1u), asked)
+    }
+
     @Test fun `unplugged while another one is asked for, nothing is said until the next picture`() = runTest {
         val displays = begun(1u, 2u, 3u)
         displays.choose(2u); displays.sees(2u); asked.clear()
