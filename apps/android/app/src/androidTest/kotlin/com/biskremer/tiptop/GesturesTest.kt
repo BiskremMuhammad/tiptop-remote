@@ -208,6 +208,41 @@ class GesturesTest {
         assertEquals("Only once when it is really down", listOf("key e1 down", "key 50 down", "key 50 up", "key e1 up"), heard)
     }
 
+    /** What the on-screen keyboard says about Shift may be old, new or nothing. What counts is how it was when the key was pressed. */
+    @Test fun aKeyHasTheShiftItWasPressedWith() = onScreen {
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        fun pressed(state: Int) = view.onKeyPreIme(KeyEvent.KEYCODE_ENTER, KeyEvent(start, start, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0, state))
+        fun key(action: Int, code: Int, state: Int) = view.key(KeyEvent(start, start, action, code, 0, state))
+        // A keyboard that never says that Shift is down.
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0); pressed(0)
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0); key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0); key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0)
+        assertEquals(listOf("key e1 down", "key 28 down", "key 28 up", "key e1 up"), heard)
+        for (said in listOf(0, shift)) {
+            heard.clear()
+            pressed(0)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, said); key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, said)
+            assertEquals("Shift came after it", listOf("key e1 down", "key e1 up", "key 28 down", "key e1 down", "key 28 up"), heard)
+            heard.clear()
+            pressed(shift)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, said); key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, said)
+            assertEquals("Shift is down", listOf("key 28 down", "key 28 up"), heard)
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0)
+            heard.clear()
+            pressed(shift)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, said); key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, said)
+            assertEquals("Shift is up again", listOf("key e1 down", "key 28 down", "key 28 up", "key e1 up"), heard)
+            // The same through the on-screen keyboard's other way back.
+            val keyboard = view.onCreateInputConnection(EditorInfo())
+            heard.clear()
+            pressed(0)
+            key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, shift)
+            keyboard.sendKeyEvent(KeyEvent(start, start, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0, said))
+            key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0)
+            assertEquals("Shift came after it", listOf("key e1 down", "key e1 up", "key 28 down", "key 28 up", "key e1 down", "key e1 up"), heard)
+        }
+    }
+
     /** On-screen keyboards keep changing the word being typed, and give text instead of keys. */
     @Test fun theKeyboardTypesInEveryLanguage() = onScreen {
         val keyboard = view.onCreateInputConnection(EditorInfo())

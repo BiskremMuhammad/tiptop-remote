@@ -490,6 +490,10 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             if (value) requestFocus()
         }
 
+    /** Keys that may be on their way through the on-screen keyboard: when they were pressed, and whether Shift was down. What that one says itself can be wrong. */
+    private val onTheWay = mutableMapOf<Int, Pair<Long, Boolean>>()
+    private fun hadShift(event: KeyEvent): Boolean? = if (event.repeatCount > 0) null else onTheWay.remove(event.keyCode)?.takeIf { SystemClock.uptimeMillis() - it.first < 1000 }?.second
+
     /** From the activity, before anything else on this screen sees them: they belong to the other computer. False for the phone's own buttons. */
     fun key(event: KeyEvent): Boolean {
         if (!isInFront || event.keyCode in OURS || (event.isSystem && event.keyCode != KeyEvent.KEYCODE_MENU)) return false
@@ -500,9 +504,11 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         if (event.action == KeyEvent.ACTION_DOWN) {
             // So that copy here, then paste there, works.
             if (usage == Usages.V && event.repeatCount == 0) clipboard.send()
-            // Shift goes past the on-screen keyboard and this key didn't: typed fast, Shift is up again before this one arrives.
-            if (event.isShiftPressed && Usages.modifier(usage) == 0 && keys.modifiers and Usages.modifier(Usages.SHIFT) == 0) keys.tap(usage, shift = true)
-            else keys.press(usage, event.repeatCount > 0, event.isCapsLockOn)
+            // Shift goes past the on-screen keyboard and this key didn't: typed fast, Shift is up again before this one arrives, or down already though it came later.
+            val hadShift = hadShift(event)
+            val isDown = keys.modifiers and Usages.modifier(Usages.SHIFT) != 0
+            if (Usages.modifier(usage) == 0 && !isDown && (hadShift ?: event.isShiftPressed)) keys.tap(usage, shift = true)
+            else keys.press(usage, event.repeatCount > 0, event.isCapsLockOn, withoutShift = isDown && hadShift == false)
         } else if (event.action == KeyEvent.ACTION_UP) keys.release(usage)
         return true
     }
@@ -510,7 +516,11 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     /** Where shortcuts go before the on-screen keyboard sees them. Google’s keeps Alt to itself, with Shift too, and shows up. */
     var beforeKeyboard: (KeyEvent) -> Boolean = { false }
     private val shortcuts = ShortcutKeys { keys.altIsCommand() }
-    override fun onKeyPreIme(code: Int, event: KeyEvent) = shortcuts.has(code, event.action == KeyEvent.ACTION_DOWN, event.metaState) && beforeKeyboard(event)
+    override fun onKeyPreIme(code: Int, event: KeyEvent): Boolean {
+        // Not every keyboard says with each key what else is down. Shift itself takes the short way, so by now the other computer has it.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !KeyEvent.isModifierKey(code)) onTheWay[code] = SystemClock.uptimeMillis() to (event.isShiftPressed || keys.modifiers and Usages.modifier(Usages.SHIFT) != 0)
+        return shortcuts.has(code, event.action == KeyEvent.ACTION_DOWN, event.metaState) && beforeKeyboard(event)
+    }
 
     private val keyboard get() = context.getSystemService(InputMethodManager::class.java)
 
@@ -529,7 +539,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         // Nothing typed is learned, corrected or suggested, and passwords are often typed here. Saying that it is a password would leave only Latin letters.
         info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_ENTER_ACTION
-        return Typing(this) { if (isInFront) { session.touch(); it(keys) } }
+        return Typing(this, ::hadShift) { if (isInFront) { session.touch(); it(keys) } }
     }
 
     companion object {
