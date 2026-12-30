@@ -44,7 +44,7 @@ enum DemoComputers {
         }
         guard let line else { return }
         let before = (try? Data(contentsOf: heard)) ?? Data()
-        try? (before + Data((line + "\n").utf8)).write(to: heard)
+        try? (before + Data((line + "\n").utf8)).write(to: heard, options: .atomic)
     }
     private static let away = ["Studio Mac", "Travel laptop"]
 

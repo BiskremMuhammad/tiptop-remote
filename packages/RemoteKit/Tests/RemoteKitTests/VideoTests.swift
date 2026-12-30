@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import os
 import Testing
 import VideoToolbox
 @testable import RemoteKit
@@ -250,6 +251,43 @@ import VideoToolbox
         }
         #expect(said == [second] && frames == 1)
         viewer.close()
+    }
+
+    /// Nothing comes out of it, and it ends only when it may.
+    private final class HangingEncoder: VideoEncoder, @unchecked Sendable {
+        let mayEnd: DispatchSemaphore, hasEnded: OSAllocatedUnfairLock<Bool>
+        init(_ mayEnd: DispatchSemaphore, _ hasEnded: OSAllocatedUnfairLock<Bool>) throws {
+            (self.mayEnd, self.hasEnded) = (mayEnd, hasEnded)
+            try super.init(width: 640, height: 360)
+        }
+        override func encode(_ image: CVImageBuffer, keyframe: Bool, evenly: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {}
+        deinit {
+            _ = mayEnd.wait(timeout: .now() + 10)
+            hasEnded.withLock { $0 = true }
+        }
+    }
+    /// Without the chip for it, an encoder may need seconds for what is still in it. The next display doesn't wait for that, nor for its places.
+    @Test func anotherDisplayDoesNotWaitForTheOldEncoder() async throws {
+        let (near, far) = try await connectedPair()
+        async let v = SecureChannel.connect(over: near)
+        async let h = SecureChannel.accept(over: far)
+        let (viewer, host) = try await (v, h)
+        viewer.allowLargeFrames(); host.allowLargeFrames()
+        let first = try #require(DisplayID(1)), second = try #require(DisplayID(2))
+        let mayEnd = DispatchSemaphore(value: 0), hasEnded = OSAllocatedUnfairLock(initialState: false)
+        defer { mayEnd.signal(); viewer.close() }
+        let sender = VideoSender(encoder: try HangingEncoder(mayEnd, hasEnded), channel: host, display: first)
+        sender.repeatsForEach = 0
+        for shade in [60, 70, 80] { sender.submit(picture(640, 360, shade: UInt8(shade))) }
+        try sender.show(second, width: 480, height: 640, image: picture(480, 640, shade: 120))
+        #expect(!hasEnded.withLock { $0 })
+        Task { try? await Task.sleep(for: .seconds(8)); try? host.send(.pong) }
+        while true {
+            let m = try await viewer.receive()
+            if m.type == .pong { Issue.record("The new picture never came"); break }
+            if m.type == .videoConfig { #expect(try m.payload.decoded(as: VideoConfig.self).display == second); break }
+        }
+        #expect(!hasEnded.withLock { $0 }, "It came while the old one was still ending")
     }
 
     /// Something else took the line. What waited behind it says nothing about how good the line is.
