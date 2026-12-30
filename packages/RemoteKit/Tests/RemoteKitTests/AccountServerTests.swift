@@ -892,12 +892,14 @@ struct AccountServerTests {
     /// The live connection stays, and every look is refused. How long it waits goes by a clock that only this test moves, so a slow machine changes nothing.
     @Test func refusedLooksWaitLongerAndAHintDoesNot() async throws {
         let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
-        var time = ContinuousClock.now
+        // The server says "changed" after every connection, and on a slow machine that could come at any moment and start a look that nobody here counts.
+        network.hidesHints()
+        let began = ContinuousClock.now
+        var time = began
         mac.account.now = { time }
         await mac.account.signIn(SignIn.test(name: person))
         mac.account.recoveryCodeSaved()
         try await until("it connects") { mac.account.isConnected }
-        let connected = ContinuousClock.now
         try await Task.sleep(for: .milliseconds(500))
         try await until("it has looked") { !mac.account.isSyncing }
         let list = try mac.list
@@ -906,16 +908,22 @@ struct AccountServerTests {
         func looksAgain(_ why: String) async throws {
             looks += 1
             try await until(why) { network.answered >= looks && !mac.account.isSyncing }
-            #expect(network.answered == looks, "\(why)")
+            counts(why)
         }
-        /// It asks itself every 2 seconds whether to look. The look of every minute comes in any case.
+        /// It asks itself every 2 seconds whether to look.
         func staysQuiet(_ why: String) async throws {
             try await Task.sleep(for: .seconds(3))
-            if connected.duration(to: .now) < .seconds(55) { #expect(network.answered == looks, "\(why)") } else { looks = network.answered }
+            counts(why)
         }
-        network.answer("403 Forbidden")
+        /// The look of every minute comes in any case.
+        func counts(_ why: String) {
+            if began.duration(to: .now) < .seconds(55) { #expect(network.answered == looks, "\(why)") } else { looks = network.answered }
+        }
+        // So slow that it asks itself once more meanwhile.
+        network.answer("403 Forbidden", after: 2.5)
         mac.account.lookAgain()
         try await looksAgain("a hint")
+        network.answer("403 Forbidden")
         time += .milliseconds(3900)
         try await staysQuiet("4 seconds after the first no")
         time += .milliseconds(100)
@@ -1096,7 +1104,7 @@ struct AccountServerTests {
 /// Passes everything on to the server, but can lose its answers to changes of the list, or hold one back.
 private final class LossyNetwork: @unchecked Sendable {
     private let listener: NWListener, server: NWEndpoint, lock = NSLock(), queue = DispatchQueue(label: "lossy")
-    private var toLose = 0, hasLost = 0, hasAnswered = 0, status: String?, toHold: Data?, toStop: Data?, held: [@Sendable () -> Void] = []
+    private var toLose = 0, hasLost = 0, hasAnswered = 0, status: String?, toHold: Data?, toStop: Data?, delay = 0.0, isHiding = false, held: [@Sendable () -> Void] = []
     var isHolding: Bool { lock.withLock { !held.isEmpty } }
     var lost: Int { lock.withLock { hasLost } }
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
@@ -1120,7 +1128,9 @@ private final class LossyNetwork: @unchecked Sendable {
     /// The server never gets these requests.
     func stop(_ request: String) { lock.withLock { toStop = Data(request.utf8) } }
     /// Answers everything itself, as a broken proxy does.
-    func answer(_ status: String?) { lock.withLock { self.status = status } }
+    func answer(_ status: String?, after seconds: Double = 0) { lock.withLock { self.status = status; delay = seconds } }
+    /// The app never hears that something changed.
+    func hidesHints() { lock.withLock { isHiding = true } }
     /// How many it has answered itself.
     var answered: Int { lock.withLock { hasAnswered } }
 
@@ -1129,6 +1139,9 @@ private final class LossyNetwork: @unchecked Sendable {
         let dropsAnswer = OSAllocatedUnfairLock(initialState: false), holdsAnswer = OSAllocatedUnfairLock(initialState: false)
         @Sendable func pass(from: NWConnection, to: NWConnection, isAnswer: Bool) {
             from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, isComplete, error in
+                var data = data
+                // As long as before, so that the frame around it stays right.
+                if isAnswer, lock.withLock({ isHiding }), let word = data?.range(of: Data(#"{"changed":"#.utf8)) { data?.replaceSubrange(word, with: Data(#"{"nothing":"#.utf8)) }
                 if data != nil, isAnswer, dropsAnswer.withLock({ $0 }) {
                     lock.withLock { hasLost += 1 }
                     app.forceCancel(); far.cancel()
@@ -1139,9 +1152,11 @@ private final class LossyNetwork: @unchecked Sendable {
                     return
                 }
                 // A request begins with a letter. What goes over an open WebSocket doesn't, and passes.
-                if let first = data?.first, first < 0x80, !isAnswer, let status = lock.withLock({ status }) {
+                if let first = data?.first, first < 0x80, !isAnswer, let (status, delay) = lock.withLock({ status.map { ($0, delay) } }) {
                     lock.withLock { hasAnswered += 1 }
-                    app.send(content: Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in far.cancel() })
+                    queue.asyncAfter(deadline: .now() + delay) {
+                        app.send(content: Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in far.cancel() })
+                    }
                     return
                 }
                 if let data, isAnswer, holdsAnswer.withLock({ holds in let now = holds; holds = false; return now }) {
