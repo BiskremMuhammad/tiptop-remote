@@ -365,33 +365,39 @@ static partial class Demo
         var scale = window.Content.XamlRoot.RasterizationScale;
         var corner = new Corner();
         ClientToScreen(window.Handle, ref corner);
-        var isDown = new bool[fingers.Length];
-        var isUp = new bool[fingers.Length];
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (isUp.Contains(false))
+        var handle = window.Handle;
+        // On a thread of its own, as a real finger: when the app is busy it must not stay down longer.
+        var took = await Task.Run(async () =>
         {
-            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
-            var now = clock.Elapsed.TotalSeconds;
-            var told = new List<Contact>();
-            for (var i = 0; i < fingers.Length; i++)
+            var isDown = new bool[fingers.Length];
+            var isUp = new bool[fingers.Length];
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (isUp.Contains(false))
             {
-                var way = fingers[i];
-                if (isUp[i] || now < way[0].At) continue;
-                var to = Array.FindIndex(way, place => place.At > now);
-                // Not up before it was seen at its last place.
-                var isOver = to < 0 && isDown[i];
-                if (!isDown[i]) to = 0; else if (to < 0) to = way.Length - 1;
-                var (a, b) = (way[Math.Max(to - 1, 0)], way[to]);
-                var part = b.At > a.At ? Math.Clamp((now - a.At) / (b.At - a.At), 0, 1) : 1;
-                var contact = new Contact { Type = 2, Id = (uint)i, Flags = !isDown[i] ? down : isOver ? up : on, X = corner.X + (int)Math.Round((a.X + (b.X - a.X) * part) * scale), Y = corner.Y + (int)Math.Round((a.Y + (b.Y - a.Y) * part) * scale) };
-                if (isOver && !rested.Remove(i)) { contact.Flags = on; rested.Add(i); isOver = false; }
-                (isDown[i], isUp[i]) = (true, isOver);
-                told.Add(contact);
+                MustBeInFront(Native.GetForegroundWindow() == handle);
+                var now = clock.Elapsed.TotalSeconds;
+                var told = new List<Contact>();
+                for (var i = 0; i < fingers.Length; i++)
+                {
+                    var way = fingers[i];
+                    if (isUp[i] || now < way[0].At) continue;
+                    var to = Array.FindIndex(way, place => place.At > now);
+                    // Not up before it was seen at its last place.
+                    var isOver = to < 0 && isDown[i];
+                    if (!isDown[i]) to = 0; else if (to < 0) to = way.Length - 1;
+                    var (a, b) = (way[Math.Max(to - 1, 0)], way[to]);
+                    var part = b.At > a.At ? Math.Clamp((now - a.At) / (b.At - a.At), 0, 1) : 1;
+                    var contact = new Contact { Type = 2, Id = (uint)i, Flags = !isDown[i] ? down : isOver ? up : on, X = corner.X + (int)Math.Round((a.X + (b.X - a.X) * part) * scale), Y = corner.Y + (int)Math.Round((a.Y + (b.Y - a.Y) * part) * scale) };
+                    if (isOver && !rested.Remove(i)) { contact.Flags = on; rested.Add(i); isOver = false; }
+                    (isDown[i], isUp[i]) = (true, isOver);
+                    told.Add(contact);
+                }
+                if (told.Count > 0 && !InjectTouchInput((uint)told.Count, [.. told])) throw new InvalidOperationException($"Windows takes no fingers: {Marshal.GetLastPInvokeError()}");
+                await Task.Delay(10);
             }
-            if (told.Count > 0 && !InjectTouchInput((uint)told.Count, [.. told])) throw new InvalidOperationException($"Windows takes no fingers: {Marshal.GetLastPInvokeError()}");
-            await Task.Delay(10);
-        }
-        Log($"fingers: {clock.Elapsed.TotalSeconds:0.00}");
+            return clock.Elapsed.TotalSeconds;
+        });
+        Log($"fingers: {took:0.00}");
         await Task.Delay(100);
     }
     static bool hasFingers;
@@ -937,7 +943,7 @@ static partial class Demo
         await Drag(At(), wide / 2);
 
         // For whoever can't drag.
-        async Task<string> Ways() { FrameworkElementAutomationPeer.CreatePeerForElement(Button()!).ShowContextMenu(); await Task.Delay(700); return string.Join(", ", Find<ButtonBase>(window).Select(NameOf).Where(name => name.StartsWith("Move "))); }
+        async Task<string> Ways() { FrameworkElementAutomationPeer.CreatePeerForElement(Find<ButtonBase>(Button()!).Single(button => NameOf(button).StartsWith("Controls"))).ShowContextMenu(); await Task.Delay(700); return string.Join(", ", Find<ButtonBase>(window).Select(NameOf).Where(name => name.StartsWith("Move "))); }
         var ways = await Ways();
         await Strike(window, (0x41, 0x1E, true), (0x41, 0x1E, false));
         Must(ways == "Move left, Move right" && Nothing(), $"without a mouse it has a menu, and its keys stay here ({ways})");
@@ -992,6 +998,18 @@ static partial class Demo
         await Touch(window, [(0, At(), y), (0.1, At(), y), (0.5, At() - 150, y + 10), (0.6, At() - 150, y + 10)]);
         await Task.Delay(400);
         Must(Math.Abs(At() - wide / 2 + 150) < 12 && !IsOpen() && Heard() == "", $"a finger drags it too ({At():0})");
+        // 44 for a finger, 32 for the mouse.
+        await Click(window, At() + 20, y);
+        Must(!IsOpen() && Heard().EndsWith(click), "the mouse beside it is in the picture");
+        await Touch(window, [(0, At() + 20, y), (0.1, At() + 20, y)]);
+        await Task.Delay(700);
+        Must(IsOpen() && Nothing(), "a finger there means the button, and doesn't go there");
+        await Click(window, 60, high / 2);
+        Must(!IsOpen() && Nothing(), "and Controls closes as ever");
+        var before = At();
+        await Touch(window, [(0, before - 20, y), (0.1, before - 20, y), (0.5, before + 60, y + 10), (0.6, before + 60, y + 10)]);
+        await Task.Delay(400);
+        Must(Math.Abs(At() - before - 80) < 12 && !IsOpen() && Nothing(), $"from there it can be dragged too ({At():0})");
         await Drag(At(), wide / 2);
 
         EngineTools.DemoCopy([Sample("Report.pdf", 3)]);
@@ -1839,6 +1857,18 @@ static partial class Demo
     {
         Must(ClipboardText.Write("one\ntwo", isSecret: false) && ClipboardText.TryRead(out var text) && text == "one\ntwo", "copied text comes back with the same lines");
         Must(ClipboardText.Write("secret", isSecret: true) && ClipboardText.TryRead(out text) && text == null, "text marked as secret is never read");
+        var (isLocked, sent) = (false, new List<string>());
+        var sync = new ClipboardSync(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(), sendsCurrent: false, () => true, sent.Add, files => sent.Add($"{files.Length} files"), () => isLocked);
+        isLocked = true;
+        Must(ClipboardText.Write("while locked", isSecret: false), "something is copied while this PC is locked");
+        await Task.Delay(1000);
+        isLocked = false;
+        await Task.Delay(1000);
+        Must(sent is ["0 files"], $"it isn't sent, also not after unlocking ({string.Join(", ", sent)})");
+        Must(ClipboardText.Write("unlocked", isSecret: false), "something is copied after that");
+        await Task.Delay(1000);
+        sync.Stop();
+        Must(sent is ["0 files", "0 files", "unlocked"], $"and that is sent ({string.Join(", ", sent)})");
         var file = Path.Combine(Folder, "settings.json");
         var settings = Settings.Read(file);
         (settings.IdleMinutes, settings.Looks["a"]) = (60, "laptop-pro-sand");

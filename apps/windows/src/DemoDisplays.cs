@@ -178,6 +178,10 @@ static partial class Demo
         Desk("1,2");
         await Until(model.Viewer, () => Pill().ActualWidth == 72, "It never became a pill again");
         Must(Math.Abs(Pill().Middle - at) < 1, "also the other way round");
+        // 44 for a finger, and the pill is 32 high.
+        await Touch(window, [(0, at - 20, 44), (0.06, at - 20, 44)]);
+        await Until(model.Viewer, () => session.Size.Width == 1280, "A finger a little below the left sign never brought the next one");
+        Must(!Heard().Contains(" down ") && !Find<SessionControls>(window).Any(), "and it is no click there");
 
         Task Letter() => Strike(window, (0x41, 0x1E, true), (0x41, 0x1E, false));
     }

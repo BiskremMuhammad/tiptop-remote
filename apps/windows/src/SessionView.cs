@@ -403,8 +403,9 @@ sealed partial class SessionView : Grid
         panel.PointerPressed += (_, e) =>
         {
             var point = e.GetCurrentPoint(panel);
-            panel.CapturePointer(e.Pointer);
             e.Handled = true;
+            if (IsFinger(point) && round?.Takes(e) == true) return;
+            panel.CapturePointer(e.Pointer);
             if (IsFinger(point)) { FingerDown(point); return; }
             MouseAt(point.Position);
             Press(point);

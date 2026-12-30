@@ -15,6 +15,8 @@ sealed partial class SmallButton : Grid
     public const double Top = 8;
     /// Two screens, one in front of the other.
     public const string NextSign = "\uE7C4";
+    /// A finger needs more room than one sees.
+    const double ForFinger = 44;
     readonly Action<double> keep;
     readonly Border circle = new() { BorderThickness = new Thickness(1), Margin = new Thickness(-1) };
     readonly Grid under;
@@ -27,6 +29,8 @@ sealed partial class SmallButton : Grid
     readonly Ellipse dot = new() { Width = 14, Height = 14, Fill = Theme.Accent, Stroke = Theme.Raised, StrokeThickness = 2, Margin = new Thickness(0, -3, -3, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Opacity = 0, IsHitTestVisible = false };
     double place, width, dragged;
     PressOrDrag? press;
+    /// A finger that came down beside it, and whether that was beside the left sign. The buttons themselves hear of no click then.
+    bool isBeside, startsLeft;
     Windows.Foundation.Point start;
 
     /// `place`: where it was last. `further`: to the next display. `keep`: it was let go somewhere else. `menu`: its menu opens or closes.
@@ -58,6 +62,7 @@ sealed partial class SmallButton : Grid
         // The buttons keep these for themselves.
         AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
+            isBeside = false;
             press = new(e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch ? TopEdge.StillToTouch : TopEdge.StillWithMouse);
             start = e.GetCurrentPoint(null).Position;
         }), true);
@@ -72,7 +77,12 @@ sealed partial class SmallButton : Grid
             Stand();
         }), true);
         // After the button itself has decided whether this was a click.
-        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => LetGo()), true);
+        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) =>
+        {
+            var act = isBeside && press is { IsDrag: false } ? hasNext && startsLeft ? further : pressed : null;
+            LetGo();
+            act?.Invoke();
+        }), true);
         AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => LetGo()), true);
         // Taken away by Windows: back to where it was.
         AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => { (press, dragged, wasDrag) = (null, 0, false); Stand(); }), true);
@@ -109,6 +119,16 @@ sealed partial class SmallButton : Grid
         sign.FontSize = nextSign.FontSize = byFinger ? 16 : 14;
         circle.CornerRadius = new CornerRadius(Size / 2 + 1);
         Stand();
+    }
+
+    /// A finger came down on the picture. If it meant the button, that has it from here on, and the picture never hears of it.
+    public bool Takes(PointerRoutedEventArgs e)
+    {
+        var at = e.GetCurrentPoint(this).Position;
+        var more = (ForFinger - Size) / 2;
+        if (Visibility != Visibility.Visible || press != null || at.X < -more || at.X > Wide + more || at.Y < -more || at.Y > Size + more || !CapturePointer(e.Pointer)) return false;
+        (isBeside, startsLeft, press, start) = (true, at.X < Wide / 2, new(TopEdge.StillToTouch), e.GetCurrentPoint(null).Position);
+        return true;
     }
 
     void Go(double to) { place = to; keep(to); Stand(); }

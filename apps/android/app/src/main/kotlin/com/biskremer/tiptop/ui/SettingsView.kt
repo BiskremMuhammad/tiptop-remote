@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.biskremer.tiptop.AppModel
 import com.biskremer.tiptop.NewPin
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.screen.OwnKey
 
 @Composable
 fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
@@ -69,6 +70,11 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
                         SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
                         Line()
                         SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
+                        Line()
+                        Wide("Shortcuts", "Hold this key to see them") {
+                            val now = when (OwnKey.now(settings.ownKey)) { OwnKey.RIGHT_ALT -> "alt"; OwnKey.RIGHT_CONTROL -> "ctrl"; else -> "off" }
+                            Choice(listOf("alt" to "Right Alt", "ctrl" to "Right Ctrl", "off" to "Off"), now) { settings.ownKey = it }
+                        }
                         Line()
                         SettingRow("Small controls", "One icon instead of the bar") { Switch("Small controls", settings.smallControls) { settings.smallControls = it } }
                     }

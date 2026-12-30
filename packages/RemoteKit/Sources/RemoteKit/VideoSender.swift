@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import os
 
 /// Encodes and sends the newest picture, never a backlog.
 ///
@@ -28,6 +29,17 @@ public final class VideoSender: @unchecked Sendable {
     /// For all of them together, because a broken encoder may take a second to fail.
     private let trying: Duration
     private var droppedSince: ContinuousClock.Instant?
+    /// What the pictures show, for a host with several displays. It changes only with the encoder.
+    private var display: DisplayID?
+
+    private struct Turn {
+        /// Goes up with each display. Pictures of an older one that come out of the encoder later go nowhere.
+        var round = 0
+        /// The next keyframe is one to wait for, and then its number.
+        var isAwaited = false, awaited: UInt32?
+    }
+    private let turn = OSAllocatedUnfairLock(initialState: Turn())
+    private var round = 0   // the same, for the queue
 
     static let stillAfter = 0.1
     private let isRelay: Bool
@@ -41,6 +53,10 @@ public final class VideoSender: @unchecked Sendable {
 
     public convenience init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
         self.init(encoder: encoder, channel: channel, window: window, pause: .milliseconds(100))
+    }
+    public convenience init(encoder: VideoEncoder, channel: SecureChannel, display: DisplayID) {
+        self.init(encoder: encoder, channel: channel)
+        self.display = display
     }
     init(encoder: VideoEncoder, channel: SecureChannel, window: Int, pause: DispatchTimeInterval, trying: Duration = .seconds(5)) {
         self.encoder = encoder; self.channel = channel; self.window = window; self.pause = pause; self.trying = trying
@@ -57,13 +73,40 @@ public final class VideoSender: @unchecked Sendable {
         }
     }
 
-    public func confirm(_ sequence: UInt32) {
+    /// Whether the viewer now has the keyframe that `wholePicture` or `show` promised. Only once for each.
+    @discardableResult public func confirm(_ sequence: UInt32) -> Bool {
         // Now, not when the queue has time: an encoder may keep it waiting.
         let now = Self.now
         queue.async { [self] in
             unconfirmed.remove(sequence)
             if let left = left.removeValue(forKey: sequence) { line.confirmed(after: now - left, at: now) }
             pump()
+        }
+        return turn.withLock { turn in
+            guard let awaited = turn.awaited, Int32(bitPattern: sequence &- awaited) >= 0 else { return false }
+            turn.awaited = nil
+            return true
+        }
+    }
+
+    /// A videoConfig and a keyframe. `confirm` says when the viewer has them.
+    public func wholePicture() {
+        turn.withLock { ($0.isAwaited, $0.awaited) = (true, nil) }
+        requestKeyframe()
+    }
+
+    /// From now on the pictures show another display, and this is its first one. Numbers and what is unconfirmed go on. Throws if this device can't
+    /// make pictures of that size; then nothing has changed.
+    public func show(_ display: DisplayID, width: Int, height: Int, image: CVPixelBuffer) throws {
+        nonisolated(unsafe) let image = image
+        try queue.sync {
+            encoder = try VideoEncoder(width: width, height: height, codec: encoder.codec)
+            self.display = display
+            round += 1
+            turn.withLock { [round] in ($0.round, $0.isAwaited, $0.awaited) = (round, true, nil) }
+            latest = image
+            needsKeyframe = true
+            sendLatest()
         }
     }
 
@@ -128,25 +171,39 @@ public final class VideoSender: @unchecked Sendable {
     /// `version` is only given for a new picture, not for a repeat.
     private func send(_ image: CVPixelBuffer, bits: Int, version: Int? = nil) {
         sequence &+= 1
-        let number = sequence, keyframe = needsKeyframe
+        let number = sequence, keyframe = needsKeyframe, round = round, display = display
         unconfirmed.insert(number)
         needsKeyframe = false
         encoder.aim(at: bits)
         do {
-            try encoder.encode(image, keyframe: keyframe, evenly: isRelay && version != nil) { [weak self, channel] output in
-                guard let output else { self?.dropped(number, keyframe: keyframe, isRepeat: version == nil); return }
-                if let version { self?.made(number, version) }
-                if output.isKeyframe { try? channel.send(.videoConfig, json: output.config) }
-                try? channel.send(.videoFrame, VideoFrame(sequence: number, isKeyframe: output.isKeyframe, data: output.data).payload)
+            try encoder.encode(image, keyframe: keyframe, evenly: isRelay && version != nil) { [weak self, channel, turn] output in
+                guard let output else { self?.dropped(number, round, keyframe: keyframe, isRepeat: version == nil); return }
+                // In one piece, so that nothing of an older display comes in between.
+                let isSent = turn.withLock { [weak self] turn in
+                    guard round == turn.round else { return false }
+                    // Before it leaves, or its answer could be quicker.
+                    if let version { self?.made(number, version) }
+                    if output.isKeyframe {
+                        if turn.isAwaited { (turn.isAwaited, turn.awaited) = (false, number) }
+                        var config = output.config
+                        config.display = display
+                        try? channel.send(.videoConfig, json: config)
+                    }
+                    try? channel.send(.videoFrame, VideoFrame(sequence: number, isKeyframe: output.isKeyframe, data: output.data).payload)
+                    return true
+                }
+                if !isSent { self?.dropped(number, round, keyframe: false, isRepeat: true) }
             }
         } catch {
-            dropped(number, keyframe: keyframe, isRepeat: version == nil)
+            dropped(number, round, keyframe: keyframe, isRepeat: version == nil)
         }
     }
 
-    private func dropped(_ number: UInt32, keyframe: Bool, isRepeat: Bool) {
+    private func dropped(_ number: UInt32, _ round: Int, keyframe: Bool, isRepeat: Bool) {
         queue.async { [self] in
             unconfirmed.remove(number)
+            // Of a display that isn't shown any more.
+            guard round == self.round else { return pump() }
             if keyframe { needsKeyframe = true }
             // The next repeat is due soon anyway.
             if isRepeat { return pump() }
