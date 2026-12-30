@@ -7,11 +7,14 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.util.Log
 import android.view.Surface
+import androidx.core.graphics.createBitmap
 import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProblem
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
 import com.biskremer.tiptop.engine.PickedFile
+import com.biskremer.tiptop.engine.SmallPicture
+import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 import kotlin.math.sin
 
@@ -36,7 +39,7 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
             var time = 0f
             while (surface === on) {
                 val canvas = try { on.lockHardwareCanvas() } catch (_: Exception) { return@thread }
-                paint(canvas, time)
+                paint(canvas, time, display)
                 on.unlockCanvasAndPost(canvas)
                 time += 0.02f
                 listener.shown()
@@ -71,18 +74,35 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
         }
         return true
     }
+    /** Small ones of the others, one after the other. The last one has none, as when it is asleep. */
+    @Volatile private var previews = 0
+    override fun showPreviews(on: Boolean) {
+        log("previews $on")
+        val round = ++previews
+        if (on) thread(name = "demo previews") {
+            for (one in ALL.take(displays).filter { it.id != display }) {
+                Thread.sleep(300)
+                if (round != previews) return@thread
+                val scale = SmallPictures.LONGEST / maxOf(one.width, one.height).toFloat()
+                val small = createBitmap((one.width.toInt() * scale).toInt(), (one.height.toInt() * scale).toInt())
+                paint(Canvas(small), 2f, one.id)
+                val bytes = ByteBuffer.allocate(small.byteCount).also(small::copyPixelsToBuffer).array()
+                listener.preview(one.id, if (one.id == ALL.last().id) null else SmallPicture(small.width.toUInt(), small.height.toUInt(), bytes))
+            }
+        }
+    }
     private fun vain(): Boolean { if (typingWaits) listener.typedInVain(); return typingWaits }
 
-    private val brush = Paint()
     private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
-    private fun paint(canvas: Canvas, time: Float) {
+    private fun paint(canvas: Canvas, time: Float, display: UInt) {
+        val brush = Paint()
         still?.let { return canvas.drawBitmap(it, null, Rect(0, 0, canvas.width, canvas.height), smooth) }
         val lines = 100
         for (line in 0 until lines) {
             val wave = 0.5f + 0.5f * sin(line * 10 / 160f + time)
             val (red, green, blue) = BANDS[(display.toInt() - 1) % BANDS.size]
             brush.color = Color.rgb((40 + red * wave).toInt(), (24 + green * wave).toInt(), (18 + blue * wave).toInt())
-            canvas.drawRect(0f, canvas.height * line / lines.toFloat(), canvas.width.toFloat(), canvas.height * (line + 1) / lines.toFloat(), brush)
+            canvas.drawRect(0f, canvas.height * line / lines.toFloat(), canvas.width.toFloat(), canvas.height * (line + 1) / lines.toFloat() + 1, brush)
         }
         val size = canvas.width / 60f
         val at = pointer

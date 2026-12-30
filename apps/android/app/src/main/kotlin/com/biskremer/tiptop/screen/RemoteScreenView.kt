@@ -15,6 +15,7 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
@@ -26,6 +27,9 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -104,12 +108,25 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         fadesSince = SystemClock.uptimeMillis()
         invalidate()
         computer.pointer(focus)
+        session.pictures.look()
+    }
+    /** All of the picture, also while it is zoomed. The window keeps screenshots out, as long as a computer is open. */
+    private fun copy(done: (ImageBitmap?) -> Unit) {
+        val (width, height) = session.size ?: return done(null)
+        val scale = minOf(1f, SmallPictures.LONGEST / maxOf(width, height).toFloat())
+        val small = createBitmap((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
+        val before = covers
+        // Once it was covered, it may be another display already.
+        try { PixelCopy.request(video, small, { done(small.takeIf { _ -> it == PixelCopy.SUCCESS && before == covers && coveredSince == null }?.asImageBitmap()) }, handler ?: return done(null)) }
+        catch (_: IllegalArgumentException) { done(null) }
     }
     /** The new picture comes out of the dark. A copy of the old one would lie in the window, where screenshots could see it. */
     private var fadesSince: Long? = null
     /** Dark since then, until the size of the new picture is known here. */
     private var coveredSince: Long? = null
+    private var covers = 0
     private fun cover(done: () -> Unit) {
+        covers++
         coveredSince = SystemClock.uptimeMillis()
         invalidate()
         // It is drawn in the first frame, and on the screen by the third.
@@ -139,7 +156,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         viewport.frame.let { video.measure(MeasureSpec.makeMeasureSpec(it.width.roundToInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(it.height.roundToInt(), MeasureSpec.EXACTLY)) }
     }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start(); session.closing = ::hideKeyboard; session.covering = ::cover; devices.registerInputDeviceListener(unplugged, null) }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start(); session.closing = ::hideKeyboard; session.covering = ::cover; session.copying = ::copy; devices.registerInputDeviceListener(unplugged, null) }
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(holding)
@@ -149,6 +166,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         clipboard.stop()
         session.closing = null
         session.covering = null
+        session.copying = null
         devices.unregisterInputDeviceListener(unplugged)
         shortcuts.forget()
     }

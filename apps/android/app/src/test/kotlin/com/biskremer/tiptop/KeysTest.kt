@@ -25,6 +25,7 @@ class KeysTest {
         override val listener get() = error("unused")
         override fun draw(on: Surface?) {}
         override fun showDisplay(id: UInt) = false
+        override fun showPreviews(on: Boolean) {}
         override val typingWaits get() = false
         override val secondsSincePiece get() = 0.0
         override fun pointer(at: Point) {}

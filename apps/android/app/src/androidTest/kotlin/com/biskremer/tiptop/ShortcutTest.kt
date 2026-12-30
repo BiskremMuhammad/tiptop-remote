@@ -7,6 +7,7 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -141,6 +142,27 @@ class ShortcutTest {
             assertNull("A letter got to the computer", session.displays.note)
             assertEquals(0, session.keys.modifiers)
         } finally { DemoComputer.displays = 1; DemoComputer.displayDelay = 400 }
+    }
+
+    /** Also the one of the display on the screen, which the app copies itself although no screenshot may show it. */
+    @Test fun smallPicturesComeWithTheControlsAndGoWithThem() {
+        val alt = KeyEvent.KEYCODE_ALT_RIGHT
+        test.runOnMainSync { viewer.closeAll(); app.model!!.settings.ownKey = "alt"; DemoComputer.displays = 3 }
+        try {
+            until("Not closed") { viewer.session == null }
+            test.runOnMainSync { viewer.open(viewer.devices.first { it.id == "a" }) }
+            until("Not opened") { viewer.session?.hasPicture == true && viewer.session!!.displays.list.size == 3 }
+            SystemClock.sleep(3000)
+            val pictures = viewer.session!!.pictures
+            assertTrue("They came without being asked for", pictures.all.isEmpty())
+            send(KeyEvent.ACTION_DOWN, alt); press(KeyEvent.KEYCODE_C); send(KeyEvent.ACTION_UP, alt)
+            until("Not all are there: ${pictures.all.keys}") { pictures.all.keys == setOf(1u, 2u, 3u) }
+            assertEquals("Not all of the picture", 480 to 300, pictures.all.getValue(1u).let { it.width to it.height })
+            // Empty would be black.
+            assertTrue("Nothing is on it", pictures.all.getValue(1u).asAndroidBitmap().getPixel(240, 100) and 0xFFFFFF != 0)
+            press(KeyEvent.KEYCODE_ESCAPE)
+            until("They stayed") { pictures.all.isEmpty() }
+        } finally { DemoComputer.displays = 1 }
     }
 
     /** The tips are there, and our key is asked first. */

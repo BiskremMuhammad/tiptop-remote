@@ -23,7 +23,7 @@ class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
         @Synchronized set(value) { field = value; copied?.let { value?.filesCopied(it) }; list?.let { value?.displays(it) } }
     @Synchronized override fun displays(displays: List<Display>) { list = displays; listener?.displays(displays) }
     @Synchronized override fun filesCopied(id: UInt, count: UInt, name: String) { SharedFiles.Copied(id, count.toInt(), name).let { copied = it; listener?.filesCopied(it) } }
-    override fun preview(display: UInt, picture: SmallPicture?) = Unit // The choice shows numbers for now.
+    override fun preview(display: UInt, picture: SmallPicture?) { listener?.preview(display, picture) }
     override fun filesMoved(progress: FileProgress) {
         val state = progress.state
         if (state is FileState.Done && state.places.isNotEmpty()) saved(state.places)
@@ -170,6 +170,7 @@ class EngineComputer(
     override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) = session.button(at.x.toDouble(), at.y.toDouble(), button.toUByte(), down, clicks.toUInt(), modifiers.toUByte())
     override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) = session.scroll(dx.toDouble(), dy.toDouble(), precise, modifiers.toUByte())
     override fun showDisplay(id: UInt) = session.showDisplay(id)
+    override fun showPreviews(on: Boolean) = session.showPreviews(on)
     override val typingWaits get() = session.typingWaits()
     override val secondsSincePiece get() = session.secondsSincePiece()
     private fun inVain() { if (typingWaits) listener.typedInVain() }
