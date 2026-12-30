@@ -28,7 +28,7 @@ sealed partial class SessionView
     void MakeSmall()
     {
         if (!session.IsSmall) return;
-        round = new(session.SmallPlace, () => OpenControls(byKeyboard: false), place => session.SmallPlace = place);
+        round = new(session.SmallPlace, () => OpenControls(byKeyboard: false), NextDisplay, place => session.SmallPlace = place);
         capsule.Child = Ui.Line("Controls and Leave", Theme.Body, null, FontWeights.SemiBold);
         AutomationHide(capsule);
         capsule.Background = Theme.Quiet;

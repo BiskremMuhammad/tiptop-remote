@@ -209,6 +209,9 @@ static partial class Demo
                     case "closer": await Closer(window, model, value); break;
                     case "tips": await Tips(window, model); break;
                     case "round": await Round(window, model, value); break;
+                    case "desk": Desk(value); break;
+                    case "displays": await Displays(window, model, value); break;
+                    case "pill": await Pill(window, model, value); break;
                     case "pan": await Pan(window); break;
                     case "fingers": await Hands(window, model, value); break;
                     case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;

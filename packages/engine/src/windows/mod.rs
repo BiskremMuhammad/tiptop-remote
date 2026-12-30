@@ -492,6 +492,8 @@ pub trait ScreenEvents: Send + Sync {
     fn failed(&self, why: String) -> Result<(), PlatformError>;
     /// Somebody pressed Ctrl+Alt+Shift+T. Nothing is held at the other computer any more. All typing on this PC waits for the answer.
     fn controls(&self) -> Result<(), PlatformError>;
+    /// Somebody typed before the first click on the display that they see now. It went nowhere, see `Session::typing_waits`.
+    fn typed_in_vain(&self) -> Result<(), PlatformError>;
 }
 
 /// On the other computer's screen from 0 to 1, as `Session.pointer` and `Session.button` take it, or in the panel in the app's own pixels.
@@ -543,7 +545,14 @@ impl RemoteScreen {
             window as isize,
             alt_is_command,
             move |pressed| match pressed {
-                Pressed::Key(key) => typed.key(key.usage, key.down, key.is_repeat, key.modifiers),
+                Pressed::Key(key) => {
+                    // Shift, Ctrl, Alt and the Windows key alone type nothing.
+                    let types = key.down && !key.is_repeat && !(0xE0..=0xE7).contains(&key.usage);
+                    if types && typed.typing_waits() {
+                        let _ = asked.typed_in_vain();
+                    }
+                    typed.key(key.usage, key.down, key.is_repeat, key.modifiers);
+                }
                 Pressed::LostTrack => typed.release_all(),
                 Pressed::Controls => {
                     let _ = asked.controls();

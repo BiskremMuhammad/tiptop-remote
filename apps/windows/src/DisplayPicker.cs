@@ -1,0 +1,146 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+
+namespace Tiptop;
+
+/// Which display one sees: the label, and one shape for each as they stand on the desk. Collapsed as long as there is only one. It changes in place,
+/// so the keyboard stays where it is.
+sealed partial class DisplayPicker : StackPanel
+{
+    readonly SeenDisplays seen;
+    readonly double wide, high, least;
+    readonly Action<int> choose;
+    /// From left to right in every language, because this is the real desk.
+    readonly Canvas desk = new() { FlowDirection = FlowDirection.LeftToRight, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+    readonly List<Shape> shapes = [];
+    Spot[] spots = [];
+
+    /// `wide`, `high`: the most all shapes together take. `choose` gets the number, from 1.
+    public DisplayPicker(SeenDisplays seen, double wide, bool byFinger, Action<int> choose, double high = DisplayShapes.Highest)
+    {
+        (this.seen, this.wide, this.high, this.choose) = (seen, wide, high, choose);
+        least = byFinger ? DisplayShapes.LeastToTouch : DisplayShapes.LeastWithMouse;
+        var label = Ui.Line("Displays", Theme.Small, Theme.Soft, FontWeights.Medium);
+        // The group has that name already.
+        AutomationProperties.SetAccessibilityView(label, AccessibilityView.Raw);
+        Children.Add(new Grid { MinHeight = 20, Children = { label } });
+        Children.Add(desk);
+        this.Named("Displays");
+        Loaded += (_, _) => { seen.Changed += Show; Show(); };
+        Unloaded += (_, _) => seen.Changed -= Show;
+        KeyDown += (_, e) =>
+        {
+            var (x, y) = e.Key switch { VirtualKey.Left => (-1, 0), VirtualKey.Right => (1, 0), VirtualKey.Up => (0, -1), VirtualKey.Down => (0, 1), _ => (0, 0) };
+            var from = shapes.FindIndex(shape => shape.FocusState != FocusState.Unfocused);
+            if ((x, y) == (0, 0) || from < 0) return;
+            e.Handled = true;
+            if (DisplayShapes.Neighbour(spots, from, x, y) is not { } to) return;
+            shapes[to].IsTabStop = true;
+            shapes[to].Focus(FocusState.Keyboard);
+            shapes[from].IsTabStop = false;
+        };
+        LostFocus += (_, _) => { if (shapes.All(shape => shape.FocusState == FocusState.Unfocused)) Stops(); };
+        Show();
+    }
+
+    void Show()
+    {
+        var all = seen.List;
+        Visibility = all.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        while (shapes.Count > all.Count) { desk.Children.RemoveAt(shapes.Count - 1); shapes.RemoveAt(shapes.Count - 1); }
+        while (shapes.Count < all.Count)
+        {
+            var shape = new Shape(shapes.Count + 1, this, choose);
+            shapes.Add(shape);
+            desk.Children.Add(shape);
+        }
+        if (all.Count == 0) return;
+        spots = DisplayShapes.Spots(all, wide, high, least);
+        (desk.Width, desk.Height) = (spots.Max(spot => spot.Right), spots.Max(spot => spot.Bottom));
+        for (var i = 0; i < all.Count; i++)
+        {
+            Canvas.SetLeft(shapes[i], spots[i].Left);
+            Canvas.SetTop(shapes[i], spots[i].Top);
+            (shapes[i].Width, shapes[i].Height) = (spots[i].Width, spots[i].Height);
+            shapes[i].Show(isChosen: all[i].Id == seen.Shown, all.Count);
+        }
+        if (shapes.All(shape => shape.FocusState == FocusState.Unfocused)) Stops();
+    }
+
+    /// Tab goes to the chosen one, and arrow keys from there to the others.
+    void Stops()
+    {
+        var chosen = Math.Max(shapes.FindIndex(shape => shape.IsChosen), 0);
+        for (var i = 0; i < shapes.Count; i++) shapes[i].IsTabStop = i == chosen;
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new Group(this);
+
+    sealed partial class Group(DisplayPicker owner) : FrameworkElementAutomationPeer(owner), ISelectionProvider
+    {
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Group;
+        protected override object GetPatternCore(PatternInterface pattern) => pattern == PatternInterface.Selection ? this : base.GetPatternCore(pattern);
+        public bool CanSelectMultiple => false;
+        public bool IsSelectionRequired => true;
+        public IRawElementProviderSimple[] GetSelection() => [.. owner.shapes.Where(shape => shape.IsChosen).Select(shape => ProviderFromPeer(CreatePeerForElement(shape)))];
+        public IRawElementProviderSimple Own => ProviderFromPeer(this);
+    }
+
+    /// One display.
+    sealed partial class Shape : Button
+    {
+        readonly DisplayPicker group;
+        /// A small still picture of what is on that display will fill this.
+        readonly Border picture = new() { Background = Theme.Fill };
+        readonly Border line = new() { BorderBrush = Theme.Accent, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(Theme.Corner.Inner) };
+        public bool IsChosen { get; private set; }
+
+        public Shape(int number, DisplayPicker group, Action<int> choose)
+        {
+            this.group = group;
+            var scale = Math.Clamp(Theme.TextScale, 1, 1.4);
+            var words = Ui.Text($"{number}", Theme.Small * scale, null, FontWeights.SemiBold).With(down: VerticalAlignment.Center);
+            // It grows with its spot, and no further.
+            words.IsTextScaleFactorEnabled = false;
+            var spot = new Border
+            {
+                Width = 20 * scale, Height = 20 * scale, CornerRadius = new CornerRadius(10 * scale), Background = Theme.Panel, BorderBrush = Theme.Line, BorderThickness = new Thickness(1),
+                Margin = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Child = words,
+            };
+            Ui.Bare(this, new Grid { Children = { picture, line, spot } }, () => choose(number), Theme.Corner.Inner);
+            (HorizontalContentAlignment, VerticalContentAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+            this.Named(DisplayShapes.Spoken(number));
+            AutomationProperties.SetPositionInSet(this, number);
+            Ui.Sinks(this);
+        }
+
+        public void Show(bool isChosen, int count)
+        {
+            IsChosen = isChosen;
+            line.Visibility = isChosen ? Visibility.Visible : Visibility.Collapsed;
+            // 2 for the line and 1 of the panel in between.
+            picture.Margin = new Thickness(isChosen ? 3 : 0);
+            picture.CornerRadius = new CornerRadius(Theme.Corner.Inner - (isChosen ? 3 : 0));
+            AutomationProperties.SetSizeOfSet(this, count);
+        }
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+        sealed partial class Peer(Shape owner) : ButtonAutomationPeer(owner), ISelectionItemProvider
+        {
+            protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.RadioButton;
+            protected override object GetPatternCore(PatternInterface pattern) => pattern == PatternInterface.SelectionItem ? this : base.GetPatternCore(pattern);
+            public bool IsSelected => owner.IsChosen;
+            public IRawElementProviderSimple SelectionContainer => (CreatePeerForElement(owner.group) as Group)!.Own;
+            public void Select() => Invoke();
+            public void AddToSelection() => Invoke();
+            public void RemoveFromSelection() { }
+        }
+    }
+}

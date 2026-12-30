@@ -15,6 +15,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     public event Action<OpeningProblem?>? Ended;
 
     public readonly SharedFiles Files;
+    public readonly SeenDisplays Displays;
     readonly Session session;
     readonly Settings settings;
     readonly ClipboardSync clipboard;
@@ -37,6 +38,7 @@ sealed class RemoteSession : Observable, ScreenEvents
         (this.session, this.settings, Name) = (session, settings, name);
         clipboard = new(queue, sendsCurrent: true, () => settings.ShareClipboard, text => session.SendClipboard(text));
         Files = new(queue, session, name);
+        Displays = new(LetGo, session.ShowDisplay, Later);
         ticker = queue.CreateTimer();
         ticker.Interval = TimeSpan.FromSeconds(1);
         ticker.Tick += (_, _) => Tick();
@@ -59,7 +61,20 @@ sealed class RemoteSession : Observable, ScreenEvents
         catch (EngineException) { End(OpeningProblem.Failed); }
     }
 
-    void ScreenEvents.Sized(uint width, uint height) => Queue.TryEnqueue(() => { Size = (width, height); HasPicture = true; AskZoom(); Notify(); });
+    void ScreenEvents.Sized(uint width, uint height) => Queue.TryEnqueue(() =>
+    {
+        if (isOver) return;
+        Size = (width, height);
+        var display = session.ShownDisplay();
+        // First one wants to see where one is.
+        if (Displays.IsOther(display)) ZoomTo(1, 0, 0);
+        HasPicture = true;
+        AskZoom();
+        Displays.Sees(display);
+        Notify();
+    });
+    /// Something was typed before the first click on this display, and went nowhere.
+    void ScreenEvents.TypedInVain() => Queue.TryEnqueue(() => { if (!isOver) Displays.TypedInVain(); });
     /// Somebody pressed the shortcut for Controls.
     public event Action? ControlsAsked;
     void ScreenEvents.Controls() => Queue.TryEnqueue(() => { if (!isOver) ControlsAsked?.Invoke(); });
@@ -83,6 +98,21 @@ sealed class RemoteSession : Observable, ScreenEvents
 #endif
         (roundTrip, answered) = (TimeSpan.FromMilliseconds(milliseconds), Stopwatch.GetTimestamp());
     }
+    public void Listed(Display[] displays) { if (!isOver) Displays.Listed([.. displays.Select(one => new Desk(one.Id, one.X, one.Y, one.Width, one.Height))]); }
+
+    /// Another display is asked for, and nothing may stay held on this one.
+    public event Action? LetsGo;
+    void LetGo() { LetsGo?.Invoke(); ReleaseAll(); }
+
+    /// Gives back how to stop it.
+    Action Later(double seconds, Action work)
+    {
+        var timer = Queue.CreateTimer();
+        (timer.Interval, timer.IsRepeating) = (TimeSpan.FromSeconds(seconds), false);
+        timer.Tick += (_, _) => { if (!isOver) work(); };
+        timer.Start();
+        return timer.Stop;
+    }
     public void Received(string text) => clipboard.Receive(text);
     /// They can open it again from where they read this.
     public void Lost() => End(Words.WhyEnded(session.Problem()));
@@ -94,6 +124,7 @@ sealed class RemoteSession : Observable, ScreenEvents
         isOver = true;
         ticker.Stop();
         clipboard.Stop();
+        Displays.End();
         // Gives this PC its keyboard back at once.
         screen?.Close();
         session.Leave();
@@ -118,7 +149,12 @@ sealed class RemoteSession : Observable, ScreenEvents
     public bool HoldsControl => (Modifiers & 2) != 0;
 
     public void Pointer(double x, double y) { if (takesKeys) session.Pointer(x, y); }
-    public void Button(double x, double y, byte button, bool down, uint clicks) { if (takesKeys) session.Button(x, y, button, down, clicks, Modifiers); }
+    public void Button(double x, double y, byte button, bool down, uint clicks)
+    {
+        if (!takesKeys) return;
+        session.Button(x, y, button, down, clicks, Modifiers);
+        if (down && !session.TypingWaits()) Displays.Clicked();
+    }
     public void Scroll(double dx, double dy, bool precise) { if (takesKeys) session.Scroll(dx, dy, precise, Modifiers); }
     public void ReleaseAll() => screen?.ReleaseAll();
 
