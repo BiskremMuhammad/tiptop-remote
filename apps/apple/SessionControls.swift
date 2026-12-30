@@ -372,14 +372,14 @@ struct Tips: View {
     }
     private func tip(_ tip: (sign: TipSign, does: String, what: String)) -> some View {
         HStack(spacing: 16) {
-            tip.sign.frame(width: 72, height: 52).accessibilityHidden(true)
+            tip.sign.frame(width: 72, height: 52)
             VStack(alignment: .leading, spacing: 0) {
                 Text(tip.does).fontWeight(.semibold)
                 Text(tip.what)
             }
             .font(.system(size: Theme.body))
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore).accessibilityLabel([tip.sign.spoken, tip.does, tip.what].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -387,7 +387,9 @@ struct Tips: View {
 struct TipSign: View {
     private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]), key(String, CGFloat), frame(CGRect), pointer(CGPoint) }
     private let parts: [Part]
-    private init(_ parts: Part...) { self.parts = parts }
+    /// Only where the words don't say it: which keys.
+    let spoken: String?
+    private init(_ parts: Part..., spoken: String? = nil) { self.parts = parts; self.spoken = spoken }
     private static func points(_ all: (CGFloat, CGFloat)...) -> [CGPoint] { all.map { CGPoint(x: $0.0, y: $0.1) } }
 
     /// The usual arrow, 20 high.
@@ -398,7 +400,7 @@ struct TipSign: View {
     static let slide = TipSign(.finger(20, 26), .line([points((33, 26), (53, 26)), points((47, 20), (53, 26), (47, 32))]))
     static let slideTwo = TipSign(.finger(27, 26), .finger(45, 26), .line([points((36, 15), (36, 5)), points((32.5, 8.5), (36, 5), (39.5, 8.5)), points((36, 37), (36, 47)), points((32.5, 43.5), (36, 47), (39.5, 43.5))]))
     static let pinch = TipSign(.finger(24, 36), .finger(48, 16), .line([points((15, 43), (9, 48)), points((9, 42), (9, 48), (15, 48)), points((57, 9), (63, 4)), points((57, 4), (63, 4), (63, 10))]))
-    static let controlOption = TipSign(.key("⌃", 0), .key("⌥", 38))
+    static let controlOption = TipSign(.key("⌃", 0), .key("⌥", 38), spoken: "Control and Option")
     static let edge = TipSign(.frame(CGRect(x: 8, y: 6, width: 56, height: 40)), .line([points((44, 26), (54, 26)), points((50, 22), (54, 26), (50, 30))]), .pointer(CGPoint(x: 28, y: 18)))
 
     var body: some View {
