@@ -292,6 +292,8 @@ sealed partial class SessionView : Grid
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
         controls?.Place(captions.Width.Value);
         ShowBar(!isFull || controls != null || tips != null);
+        // The room beside Windows' own buttons is new, and no size tells about that.
+        FitBar();
     }
 
     /// Without room for all of it, "Full screen" leaves the bar first, because Controls has it too. Then the name gets shorter, and never lies over
