@@ -4,6 +4,8 @@ import SwiftUI
 /// One icon instead of the bar over an open computer.
 enum SmallControls {
     static let setting = "smallControls"
+    /// Where the button stands. On its side a phone has another best place.
+    static let places = ["smallControls.place", "smallControls.placeOnSide"]
     #if os(macOS)
     static let size: CGFloat = 32, tap: CGFloat = 32, sign: CGFloat = 14, still = TopEdge.stillWithMouse
     #else
@@ -40,9 +42,9 @@ struct SmallButton: View {
     #if os(iOS)
     @Binding var sends: Bool
     #endif
-    /// From the left. Below zero: nobody moved it yet. On its side a phone has another best place.
-    @AppStorage("smallControls.place") private var upright = -1.0
-    @AppStorage("smallControls.placeOnSide") private var side = -1.0
+    /// From the left. Below zero: nobody moved it yet.
+    @AppStorage(SmallControls.places[0]) private var upright = -1.0
+    @AppStorage(SmallControls.places[1]) private var side = -1.0
     @State private var press: PressOrDrag?
     @State private var dragged: CGFloat = 0
     #if os(iOS)
