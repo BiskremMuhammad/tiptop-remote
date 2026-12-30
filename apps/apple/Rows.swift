@@ -22,18 +22,20 @@ struct Panel<Content: View>: View {
 struct Choice<Value: Hashable>: View {
     let options: [(Value, String)]
     @Binding var chosen: Value
-    init(_ options: [(Value, String)], _ chosen: Binding<Value>) { self.options = options; _chosen = chosen }
+    /// As wide as there is room, all the same.
+    var isWide = false
+    init(_ options: [(Value, String)], _ chosen: Binding<Value>, isWide: Bool = false) { self.options = options; _chosen = chosen; self.isWide = isWide }
     var body: some View {
         Beside(spacing: 0, below: 0) {
             ForEach(options, id: \.0) { value, name in
                 Button { chosen = value } label: {
-                    Text(name).font(.system(size: Theme.small)).foregroundStyle(value == chosen ? Theme.text : Theme.soft).padding(.horizontal, options.count > 3 ? 11 : 16).frame(minHeight: Theme.choiceHeight).frame(maxWidth: Theme.isHuge ? .infinity : nil)
+                    Text(name).font(.system(size: isWide ? Theme.body : Theme.small, weight: isWide ? .medium : .regular)).foregroundStyle(value == chosen ? Theme.text : Theme.soft).padding(.horizontal, options.count > 3 ? 11 : 16).frame(minHeight: isWide ? 38 : Theme.choiceHeight).frame(maxWidth: isWide || Theme.isHuge ? .infinity : nil)
                         .background(value == chosen ? Theme.raised : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(value == chosen ? .isSelected : []).comesIntoView()
             }
         }
-        .padding(3).background(Theme.fill, in: .rect(cornerRadius: 13)).fixedSize()
+        .padding(isWide ? 4 : 3).background(Theme.fill, in: .rect(cornerRadius: isWide ? 14 : 13)).fixedSize(horizontal: !isWide, vertical: true)
     }
 }
 

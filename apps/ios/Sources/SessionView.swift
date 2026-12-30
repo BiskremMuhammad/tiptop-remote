@@ -14,6 +14,7 @@ struct SessionView: View {
     @State private var hasKeyboard = false
     private var controls: SessionControls { session.controls }
     @AppStorage(ClipboardSync.setting) private var clipboard = true
+    @AppStorage(SessionControls.mouse) private var isMouse = false
 
     var body: some View {
         GeometryReader { space in
@@ -21,7 +22,7 @@ struct SessionView: View {
             let onSide = space.size.height < 500 && space.size.width > space.size.height, tips = isCovered ? nil : controls.tips
             ZStack {
                 Color.black.ignoresSafeArea()
-                RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).ignoresSafeArea().blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
+                RemoteScreen(session: session, isCovered: isCovered, isMouse: isMouse).environment(\.isEnabled, true).ignoresSafeArea().blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
                 VStack(spacing: 0) {
                     if !onSide { bar(wide: space.size.width > 600) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
@@ -53,7 +54,7 @@ struct SessionView: View {
                     ControlsLayer(session: session, icon: icon, bar: full.minY, isOnSide: onSide, setZoom: { session.screen.setZoom($0) }, showsAlt: hasKeyboard,
                                   tiles: Tile.files(session) { sends = true } + [
                                     Tile(name: "Keyboard", icon: "keyboard") { controls.close(); setTyping(true) },
-                                    Tile(name: "Tips", icon: "lightbulb") { controls.show(.touch) }])
+                                    Tile(name: "Tips", icon: "lightbulb") { controls.show(isMouse ? .mouse : .touch) }])
                 }
             }
             .animation(Theme.quick, value: tips)
@@ -64,7 +65,9 @@ struct SessionView: View {
         // What lies over the picture takes the room, and the keys.
         .onChange(of: controls.cover) { if controls.cover != .none, isTyping { setTyping(false) } }
         .onChange(of: isCovered) { if isCovered { controls.close() } }
-        .task(id: isThere && !isCovered) { if isThere, !isCovered { controls.showOnce(.touch) } }
+        // Of the mouse as soon as it was chosen and the controls are closed. Closing also belongs to leaving, and then nothing comes any more.
+        // Not over the keyboard or the question what to send, which may be what closed the controls.
+        .task(id: [isThere && !isCovered, isMouse, controls.isOpen, isTyping, sends]) { if isThere, !isCovered, !isTyping, !sends, !session.isOver { controls.showOnce(isMouse ? .mouse : .touch) } }
         .onAppear { hasKeyboard = GCKeyboard.coalesced != nil }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in hasKeyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in hasKeyboard = GCKeyboard.coalesced != nil }
