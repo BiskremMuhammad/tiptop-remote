@@ -213,6 +213,10 @@ class GesturesTest {
         val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
         fun pressed(state: Int) = view.onKeyPreIme(KeyEvent.KEYCODE_ENTER, KeyEvent(start, start, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0, state))
         fun key(action: Int, code: Int, state: Int) = view.key(KeyEvent(start, start, action, code, 0, state))
+        // A keyboard that never says that Shift is down.
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0); pressed(0)
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0); key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0); key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0)
+        assertEquals(listOf("key e1 down", "key 28 down", "key 28 up", "key e1 up"), heard)
         for (said in listOf(0, shift)) {
             heard.clear()
             pressed(0)

@@ -517,7 +517,8 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     var beforeKeyboard: (KeyEvent) -> Boolean = { false }
     private val shortcuts = ShortcutKeys { keys.altIsCommand() }
     override fun onKeyPreIme(code: Int, event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !KeyEvent.isModifierKey(code)) onTheWay[code] = SystemClock.uptimeMillis() to event.isShiftPressed
+        // Not every keyboard says with each key what else is down. Shift itself takes the short way, so by now the other computer has it.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !KeyEvent.isModifierKey(code)) onTheWay[code] = SystemClock.uptimeMillis() to (event.isShiftPressed || keys.modifiers and Usages.modifier(Usages.SHIFT) != 0)
         return shortcuts.has(code, event.action == KeyEvent.ACTION_DOWN, event.metaState) && beforeKeyboard(event)
     }
 
