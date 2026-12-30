@@ -7,27 +7,43 @@ import SwiftUI
 final class RemoteScreenView: NSView {
     private let channel: SecureChannel
     private let video = AVSampleBufferDisplayLayer()
-    private var pictureSize = CGSize(width: 16, height: 10)
+    private var viewport = Viewport()
+    /// Where a pinch or ⌃ ⌥ scrolling is. It can be a little closer than Fit while the picture still shows all.
+    private var reached = 1.0
+    /// What began as zooming goes on as that, also when the keys are let go first.
+    private var scrollZooms = false
+    /// Over the picture, or dragged beyond it.
+    private var pointer: CGPoint?
+    private var pushing: CADisplayLink?
+    private var gate = KeyGate()
+    private var buttons = ButtonGate()
+    private let controls: SessionControls
     private var keys: Any?
     private var lookedAway: Any?
     /// Takes what is dropped on the picture.
     weak var files: SharedFiles?
-    /// By a question of this Mac. Then the keys are for that, and nothing stays down on the other computer.
-    var isCovered = false {
-        didSet {
-            guard isCovered, !oldValue else { return }
-            try? channel.send(.releaseAll)
-        }
+    /// By a question of this Mac.
+    var isAsked = false { didSet { if isAsked != oldValue { look() } } }
+    /// Then the keys are for that, and nothing stays down on the other computer.
+    private var cover = KeyGate.Cover.none
+    private func look() {
+        let was = cover
+        cover = isAsked ? .asks : controls.cover
+        if cover != .none { stopPushing() }
+        guard was == .none, cover != .none else { return }
+        // Not the gate: what is down here is let go sometime.
+        buttons.forget()
+        try? channel.send(.releaseAll)
     }
-    /// Pressed for a question, and not let go yet. Until then they mean nothing to the other computer.
-    private var otherKeys: Set<UInt16> = []
 
     var renderer: AVSampleBufferVideoRenderer { video.sampleBufferRenderer }
 
-    init(channel: SecureChannel) {
-        self.channel = channel
+    init(channel: SecureChannel, controls: SessionControls) {
+        self.channel = channel; self.controls = controls
         super.init(frame: .zero)
+        controls.changed = { [weak self] in self?.look() }
         wantsLayer = true
+        layer?.masksToBounds = true
         video.videoGravity = .resizeAspect
         video.backgroundColor = .black
         layer?.addSublayer(video)
@@ -47,29 +63,40 @@ final class RemoteScreenView: NSView {
         }
     }
 
-    /// Whether the key is for the other computer. It has it then.
+    /// Whether the other computer or the controls took it. Else it is for this window.
     func take(_ event: NSEvent, _ clipboard: ClipboardSync) -> Bool {
-        if event.type == .flagsChanged, event.keyCode == MacKeyCodes.capsLock {
-            // It says only once that it was pressed.
-            if isCovered { return false }
-        } else if event.type == .flagsChanged {
-            if isCovered { if isDown(event) { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }; return false }
-        } else if isCovered {
-            if event.type == .keyDown { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }
-            return false
+        let key = event.keyCode, kind: KeyGate.Event = switch event.type {
+        case .flagsChanged: key == MacKeyCodes.capsLock ? .capsLock : .modifier(key, down: MacKeyCodes.isDown(modifier: key, flags: event.modifierFlags.rawValue))
+        case .keyDown: .down(key, isRepeat: event.isARepeat)
+        default: .up(key)
         }
-        if otherKeys.contains(event.keyCode) {
-            let isNew = event.type == .keyDown && !event.isARepeat
-            if event.type != .keyDown || isNew { otherKeys.remove(event.keyCode) }
-            if !isNew { return true }
+        let isShortcut = event.type == .keyDown && KeyGate.isShortcut(flags: event.modifierFlags.rawValue, key: key, letter: event.characters(byApplyingModifiers: []))
+        switch gate.take(kind, cover: cover, isShortcut: isShortcut) {
+        case .send(let isDown, let isRepeat):
+            // So copy here, then paste there, works however fast you are.
+            if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
+            sendKey(event, down: isDown, isRepeat: isRepeat)
+        case .sendCapsLock: sendKey(event, down: true); sendKey(event, down: false)
+        case .openControls: controls.openByKeyboard()
+        case .closeTips: controls.closeTips()
+        case .nothing: break
+        case .window:
+            // ⌘ with a key is for the menu bar.
+            guard event.type == .keyDown, !isAsked, controls.isOpen, !event.modifierFlags.contains(.command) else { return false }
+            // One that was down already when they opened only repeats.
+            guard !event.isARepeat else { return true }
+            switch key {
+            case MacKeyCodes.escape: controls.close()
+            case MacKeyCodes.tab: controls.moveFocus(back: event.modifierFlags.contains(.shift))
+            case MacKeyCodes.enter, MacKeyCodes.padEnter, MacKeyCodes.space: controls.pressFocus()
+            default: break
+            }
         }
-        // So copy here, then paste there, works however fast you are.
-        if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
-        sendKey(event)
         return true
     }
 
     func stop() {
+        stopPushing()
         if let keys { NSEvent.removeMonitor(keys) }
         if let lookedAway { NotificationCenter.default.removeObserver(lookedAway) }
     }
@@ -80,15 +107,29 @@ final class RemoteScreenView: NSView {
 
     override func layout() {
         super.layout()
+        guard bounds != viewport.full, !bounds.isEmpty else { return }
+        setRoom(focus: viewport.full.isEmpty ? CGPoint(x: 0.5, y: 0.5) : viewport.fraction(CGPoint(x: viewport.full.midX, y: viewport.full.midY)))
+    }
+
+    private func setRoom(focus: CGPoint) {
+        viewport.setRoom(full: bounds, free: bounds, focus: focus)
+        place()
+    }
+    private func place(animated: Bool = false) {
         CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        video.frame = bounds
+        CATransaction.setDisableActions(!animated)
+        video.frame = viewport.frame
         CATransaction.commit()
+        let zoom = Double(viewport.zoom)
+        if controls.zoom != zoom { controls.zoom = zoom }
+        if controls.isAtTop != viewport.isAtTop { controls.isAtTop = viewport.isAtTop }
     }
 
     func setPictureSize(_ size: CGSize) {
-        guard size != pictureSize, size.width > 0, size.height > 0 else { return }
-        pictureSize = size
+        guard size != viewport.picture, size.width > 0, size.height > 0 else { return }
+        let focus = viewport.full.isEmpty ? CGPoint(x: 0.5, y: 0.5) : viewport.fraction(CGPoint(x: bounds.midX, y: bounds.midY))
+        viewport.setPicture(size)
+        setRoom(focus: focus)
     }
 
     override func viewDidMoveToWindow() {
@@ -100,7 +141,7 @@ final class RemoteScreenView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     // MARK: Files
@@ -125,17 +166,42 @@ final class RemoteScreenView: NSView {
     // MARK: Mouse
 
     private func position(_ event: NSEvent) -> (x: Double, y: Double) {
-        let picture = AVMakeRect(aspectRatio: pictureSize, insideRect: bounds), point = convert(event.locationInWindow, from: nil)
-        func fraction(_ value: Double, _ start: Double, _ length: Double) -> Double { length > 0 ? max(0, min(1, (value - start) / length)) : 0 }
-        return (fraction(point.x, picture.minX, picture.width), fraction(point.y, picture.minY, picture.height))
+        let at = viewport.fraction(convert(event.locationInWindow, from: nil))
+        return (at.x, at.y)
     }
-    private func move(_ event: NSEvent) { guard !isCovered else { return }; let p = position(event); try? channel.send(.pointer, json: Pointer(x: p.x, y: p.y)) }
+    private func move(_ event: NSEvent) {
+        guard cover == .none else { return }
+        let at = convert(event.locationInWindow, from: nil)
+        pointer = at
+        point(at: at)
+        startPushing()
+    }
+    private func point(at place: CGPoint) {
+        let to = viewport.fraction(place)
+        try? channel.send(.pointer, json: Pointer(x: to.x, y: to.y))
+    }
     private func press(_ event: NSEvent, down: Bool) {
+        guard buttons.passes(event.buttonNumber, down: down, isCovered: cover != .none) else {
+            // Beside the controls. It closes them and does nothing else.
+            if down, !isAsked { controls.closeAll() }
+            return
+        }
+        // A drag that ended beyond the edge pushes no longer.
+        if !down, !isOver(event) { pointer = nil; stopPushing() }
         let p = position(event)
         try? channel.send(.button, json: Button(x: p.x, y: p.y, button: event.buttonNumber, down: down, clicks: event.clickCount, modifiers: modifiers(event)))
     }
 
-    override func mouseMoved(with event: NSEvent) { move(event) }
+    /// The very edges belong to it: the pointer stops there in full screen.
+    private func isOver(_ event: NSEvent) -> Bool {
+        let at = convert(event.locationInWindow, from: nil)
+        return at.x >= bounds.minX && at.x <= bounds.maxX && at.y >= bounds.minY && at.y <= bounds.maxY
+    }
+    override func mouseMoved(with event: NSEvent) {
+        move(event)
+        // Having the keys, it hears of the pointer everywhere in the window. Only a drag pushes from outside.
+        if !isOver(event) { pointer = nil; stopPushing() }
+    }
     override func mouseDragged(with event: NSEvent) { move(event) }
     override func rightMouseDragged(with event: NSEvent) { move(event) }
     override func otherMouseDragged(with event: NSEvent) { move(event) }
@@ -146,31 +212,87 @@ final class RemoteScreenView: NSView {
     override func otherMouseDown(with event: NSEvent) { press(event, down: true) }
     override func otherMouseUp(with event: NSEvent) { press(event, down: false) }
     override func scrollWheel(with event: NSEvent) {
+        // One of a trackpad has a beginning. A wheel just turns. Also under the controls: they may close before it ends.
+        if event.phase.isEmpty && event.momentumPhase.isEmpty || !event.phase.isDisjoint(with: [.mayBegin, .began]) {
+            scrollZooms = event.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option]
+        }
+        guard cover == .none else { return }
+        if scrollZooms {
+            // It doesn't run on by itself.
+            guard event.momentumPhase.isEmpty else { return }
+            let away = event.scrollingDeltaY * (event.isDirectionInvertedFromDevice ? -1 : 1)
+            return zoom(by: ZoomSteps.factor(scrolled: away, isPrecise: event.hasPreciseScrollingDeltas), around: event)
+        }
         try? channel.send(.scroll, json: Scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, modifiers: modifiers(event)))
+    }
+
+    override func mouseExited(with event: NSEvent) { if NSEvent.pressedMouseButtons == 0 { pointer = nil; stopPushing() } }
+
+    // MARK: Zoom
+
+    /// Only here. The other computer never hears of it.
+    override func magnify(with event: NSEvent) {
+        if event.phase.contains(.began) { reached = viewport.zoom }
+        zoom(by: 1 + event.magnification, around: event)
+    }
+    /// Two fingers tapped twice.
+    override func smartMagnify(with event: NSEvent) {
+        guard cover == .none else { return }
+        zoom(to: ZoomSteps.isFit(viewport.zoom) ? 2 : 1, around: convert(event.locationInWindow, from: nil), animated: true)
+    }
+    /// From the controls, around the middle.
+    func setZoom(_ zoom: Double) { self.zoom(to: zoom, around: CGPoint(x: bounds.midX, y: bounds.midY), animated: true) }
+
+    private func zoom(by factor: Double, around event: NSEvent) {
+        guard cover == .none, factor.isFinite, factor > 0 else { return }
+        let next = max(1, min(Double(Viewport.furthest), reached * factor))
+        zoom(to: ZoomSteps.snapped(next), around: convert(event.locationInWindow, from: nil))
+        reached = next
+    }
+    private func zoom(to zoom: Double, around place: CGPoint, animated: Bool = false) {
+        reached = zoom
+        viewport.zoom(by: zoom / viewport.zoom, around: place)
+        self.place(animated: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        if cover == .none, let pointer { point(at: pointer) }
+    }
+
+    /// Near an edge the pointer pushes the picture that way, for as long as it stays there.
+    private func push() -> CGVector {
+        guard let pointer, cover == .none, !ZoomSteps.isFit(viewport.zoom), window?.isKeyWindow == true, !(controls.hasBarAbove && pointer.y < 40) else { return .zero }
+        return CGVector(dx: -EdgePush.speed(at: pointer.x, length: bounds.width), dy: -EdgePush.speed(at: pointer.y, length: bounds.height))
+    }
+    private func startPushing() {
+        guard pushing == nil, push() != .zero else { return }
+        pushing = displayLink(target: Weak(self), selector: #selector(Weak.tick))
+        pushing?.add(to: .main, forMode: .common)
+    }
+    private func stopPushing() { pushing?.invalidate(); pushing = nil }
+    fileprivate func pushOn(_ link: CADisplayLink) { pushOn(for: min(0.05, max(0, link.targetTimestamp - link.timestamp))) }
+    func pushOn(for seconds: Double) {
+        let speed = push(), before = viewport.frame.origin
+        viewport.move(by: CGVector(dx: speed.dx * seconds, dy: speed.dy * seconds))
+        // At its end, or the pointer is away from the edge.
+        guard viewport.frame.origin != before, let pointer else { return stopPushing() }
+        place()
+        // Something else is under it now. What is dragged comes along.
+        point(at: pointer)
+    }
+    /// A display link keeps its target alive.
+    private final class Weak: NSObject {
+        weak var view: RemoteScreenView?
+        init(_ view: RemoteScreenView) { self.view = view }
+        @MainActor @objc func tick(_ link: CADisplayLink) { if let view { view.pushOn(link) } else { link.invalidate() } }
     }
 
     // MARK: Keyboard
 
-    private func isDown(_ modifier: NSEvent) -> Bool { MacKeyCodes.isDown(modifier: modifier.keyCode, flags: modifier.modifierFlags.rawValue) }
-
-    private func sendKey(_ event: NSEvent) {
+    private func sendKey(_ event: NSEvent, down: Bool, isRepeat: Bool = false) {
         guard let usage = MacKeyCodes.usage(forKeyCode: event.keyCode).map({ KeySwap.isOn ? KeySwap.swap($0) : $0 }) else { return }
-        func send(_ down: Bool, isRepeat: Bool = false) {
-            try? channel.send(.key, json: Key(usage: usage, down: down, isRepeat: isRepeat, modifiers: modifiers(event)))
-        }
-        switch event.type {
-        case .keyDown: send(true, isRepeat: event.isARepeat)
-        case .keyUp: send(false)
-        case .flagsChanged where event.keyCode == MacKeyCodes.capsLock:
-            send(true); send(false)
-        case .flagsChanged:
-            send(isDown(event))
-        default: break
-        }
+        try? channel.send(.key, json: Key(usage: usage, down: down, isRepeat: isRepeat, modifiers: modifiers(event)))
     }
 
     private func releaseAll() {
-        otherKeys = []
+        gate.forget(); buttons.forget()
         try? channel.send(.releaseAll)
     }
 
@@ -191,5 +313,5 @@ final class RemoteScreenView: NSView {
 struct RemoteScreen: NSViewRepresentable {
     let session: RemoteSession, isCovered: Bool
     func makeNSView(context: Context) -> RemoteScreenView { session.screen }
-    func updateNSView(_ view: RemoteScreenView, context: Context) { view.isCovered = isCovered }
+    func updateNSView(_ view: RemoteScreenView, context: Context) { view.isAsked = isCovered }
 }

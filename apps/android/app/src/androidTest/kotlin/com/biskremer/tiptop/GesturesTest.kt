@@ -137,6 +137,18 @@ class GesturesTest {
         assertEquals(listOf("key 14 down", "key 14 up"), heard)
     }
 
+    /** Shift takes the short way, past the on-screen keyboard, and this key the long one. */
+    @Test fun aKeyKeepsItsShiftAlsoWhenThatIsUpAlready() = onScreen {
+        fun left(action: Int, state: Int) = view.key(KeyEvent(start, start, action, KeyEvent.KEYCODE_DPAD_LEFT, 0, state))
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        left(KeyEvent.ACTION_DOWN, shift); left(KeyEvent.ACTION_UP, 0)
+        assertEquals(listOf("key e1 down", "key 50 down", "key 50 up", "key e1 up"), heard)
+        heard.clear()
+        view.key(KeyEvent(start, start, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0, shift)); left(KeyEvent.ACTION_DOWN, shift); left(KeyEvent.ACTION_UP, shift)
+        view.key(KeyEvent(start, start, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0, 0))
+        assertEquals("Only once when it is really down", listOf("key e1 down", "key 50 down", "key 50 up", "key e1 up"), heard)
+    }
+
     /** On-screen keyboards keep changing the word being typed, and give text instead of keys. */
     @Test fun theKeyboardTypesInEveryLanguage() = onScreen {
         val keyboard = view.onCreateInputConnection(EditorInfo())

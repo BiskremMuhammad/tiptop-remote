@@ -100,21 +100,22 @@ class KeysTest {
         assertEquals(0, keys.modifiers)
     }
 
-    @Test fun `only shortcuts pass the on-screen keyboard, and a key goes up the way it went down`() {
+    @Test fun `only shortcuts and Shift pass the on-screen keyboard, and a key goes up the way it went down`() {
         val (alt, shift, letter) = listOf(KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_E)
         val (withAlt, withShift) = listOf(KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
         val shortcuts = ShortcutKeys { altIsCommand }
         // Plain typing, large letters and AltGr.
         val altGr = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
-        for ((code, state) in listOf(letter to 0, shift to withShift, letter to withShift, KeyEvent.KEYCODE_ALT_RIGHT to altGr, letter to altGr, KeyEvent.KEYCODE_BACK to 0)) {
+        for ((code, state) in listOf(letter to 0, letter to withShift, KeyEvent.KEYCODE_ALT_RIGHT to altGr, letter to altGr, KeyEvent.KEYCODE_BACK to 0)) {
             assertFalse(shortcuts.has(code, true, state)); assertFalse(shortcuts.has(code, false, state))
         }
         // Alt first: all of it. Up in any order.
         assertTrue(shortcuts.has(alt, true, withAlt)); assertTrue(shortcuts.has(shift, true, withAlt or withShift)); assertTrue(shortcuts.has(letter, true, withAlt or withShift))
         assertTrue(shortcuts.has(alt, false, withShift)); assertTrue(shortcuts.has(letter, false, withShift)); assertTrue(shortcuts.has(shift, false, 0))
-        // Shift first: that one was plain when it went down.
-        assertFalse(shortcuts.has(shift, true, withShift)); assertTrue(shortcuts.has(alt, true, withAlt or withShift)); assertTrue(shortcuts.has(letter, true, withAlt or withShift))
-        assertTrue(shortcuts.has(letter, false, withAlt or withShift)); assertTrue(shortcuts.has(alt, false, withShift)); assertFalse(shortcuts.has(shift, false, 0))
+        // Shift first, also around a letter that is typed.
+        assertTrue(shortcuts.has(shift, true, withShift)); assertFalse(shortcuts.has(letter, true, withShift)); assertFalse(shortcuts.has(letter, false, withShift))
+        assertTrue(shortcuts.has(alt, true, withAlt or withShift)); assertTrue(shortcuts.has(letter, true, withAlt or withShift))
+        assertTrue(shortcuts.has(letter, false, withAlt or withShift)); assertTrue(shortcuts.has(alt, false, withShift)); assertTrue(shortcuts.has(shift, false, 0))
         // Without a word about what else is down.
         for (code in listOf(alt, shift, letter)) assertTrue(shortcuts.has(code, true, 0))
         for (code in listOf(alt, shift, letter)) assertTrue(shortcuts.has(code, false, 0))
@@ -124,6 +125,54 @@ class KeysTest {
         assertFalse(shortcuts.has(letter, true, 0))
         altIsCommand = true
         assertTrue(shortcuts.has(KeyEvent.KEYCODE_ALT_RIGHT, true, altGr)); assertTrue(shortcuts.has(letter, true, altGr))
+    }
+
+    @Test fun `Shift stays down while the on-screen keyboard types with it`() {
+        keys.press(Usages.SHIFT, false, false)
+        keys.type("H"); keys.tap(Usages.RETURN, shift = true)
+        sent("e1+1", "“H”", "28+1", "28-1")
+        keys.release(Usages.SHIFT)
+        sent("e1-0")
+    }
+
+    @Test fun `an accent is put on its own letter, and nothing before it is touched`() {
+        val erase = arrayOf("2a+0", "2a-0")
+        for ((accent, letter) in listOf("´" to "é", "ˆ" to "ê", "¨" to "ë", "\"" to "ë", "`" to "è", "¨" to "Ë")) {
+            keys.replace("", accent); keys.replace(accent, letter)
+            sent("“$accent”", *erase, "“$letter”")
+        }
+        // Nothing of its own: nothing to take back.
+        keys.replace("", ""); keys.replace("", "é"); keys.erase(0)
+        sent("“é”")
+        // Shift is held for the letter: up around the correction, and then down again.
+        for (shift in listOf(Usages.SHIFT, 0xE5)) {
+            val name = shift.toString(16)
+            keys.press(shift, false, false); keys.replace("", "¨"); keys.replace("¨", "Ë"); keys.release(shift)
+            sent("$name+1", "“¨”", "$name-0", *erase, "$name+1", "“Ë”", "$name-0")
+        }
+        assertEquals(0, keys.modifiers)
+    }
+
+    /** Whatever a keyboard makes of a word: what is on the other computer is the new word, and what stood before it still stands. */
+    @Test fun `a correction never takes back more than its own`() {
+        val random = kotlin.random.Random(1)
+        val letters = "abë´¨اأ🙂 ".codePoints().toArray()
+        fun word() = buildString { repeat(random.nextInt(6)) { appendCodePoint(letters[random.nextInt(letters.size)]) } }
+        repeat(5000) {
+            if (random.nextBoolean()) keys.press(Usages.SHIFT, false, false)
+            val before = "before "
+            val there = mutableListOf(*before.map(Char::toString).toTypedArray())
+            val (old, new) = word() to word()
+            keys.replace("", old); keys.replace(old, new)
+            for (one in sent) when {
+                one.startsWith("“") -> one.drop(1).dropLast(1).codePoints().forEach { there += String(Character.toChars(it)) }
+                one.startsWith("2a+") -> { assertEquals("Without Shift", "2a+0", one); there.removeAt(there.lastIndex); assertTrue("Something before it is gone", there.size >= before.length) }
+                one.startsWith("2c+") -> there += " "
+            }
+            assertEquals(before + new, there.joinToString(""))
+            keys.release(Usages.SHIFT); sent.clear()
+            assertEquals(0, keys.modifiers)
+        }
     }
 
     @Test fun `caps lock counts`() { keys.press(0x04, false, capsLock = true); sent("4+16") }
