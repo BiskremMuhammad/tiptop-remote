@@ -18,10 +18,10 @@ use windows::Win32::{
 };
 
 use super::{
-    capture::{Capture, main_screen},
+    capture::main_screen,
     discovery::Announcement,
+    displays::{Captures, Card, seen, text},
     encode::{ScreenEncoder, Screenshot, can_make},
-    gpu::Gpu,
     input::{Injector, wake_screen},
     start_media,
     steps::{self, answer, step},
@@ -29,7 +29,7 @@ use super::{
 };
 use crate::{
     Error, FileTransfers, H264, HEVC, HostPlatform, HostSession, Hosting, PairingAnswer, Peer,
-    PlatformError, Sender, VideoSender, bindings::Tiptop,
+    PlatformError, Screens, Seen, Sender, VideoSender, bindings::Tiptop,
 };
 
 #[uniffi::export(foreign)]
@@ -224,19 +224,21 @@ impl HostPlatform for Pc {
         wake_screen();
         let (sender, is_over) = (session.sender(), session.is_over());
         let starting = tokio::task::spawn_blocking(move || start_screen(sender, is_over));
-        let (video, capture) = match timeout_at(session.first_picture_until(), starting).await {
-            Ok(Ok(Ok(started))) => started,
-            failed => {
-                step(&match failed {
-                    Ok(Ok(Err(error))) => format!("FAILED to start: {}", number(&*error)),
-                    Ok(_) => "FAILED to start: it broke off".into(),
-                    // It can't be stopped. When it goes on, it sees that the session is over.
-                    Err(_) => "FAILED to start: it takes too long".into(),
-                });
-                return session.sender().no_picture();
-            }
-        };
+        let (video, screens, captures) =
+            match timeout_at(session.first_picture_until(), starting).await {
+                Ok(Ok(Ok(started))) => started,
+                failed => {
+                    step(&match failed {
+                        Ok(Ok(Err(error))) => format!("FAILED to start: {}", number(&*error)),
+                        Ok(_) => "FAILED to start: it broke off".into(),
+                        // It can't be stopped. When it goes on, it sees that the session is over.
+                        Err(_) => "FAILED to start: it takes too long".into(),
+                    });
+                    return session.sender().no_picture();
+                }
+            };
         session.files = self.start_files(session.sender());
+        session.screens = Some(screens);
         let events = self.events.clone();
         let mut input = Injector::new(move |text| {
             let _ = events.clipboard(text);
@@ -249,7 +251,7 @@ impl HostPlatform for Pc {
             video.stage()
         ));
         // Waits for its thread.
-        let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
+        let _ = tokio::task::spawn_blocking(move || drop(captures)).await;
     }
 }
 
@@ -289,7 +291,7 @@ fn kind(error: &Error) -> String {
         .collect()
 }
 
-type Started = (Arc<VideoSender<Screenshot>>, Capture);
+type Started = (Arc<VideoSender<Screenshot>>, Arc<Screens>, Captures);
 
 fn start_screen(
     sender: Sender,
@@ -299,33 +301,46 @@ fn start_screen(
     start_media()?;
     step("looks for the screen");
     // Some screens aren't there at all while they are off, and take some seconds to come back.
-    let (gpu, output) = keep_trying(SCREEN_COMES, &is_over, || {
+    let (card, place) = keep_trying(SCREEN_COMES, &is_over, || {
         let (adapter, output) = main_screen()?;
-        let gpu = Gpu::new(Some(&windows::core::Interface::cast(&adapter)?))?;
-        let (card, place) = unsafe { (adapter.GetDesc1()?, output.GetDesc()?) };
-        let (name, place) = (&card.Description, place.DesktopCoordinates);
-        let end = name.iter().position(|letter| *letter == 0);
+        let card = Card::new(&adapter)?;
+        let (about, place) = unsafe { (adapter.GetDesc1()?, output.GetDesc()?) };
+        let screen = place.DesktopCoordinates;
         step(&format!(
             "{}x{} on {}, video on the card: {}",
-            place.right - place.left,
-            place.bottom - place.top,
-            String::from_utf16_lossy(&name[..end.unwrap_or(name.len())]),
-            gpu.manager.is_some()
+            screen.right - screen.left,
+            screen.bottom - screen.top,
+            text(&about.Description),
+            card.gpu().manager.is_some()
         ));
-        windows::core::Result::Ok((Arc::new(gpu), output))
+        windows::core::Result::Ok((card, place))
     })?;
     // Every viewer can show both, or asks for the other one.
     let codec = if can_make(HEVC) { HEVC } else { H264 };
     step(&format!("chose {codec}"));
-    let encoder = ScreenEncoder::new(gpu.clone(), codec);
-    let video = Arc::new(VideoSender::start(encoder, sender)?);
-    // Not even one picture for a device that was removed meanwhile.
+    // Not even one picture for a device that was removed meanwhile, and no list either.
     if is_over() {
         return Err("It ended before the screen was there".into());
     }
-    let newest = video.clone();
-    let capture = Capture::start(gpu, output, move |picture| newest.submit(picture))?;
-    Ok((video, capture))
+    let (name, mut all) = (text(&place.DeviceName), seen());
+    if all.is_empty() {
+        let at = place.DesktopCoordinates;
+        all.push(Seen {
+            key: None,
+            handle: name.clone(),
+            x: at.left,
+            y: at.top,
+            width: at.right.abs_diff(at.left),
+            height: at.bottom.abs_diff(at.top),
+        });
+    }
+    step(&format!("{} displays", all.len()));
+    // Before the first picture.
+    let screens = Screens::begin(&sender, all, &name);
+    let encoder = ScreenEncoder::new(card.gpu(), codec);
+    let video = Arc::new(VideoSender::start(encoder, sender)?);
+    let captures = Captures::start(screens.clone(), video.clone(), card)?;
+    Ok((video, screens, captures))
 }
 
 /// A sleeping PC can't be opened. Only keeps things on: see `wake_screen`.
