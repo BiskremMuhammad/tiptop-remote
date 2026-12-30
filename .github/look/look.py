@@ -1,6 +1,6 @@
 """Looks from outside whether releases go as they should, and tells the owner in an issue when they don't. See look.yml.
 
-It only reads what is public, and can write nothing but issues in this repo. It says each thing once, reminds after a day, and closes its issue by itself when all is well again.
+It only reads what is public, and can write nothing but issues in this repo. It says each thing once, reminds once a day, and closes its issue by itself when all is well again.
 What is watched stands in watch.json, next to this file:
   mac      the file with the SHA-256 of the Mac apps that /mac may give out
   builds   the workflow that has to run for each new commit on main, or nothing
@@ -9,6 +9,7 @@ What is watched stands in watch.json, next to this file:
 """
 import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
+from html.parser import HTMLParser
 from pathlib import Path
 
 GITHUB = os.environ.get("GITHUB_API_URL", "https://api.github.com")
@@ -54,12 +55,13 @@ def pages(path):
 
 at = lambda text: datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 name = lambda login: urllib.parse.quote(login, safe="")
+SITE = os.environ.get("SITE", "https://tiptop.biskremer.com")
 wrong = {}   # what is wrong now: the title, and what to do
 
 
 def the_mac_file():
     allowed = {line.split()[0] for line in Path(watch["mac"]).read_text().splitlines() if line.strip()}
-    code, head, _ = ask(os.environ.get("MAC", "https://tiptop.biskremer.com/mac"), method="HEAD")
+    code, head, _ = ask(f"{SITE}/mac", method="HEAD")
     to = head.get("Location", "")
     # Only the address, not the file: 24 downloads a day would spoil the count of the real ones. GitHub itself says the sum of each file it holds.
     there = re.fullmatch(rf"https://github\.com/{re.escape(REPO)}/releases/download/([^/?#]+)/([^/?#]+\.dmg)", to)
@@ -73,6 +75,33 @@ def the_mac_file():
         "If not, take the button off the website until it is clear where the file comes from.")
 
 
+class Links(HTMLParser):
+    def __init__(self, text):
+        super().__init__()
+        self.to = []
+        self.feed(text)
+
+    def handle_starttag(self, tag, attributes):
+        self.to += [value or "" for key, value in attributes if tag in ("a", "area", "form", "base") and key in ("href", "action")]
+
+
+def the_front_page():
+    """The Mac's button leads to /mac, and every other link to a page of ours, to our source or to a store."""
+    code, _, data = ask(f"{SITE}/")
+    if code != 200: raise ValueError(f"the website answers {code}")
+    to = set(Links(data.decode()).to)
+    elsewhere = re.compile(rf"https://(github\.com/{re.escape(REPO)}|apps\.apple\.com/.*|play\.google\.com/.*|apps\.microsoft\.com/.*|wa\.me/.*)|mailto:.*|#.*")
+    strange = set() if "/mac" in to else {"nothing leads to /mac"}
+    for link in to:
+        if re.fullmatch(r"/([\w-]+)?", link):
+            # A page of ours that leads somewhere else is like a link to there. A missing one is another matter.
+            if link != "/mac" and ask(SITE + link, method="HEAD")[0] in (301, 302, 303, 307, 308): strange.add(link)
+        elif not elsewhere.fullmatch(link): strange.add(link)
+    if strange:
+        wrong["The website has an unexpected link"] = (f"On the front page: `{', '.join(sorted(strange))[:300].replace('`', '')}`. If it is meant to be there, it is missing in `.github/look/look.py`. "
+            "If not, put the last version of the website back.")
+
+
 def the_builds(head):
     if now - at(head["commit"]["committer"]["date"]) < 3 * HOUR: return
     runs = github(f"repos/{REPO}/actions/workflows/{watch['builds']}/runs?head_sha={head['sha']}&event=push&branch=main&per_page=1")
@@ -83,6 +112,11 @@ def the_builds(head):
         if any(job["name"] == "proof" and job["conclusion"] == "success" for job in jobs): return
         why = "didn't finish it. An agent has to look at that run, and start it again if GitHub only had no machine."
     wrong["No version was built"] = f"The newest commit on main is older than three hours and `{watch['builds']}` {why}"
+
+
+def is_stop(issue):
+    """The same rule as in the signer: "Stop" is the whole first word, and it is no pull request."""
+    return "pull_request" not in issue and re.match(r"\s*stop\b", issue["title"], re.I) is not None
 
 
 def is_lifted(stop, repo):
@@ -100,7 +134,7 @@ def the_signer(head):
 
     stops = []
     for one in signer["stoppers"]:
-        stops += [(one["repo"], stop) for stop in pages(f"repos/{one['repo']}/issues?creator={name(one['login'])}&state=all") if stop["user"]["login"] == one["login"] and stop["title"].lower().startswith("stop") and "pull_request" not in stop]
+        stops += [(one["repo"], stop) for stop in pages(f"repos/{one['repo']}/issues?creator={name(one['login'])}&state=all") if stop["user"]["login"] == one["login"] and is_stop(stop)]
     stops = [(repo, stop) for repo, stop in stops if not is_lifted(stop, repo)]
     for repo, stop in stops:
         which, why = f"{repo}#{stop['number']}", None
@@ -130,8 +164,13 @@ def tell(failed):
     for title, what in wrong.items():
         print("WRONG", title)
         same = [one for one in ours if one["title"] == title]
+        # While it stands open, once a day: a message that only stays silent could have been opened again by somebody.
+        if there := next((one for one in same if one["state"] == "open"), None):
+            said = [at(one["created_at"]) for one in pages(f"repos/{REPO}/issues/{there['number']}/comments") if one["user"]["login"] == BOT and one["user"]["type"] == "Bot"]
+            if now - max([at(there["created_at"]), *said]) > DAY - 10 * MINUTE: github(f"repos/{REPO}/issues/{there['number']}/comments", {"body": f"@{OWNER} It is still so."})
+            continue
         # One that a person closed is told again after a day, if it is still so. One that this closed was over.
-        if any(one["state"] == "open" or one["state_reason"] != "not_planned" and now - at(one["closed_at"]) < DAY for one in same): continue
+        if any(one["state_reason"] != "not_planned" and now - at(one["closed_at"]) < DAY for one in same): continue
         github(f"repos/{REPO}/issues", {"title": title, "body": f"@{OWNER} {what}{mark}"})
     # A look that didn't work says nothing about whether it is over.
     for one in ours:
@@ -141,7 +180,7 @@ def tell(failed):
 
 
 failed, head = [], None
-for what, look in {"mac": lambda: the_mac_file(), "builds": lambda: the_builds(head), "signer": lambda: the_signer(head)}.items():
+for what, look in {"mac": lambda: (the_mac_file(), the_front_page()), "builds": lambda: the_builds(head), "signer": lambda: the_signer(head)}.items():
     if not watch.get(what): print(what, "isn't watched yet"); continue
     try:
         head = head or github(f"repos/{REPO}/commits/main")

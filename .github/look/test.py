@@ -24,6 +24,8 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         path, query = unquote(url.path), {key: one[0] for key, one in parse_qs(url.query).items()}
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or "null")
         if path in world.get("down", []): return self.give(502, {})
+        if path == "/": return self.give(200, world["page"].encode())
+        if path in ("/privacy", "/win"): return self.give(307 if path == "/win" else 200, {}, Location="https://example.com/x")
         if path == "/mac": return self.give(307, {}, Location=world["mac"])
         # The login goes to GitHub's interface and nowhere else.
         if path.endswith(".xml"): return self.give(500 if self.headers.get("Authorization") else 200 if world["list"] else 404, world["list"].encode())
@@ -36,6 +38,9 @@ class GitHub(http.server.BaseHTTPRequestHandler):
             return self.give(200, {})
         if m := re.fullmatch(r"/repos/(we/\w+)/issues", path):
             return self.give(200, [one for one in world["issues"] if one["repo"] == m[1] and one["user"]["login"] == query["creator"]][(int(query["page"]) - 1) * 100:int(query["page"]) * 100])
+        if (m := re.fullmatch(r"/repos/we/app/issues/(\d+)/comments", path)) and self.command == "POST":
+            world["comments"].setdefault(int(m[1]), []).append({"user": {"id": 1, "login": "github-actions[bot]", "type": "Bot"}, "created_at": stamp(), "updated_at": stamp(), **body})
+            return self.give(201, {})
         if m := re.fullmatch(r"/repos/(we/\w+)/issues/(\d+)/comments", path): return self.give(200, world["comments"].get(int(m[2]), []))
         if m := re.fullmatch(r"/repos/(we/\w+)/releases/tags/(.+)", path): return self.give(200, world["releases"][m[2]]) if m[2] in world["releases"] else self.give(404, {})
         if path == "/repos/we/app/commits/main": return self.give(200, {"sha": "a" * 40, "commit": {"committer": {"date": stamp(world["merged"])}}})
@@ -56,10 +61,13 @@ home = f"http://127.0.0.1:{server.server_port}"
 MAC, FILE, SILENT, BUILD = "The download for the Mac isn't the expected one", "https://github.com/we/app/releases/download/", "The signer is silent", "No version was built"
 
 
+PAGE, LINK = '<a href="/mac">Mac</a><a href="/privacy">x</a><a href="https://github.com/we/app">x</a><a href="https://apps.microsoft.com/detail/x">x</a>', "The website has an unexpected link"
+
+
 def fresh(**more):
     """All is well."""
     world.clear()
-    world.update(mac=FILE + "mac%2Fv2/New.dmg", list=f'<enclosure url="{FILE}mac%2Fv2/New.zip"', merged=1, runs=1, proof="success", comments={}, issues=[], releases={"mac/v2": {"published_at": stamp(48), "assets": [{"name": "New.dmg", "digest": "sha256:b2"}]}})
+    world.update(mac=FILE + "mac%2Fv2/New.dmg", list=f'<enclosure url="{FILE}mac%2Fv2/New.zip"', page=PAGE, merged=1, runs=1, proof="success", comments={}, issues=[], releases={"mac/v2": {"published_at": stamp(48), "assets": [{"name": "New.dmg", "digest": "sha256:b2"}]}})
     alive()
     world.update(more)
 
@@ -74,7 +82,7 @@ def issue(number, title, by, hours=0, repo="we/updates", **more):
 
 
 def look():
-    return subprocess.run([sys.executable, here / "look.py"], capture_output=True, text=True, env={"PATH": os.environ["PATH"], "GH_TOKEN": "throwaway", "GITHUB_API_URL": home, "MAC": f"{home}/mac", "WATCH": str(work / "watch.json"),
+    return subprocess.run([sys.executable, here / "look.py"], capture_output=True, text=True, env={"PATH": os.environ["PATH"], "GH_TOKEN": "throwaway", "GITHUB_API_URL": home, "SITE": home, "WATCH": str(work / "watch.json"),
         "GITHUB_REPOSITORY": "we/app", "GITHUB_REPOSITORY_OWNER": "owner", "GITHUB_REPOSITORY_OWNER_ID": "7"})
 
 
@@ -96,12 +104,23 @@ STOP, AGENTS = "The stop we/updates#50 isn't carried out", "The stop we/app#50 i
 fresh(); tries("all is well")
 fresh(mac="https://example.com/New.dmg"); tries("the Mac file comes from elsewhere", MAC)
 tries("it is said once", MAC)
+reminders = lambda: sum("still so" in one["body"] for some in world["comments"].values() for one in some)
+def reminded(what, times): global bad; bad += reminders() != times; print("ok    " if reminders() == times else "FAILED", what)
+reminded("and not again within the day", 0)
+world["issues"][-1]["created_at"] = stamp(25); look(); look(); reminded("open for a day: one reminder", 1)
+world["comments"][world["issues"][-1]["number"]][0]["created_at"] = stamp(25); look(); reminded("and one more the next day", 2)
 world["issues"][-1].update(state="closed", state_reason="completed", closed_at=stamp(2)); tries("a person closed it: a day of silence")
 world["issues"][-1]["closed_at"] = stamp(25); tries("then once more", MAC)
 world["mac"] = FILE + "mac%2Fv2/New.dmg"; tries("all right again: it closes its issue")
 world["mac"] = "https://example.com/New.dmg"; tries("and tells at once when it comes back", MAC)
 fresh(mac="https://example.com/x"); issue(60, MAC, "somebody", repo="we/app"); tries("somebody else's issue with the same words doesn't keep it silent", MAC)
 fresh(); world["releases"]["mac/v2"]["assets"][0]["digest"] = "sha256:c3"; tries("another file under the same name", MAC)
+fresh(page=PAGE.replace("/mac", "https://example.com/New.dmg")); tries("the button leads elsewhere", LINK)
+fresh(page=PAGE + '<A HREF="//example.com/x">x</A>'); tries("a link without https", LINK)
+fresh(page=PAGE + '<a href="/win">x</a>'); tries("a page of ours that leads elsewhere", LINK)
+fresh(page=PAGE + '<a href="https://github.com/we/app.evil/x">x</a>'); tries("somebody else's source", LINK)
+fresh(page=PAGE + '<base href="https://example.com/">'); tries("all links moved elsewhere", LINK)
+fresh(down=["/"]); tries("no front page: red, and no issue", red=True)
 fresh(down=["/mac"]); tries("the website doesn't answer: red, and no issue", red=True)
 fresh(mac="https://example.com/x"); look(); world.update(mac=FILE + "mac%2Fv2/New.dmg", down=["/repos/we/app/commits/main"]); tries("while it can't look at all, it closes nothing", MAC, red=True)
 fresh(runs=0); tries("just merged, not built yet")
@@ -122,7 +141,10 @@ world["list"] = ""; tries("no list at all is as good as stopped")
 fresh(list='<enclosure url="https://example.com/New.zip"'); stop(); alive(stops=["we/updates#50"]); tries("a list names a file from elsewhere", STOP)
 fresh(); stop("we/app", "agents[bot]"); tries("the agents' stop", AGENTS)
 fresh(); stop(by="somebody"); tries("somebody else's stop is none")
-fresh(); stop(title="Stopping by"); says("go on"); tries("the owner lifted it")
+fresh(); stop(title="Stopped working"); tries("words that only begin like it are none")
+fresh(); stop(title="Stop asking twice"); world["issues"][-1]["pull_request"] = {"url": "x"}; tries("nor is a pull request")
+fresh(); stop(title="stop: bad version"); tries("but this is one", STOP)
+fresh(); stop(); says("go on"); tries("the owner lifted it")
 says("go on", by=8); tries("another can't", STOP)
 fresh(); stop(); says("go on", edited=True); tries("nor an edited word", STOP)
 fresh(); stop(); says("go on", performed_via_github_app={"id": 1}); tries("nor one through an app", STOP)
