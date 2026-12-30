@@ -8,14 +8,23 @@ import java.text.BreakIterator
 /**
  * What the on-screen keyboard talks to. There is no text here: letters go straight to the other computer. Keyboards that keep changing
  * the word being typed are followed by taking back what is different. `hadShift`: whether a key of a connected keyboard was pressed with Shift, if it is one.
+ * `send`: false when nothing of it arrived. `anew`: the keyboard shall forget the word it is putting together.
  */
-class Typing(view: View, private val hadShift: (KeyEvent) -> Boolean?, private val send: ((KeySender) -> Unit) -> Unit) : BaseInputConnection(view, false) {
+class Typing(view: View, private val hadShift: (KeyEvent) -> Boolean?, private val anew: () -> Unit, private val send: ((KeySender) -> Unit) -> Boolean) : BaseInputConnection(view, false) {
     private var composing = ""
 
     private fun become(text: String) {
         val old = composing
         composing = text
-        send { it.replace(old, text) }
+        // Nothing of the word is over there. To take it back later would delete something else.
+        if (!send { it.replace(old, text) }) forget()
+    }
+
+    /** What is typed next goes somewhere else: nothing from before may be taken back there. */
+    fun forget() {
+        if (composing.isEmpty()) return
+        composing = ""
+        anew()
     }
 
     override fun commitText(text: CharSequence, cursor: Int): Boolean { become(text.toString()); composing = ""; return true }

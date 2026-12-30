@@ -499,6 +499,8 @@ pub trait ScreenEvents: Send + Sync {
     fn failed(&self, why: String) -> Result<(), PlatformError>;
     /// Somebody pressed Ctrl+Alt+Shift+T. Nothing is held at the other computer any more. All typing on this PC waits for the answer.
     fn controls(&self) -> Result<(), PlatformError>;
+    /// Somebody typed before the first click on the display that they see now. It went nowhere, see `Session::typing_waits`.
+    fn typed_in_vain(&self) -> Result<(), PlatformError>;
     /// The key for shortcuts is held, and this one was pressed: one of 1 to 9, or D, S, G, F, M, C, L. While the list shows, it stays until
     /// `close_list`.
     fn shortcut(&self, key: u8) -> Result<(), PlatformError>;
@@ -555,7 +557,14 @@ impl RemoteScreen {
             window as isize,
             alt_is_command,
             move |pressed| match pressed {
-                Pressed::Key(key) => typed.key(key.usage, key.down, key.is_repeat, key.modifiers),
+                Pressed::Key(key) => {
+                    // Shift, Ctrl, Alt and the Windows key alone type nothing.
+                    let types = key.down && !key.is_repeat && !(0xE0..=0xE7).contains(&key.usage);
+                    if types && typed.typing_waits() {
+                        let _ = asked.typed_in_vain();
+                    }
+                    typed.key(key.usage, key.down, key.is_repeat, key.modifiers);
+                }
                 Pressed::LostTrack => typed.release_all(),
                 Pressed::Controls => {
                     let _ = asked.controls();
@@ -643,6 +652,16 @@ impl RemoteScreen {
     pub fn release_all(&self) {
         KeyboardHook::forget_held();
         self.session.release_all();
+    }
+
+    /// Another display is asked for: nothing may stay pressed there. Whoever still holds the key for shortcuts can go on with it.
+    pub fn let_go(&self) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::let_go();
+        } else {
+            self.session.release_all();
+        }
     }
 
     /// Off while the app asks something over the screen, so that it can be answered with the keyboard. Keys are Windows' own then, and

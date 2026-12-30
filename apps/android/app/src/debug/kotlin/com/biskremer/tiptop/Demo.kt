@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `first` | `welcome`: the first start is still to come, with `demo empty` and `account signin`. Without it the demo is past it |
  * | `files` | `1`: a file was copied on the pretend computer |
+ * | `displays` | how many an open computer has, up to 4. The fourth can't be shown. `change`: how many milliseconds until another one is there |
  * | `lock` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nolock`, or `real` to ask the system |
  * | `time` | `1`: measures how long lighting the screens takes for one turn. `adb logcat -s tiptop-time` shows it |
  * | `pictures` | `1`, with `demo`: screenshots work everywhere. Never with `computer`: what that one shows is no pretend picture |
@@ -107,6 +108,8 @@ object Demo {
     fun show(model: AppModel, intent: Intent) {
         DemoComputer.copiesFiles = intent.hasExtra("files")
         DemoComputer.isSlow = intent.hasExtra("slow")
+        DemoComputer.displays = intent.getStringExtra("displays")?.toInt()?.coerceIn(1, 4) ?: 1
+        DemoComputer.displayDelay = intent.getStringExtra("change")?.toLong() ?: 400
         val computer = intent.getStringExtra("computer")
         // Said every time, so that nothing stays on from the start before. The app may also run already, with real computers.
         val isPretend = isAsked(intent) && computer == null && made?.get() === model

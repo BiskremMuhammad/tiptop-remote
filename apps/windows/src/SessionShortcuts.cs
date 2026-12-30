@@ -36,7 +36,7 @@ sealed partial class SessionView
         CloseTips(seen: true);
         pressed.Clear();
         ForgetFingers();
-        list = new(Lines(), window.UsesFingers, HideList, ByKey) { Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0) };
+        list = new(Lines(), session.Displays, window.UsesFingers, HideList, ByKey) { Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0) };
         Children.Add(list);
         Motion.To(list, "Opacity", 1, Motion.Quick, start: 0);
         PlaceArrow();
@@ -51,6 +51,7 @@ sealed partial class SessionView
         session.HasList = false;
         PlaceArrow();
         ShowBar();
+        Arrive();
     }
 
     /// Only what works here and now.
@@ -58,12 +59,12 @@ sealed partial class SessionView
     {
         (char Key, string Words)[] all =
         [
-            ('S', "Send files"), ('G', "Get files"), ('F', window.IsFull ? "Exit full screen" : "Full screen"), ('M', "Touch or mouse"), ('C', "Controls"), ('L', "Leave"),
+            ('D', "Next display"), ('S', "Send files"), ('G', "Get files"), ('F', window.IsFull ? "Exit full screen" : "Full screen"), ('M', "Touch or mouse"), ('C', "Controls"), ('L', "Leave"),
         ];
         return all.Where(line => Can(line.Key));
     }
 
-    bool Can(char key) => key switch { 'S' => !session.Files.IsSending, 'G' => !session.Files.IsGetting, 'M' => HasTouch, 'F' or 'C' or 'L' => true, _ => false };
+    bool Can(char key) => key switch { >= '1' and <= '9' => HasDisplay(key - '0'), 'D' => HasDisplays, 'S' => !session.Files.IsSending, 'G' => !session.Files.IsGetting, 'M' => HasTouch, 'F' or 'C' or 'L' => true, _ => false };
 
     /// Each does what its button does. One that has nothing to do now leaves everything as it is.
     void ByKey(char key)
@@ -75,6 +76,8 @@ sealed partial class SessionView
         CloseTips(seen: true);
         switch (key)
         {
+            case >= '1' and <= '9': ShowDisplay(key - '0'); break;
+            case 'D': NextDisplay(); break;
             case 'S': Choose(); break;
             case 'G': CloseControls(); session.Files.Get(); break;
             case 'F': window.ToggleFullScreen(); break;
@@ -93,10 +96,11 @@ sealed partial class SessionView
     {
         var own = OwnKeyName;
         string Hint(string words, char key) => own == null ? words : $"{words}, {own} + {key}";
+        ToolTipService.SetToolTip(next, Hint("Next display", 'D'));
         ToolTipService.SetToolTip(tune, Hint("Controls", 'C'));
         ToolTipService.SetToolTip(full, own == null ? null : Hint((string)full.Content, 'F'));
         ToolTipService.SetToolTip(leave, own == null ? null : Hint("Leave", 'L'));
-        if (round != null) ToolTipService.SetToolTip(round, Hint("Controls", 'C'));
+        round?.Hint(Hint("Controls", 'C'), Hint("Next display", 'D'));
     }
 }
 
@@ -105,9 +109,11 @@ sealed partial class ShortcutList : Grid
 {
     const double Around = 16;
 
-    public ShortcutList(IEnumerable<(char Key, string Words)> lines, bool byFinger, Action close, Action<char> pressed)
+    /// Above the lines are the displays, as in Controls: their numbers are keys too.
+    public ShortcutList(IEnumerable<(char Key, string Words)> lines, SeenDisplays displays, bool byFinger, Action close, Action<char> pressed)
     {
         var all = lines.ToArray();
+        var wide = byFinger ? 320.0 : 300.0;
         var rows = new StackPanel();
         foreach (var (key, words) in all)
         {
@@ -129,14 +135,15 @@ sealed partial class ShortcutList : Grid
             Ui.Sinks(row);
             rows.Children.Add(row);
         }
-        var scroll = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
+        var picker = new DisplayPicker(displays, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 16));
+        var scroll = new ScrollViewer { Content = Ui.Column(0, picker, rows), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
         var card = new Border
         {
             Background = Theme.Panel, BorderBrush = Theme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Theme.Corner.Card),
             Padding = new Thickness(Around), Child = Ui.Fades(scroll),
         };
         var place = Ui.Lift(card).With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center);
-        place.Width = byFinger ? 320 : 300;
+        place.Width = wide;
         SizeChanged += (_, e) => card.MaxHeight = Math.Max(e.NewSize.Height - 2 * Around, 160);
 
         var beside = new Border { Background = Theme.Clear };

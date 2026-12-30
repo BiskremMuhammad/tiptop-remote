@@ -1,8 +1,9 @@
 //! Three computers that don't exist, for looking at every screen of the app on one PC, and for its tests.
 
 use std::{
+    collections::{HashMap, hash_map::Entry},
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
     time::Duration,
 };
 
@@ -18,7 +19,8 @@ use super::{
 };
 use crate::{
     Error, FileTransfers, HostAuthenticator, HostPrompts, HostSession, HostSystem, OPEN_TIMEOUT,
-    Opened, PairingAnswer, PeerStore, PinStore, PlatformError, SignReason, SigningKey, VideoSender,
+    Opened, PairingAnswer, PeerStore, PinStore, PlatformError, Screens, Seen, SignReason,
+    SigningKey, VideoSender,
     bindings::{Tiptop, runtime},
     message::{Button, Key, Pointer, Scroll, modifier},
     peers::Storage,
@@ -110,7 +112,6 @@ impl Demo {
 
 /// Slow warm bands, enough to see that the picture is alive.
 async fn show_bands(opened: Opened) -> windows::core::Result<()> {
-    const SIZE: (u32, u32) = (1600, 1000);
     start_media()?;
     let mut session = HostSession::new(opened);
     let _ = std::fs::create_dir_all(there());
@@ -120,6 +121,9 @@ async fn show_bands(opened: Opened) -> windows::core::Result<()> {
         *open = Arc::downgrade(files);
     }
     let gpu = Arc::new(Gpu::new(None)?);
+    let (mut now, _) = desk().clone();
+    let screens = Screens::begin(&session.sender(), seen(&now), "1");
+    session.screens = Some(screens.clone());
     let encoder = ScreenEncoder::new(gpu.clone(), "h264");
     let Ok(video) = VideoSender::start(encoder, session.sender()) else {
         return Ok(());
@@ -127,29 +131,62 @@ async fn show_bands(opened: Opened) -> windows::core::Result<()> {
     let video = Arc::new(video);
     let weak = Arc::downgrade(&video);
     let painter = std::thread::spawn(move || -> windows::core::Result<()> {
-        let pool = Arc::default();
-        let screen = gpu.texture(SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)?;
+        // Each display has its own size.
+        let mut painted = HashMap::new();
         let mut time = 0.0f32;
         while let Some(video) = weak.upgrade() {
-            let pixels: Vec<u32> = (0..SIZE.1)
-                .flat_map(|y| {
-                    let wave = 0.5 + 0.5 * (y as f32 / 160.0 + time).sin();
-                    let part = |base: f32, more: f32| (base + more * wave) as u32;
-                    let colour = part(40.0, 130.0) << 16 | part(24.0, 70.0) << 8 | part(18.0, 40.0);
-                    std::iter::repeat_n(colour | 0xFF00_0000, SIZE.0 as usize)
-                })
-                .collect();
-            unsafe {
-                gpu.context.UpdateSubresource(
-                    &screen,
-                    0,
-                    None,
-                    pixels.as_ptr().cast(),
-                    SIZE.0 * 4,
-                    0,
-                )
+            let (on, asleep) = desk().clone();
+            if on != now {
+                screens.see(seen(&on));
+                now = on;
+            }
+            let Some(wanted) = screens.wanted(Duration::ZERO) else {
+                break;
             };
-            video.submit(copy(&gpu, &screen, &pool)?);
+            for wanted in &wanted {
+                let number: u32 = wanted.handle.parse().unwrap_or(1);
+                if asleep.contains(&number) {
+                    continue;
+                }
+                let (_, _, width, height) = place(number);
+                let (screen, pool) = match painted.entry(number) {
+                    Entry::Occupied(there) => there.into_mut(),
+                    Entry::Vacant(free) => free.insert((
+                        gpu.texture(
+                            (width, height),
+                            DXGI_FORMAT_B8G8R8A8_UNORM,
+                            D3D11_BIND_SHADER_RESOURCE,
+                        )?,
+                        Arc::default(),
+                    )),
+                };
+                let pixels: Vec<u32> = (0..height)
+                    .flat_map(|y| {
+                        let wave = 0.5 + 0.5 * (y as f32 / 160.0 + time).sin();
+                        let part = |base: f32, more: f32| (base + more * wave) as u32;
+                        let (red, green, blue) =
+                            (part(40.0, 130.0), part(24.0, 70.0), part(18.0, 40.0));
+                        // Warm, blue and green, so that one sees which one it is.
+                        let colour = match number {
+                            1 => red << 16 | green << 8 | blue,
+                            2 => blue << 16 | green << 8 | red,
+                            _ => blue << 16 | red << 8 | green,
+                        };
+                        std::iter::repeat_n(colour | 0xFF00_0000, width as usize)
+                    })
+                    .collect();
+                unsafe {
+                    gpu.context.UpdateSubresource(
+                        &*screen,
+                        0,
+                        None,
+                        pixels.as_ptr().cast(),
+                        width * 4,
+                        0,
+                    )
+                };
+                screens.submit(&video, wanted, copy(&gpu, screen, pool)?);
+            }
             time += 0.04;
             std::thread::sleep(Duration::from_millis(33));
         }
@@ -159,6 +196,45 @@ async fn show_bands(opened: Opened) -> windows::core::Result<()> {
     drop(video);
     let _ = tokio::task::spawn_blocking(move || painter.join()).await;
     Ok(())
+}
+
+/// Which displays the pretend computers have, the main one first, and which of them never have a picture.
+static DESK: Mutex<(Vec<u32>, Vec<u32>)> = Mutex::new((Vec::new(), Vec::new()));
+
+fn desk() -> MutexGuard<'static, (Vec<u32>, Vec<u32>)> {
+    DESK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// From the left, from the top, how wide and how high.
+fn place(number: u32) -> (i32, i32, u32, u32) {
+    match number {
+        1 => (0, 0, 1600, 1000),
+        2 => (-1280, 200, 1280, 720),
+        _ => (1600, -200, 720, 1280),
+    }
+}
+
+fn seen(on: &[u32]) -> Vec<Seen> {
+    let on = if on.is_empty() { &[1] } else { on };
+    let one = |number: &u32| {
+        let (x, y, width, height) = place(*number);
+        Seen {
+            key: Some(number.to_string()),
+            handle: number.to_string(),
+            x,
+            y,
+            width,
+            height,
+        }
+    };
+    on.iter().map(one).collect()
+}
+
+/// The pretend computers have these displays from now on: 1 in the middle, 2 on its left, and 3 stands upright on its right. The first is
+/// the main one. Those that are `asleep` have no picture.
+#[uniffi::export]
+pub fn demo_displays(on: Vec<u32>, asleep: Vec<u32>) {
+    *desk() = (on, asleep);
 }
 
 static FILES: Mutex<Weak<FileTransfers>> = Mutex::new(Weak::new());
@@ -180,10 +256,8 @@ pub fn demo_copy(paths: Vec<String>) -> String {
 /// What the pretend computers were told to do.
 static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn heard() -> std::sync::MutexGuard<'static, Vec<String>> {
-    HEARD
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+fn heard() -> MutexGuard<'static, Vec<String>> {
+    HEARD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct Listening;
