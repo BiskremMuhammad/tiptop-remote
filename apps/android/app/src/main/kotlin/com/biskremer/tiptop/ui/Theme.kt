@@ -98,9 +98,9 @@ internal fun letters(size: TextUnit, weight: FontWeight, color: Color = Color.Un
 @Composable
 fun Text(
     text: String, modifier: Modifier = Modifier, size: TextUnit = Theme.body, weight: FontWeight = FontWeight.Normal, color: Color = Theme.colors.text,
-    align: TextAlign = TextAlign.Start, lines: Int = Int.MAX_VALUE, mono: Boolean = false, shrinks: Boolean = false,
+    align: TextAlign = TextAlign.Start, lines: Int = Int.MAX_VALUE, mono: Boolean = false, shrinks: Boolean = false, cut: TextOverflow = TextOverflow.Ellipsis,
 ) = BasicText(
     text, modifier,
     letters(size, weight, color, if (align == TextAlign.Start) beginning else align, mono),
-    overflow = TextOverflow.Ellipsis, maxLines = lines, autoSize = if (shrinks) TextAutoSize.StepBased(minFontSize = size * 0.6f, maxFontSize = size) else null,
+    overflow = cut, maxLines = lines, autoSize = if (shrinks) TextAutoSize.StepBased(minFontSize = size * 0.6f, maxFontSize = size) else null,
 )

@@ -39,6 +39,16 @@ class ViewportTest {
         assertEquals(1f, zoom)
     }
 
+    @Test fun `there are steps from all of it to the largest`() = viewport().run {
+        val seen = mutableListOf<Float>()
+        repeat(7) { step(larger = true).let { seen += it; zoomBy(it / zoom, room.middle) } }
+        assertEquals(listOf(1.25f, 1.5f, 2f, 3f, 4f, 5f, 5f), seen)
+        zoomBy(1.7f / zoom, room.middle)
+        assertEquals(2f, step(larger = true)); assertEquals(1.5f, step(larger = false))
+        zoomBy(0.1f, room.middle)
+        assertEquals(1f, step(larger = false))
+    }
+
     @Test fun `the keyboard moves the picture and doesn't shrink it, and where the person works stays in sight`() = viewport().run {
         zoomBy(4f, room.middle)
         val width = frame.width

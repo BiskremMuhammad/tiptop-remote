@@ -34,7 +34,8 @@ class ShortcutTest {
     @Before fun open() {
         window = test.startActivitySync(Intent(test.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("demo", "1")) as MainActivity
         until("The app didn't start") { app.model != null }
-        test.runOnMainSync { viewer.open(viewer.devices.first { it.id == "a" }) }
+        // The tips would take the keys.
+        test.runOnMainSync { app.model!!.settings.sawTouchTips = true; viewer.open(viewer.devices.first { it.id == "a" }) }
         until("Not opened") { viewer.session?.hasPicture == true }
         SystemClock.sleep(3000)
     }

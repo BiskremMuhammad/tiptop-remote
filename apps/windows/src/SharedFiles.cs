@@ -45,6 +45,13 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
     string? note;
     /// Files copied over there that can be saved here.
     (uint Id, uint Count, string Name)? copied;
+    /// They pressed "Get files" before anything was copied there.
+    bool isHinting;
+    /// The button about what was copied shows for a while. After that only Controls offers it, with a dot on its icon.
+    bool isOffered;
+    /// What was just saved. The other computer offers it once more by itself, and nobody has to hear of that.
+    (uint Count, string Name)? saved;
+    static readonly object hint = new();
     long lastMoved;
 
     public string Computer => computer;
@@ -54,12 +61,42 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
 
     public void Send(string[] paths) { if (paths.Length > 0) session.SendPaths(paths); }
 
-    public void Copied(uint id, uint count, string name) { copied = count > 0 ? (id, count, name) : null; Notify(); }
+    /// What waits over there: how many, and the name of the first.
+    public (uint Count, string Name)? Offer => copied is var (_, count, name) ? (count, name) : null;
+    /// Something was copied there, and not saved yet: the icon of Controls has a dot.
+    public bool HasNews { get; private set; }
+    public bool IsSending => moving.Any(one => one.IsSending);
+    public bool IsGetting => moving.Any(one => !one.IsSending);
+
+    public void Copied(uint id, uint count, string name)
+    {
+        copied = count > 0 ? (id, count, name) : null;
+        var isAgain = saved == (count, name);
+        saved = null;
+        HasNews = isOffered = count > 0 && !isAgain;
+        if (isOffered)
+        {
+            // The newest thing is what they look for.
+            (isHinting, ended, note) = (false, null, null);
+            Later(() => { if (copied?.Id == id) isOffered = false; });
+        }
+        Notify();
+    }
+
+    /// Saves what was copied there. Without anything it says what to do, until they do it or close that.
+    public void Get()
+    {
+        if (copied is { } files) { Save(files.Id); return; }
+        (isHinting, ended, note) = (true, null, null);
+        Notify();
+    }
 
     public void Moved(FileProgress now)
     {
         lastMoved = Environment.TickCount64;
         moving.RemoveAll(one => one.Id == now.Id);
+        // From now on the same files are news again.
+        if (!now.IsSending && now.State is not FileState.Moving) saved = null;
         if (now.State is FileState.Moving) { moving.Add(now); moving.Sort((a, b) => a.Id.CompareTo(b.Id)); }
         // Whoever pressed Stop knows.
         else if (now.State is not FileState.Stopped { Why: FileProblem.Cancelled or FileProblem.Disconnected })
@@ -80,10 +117,19 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
     async void Later(Action work) { await Task.Delay(ShownFor); work(); Notify(); }
 
     /// `id`: what the button said. Something else may have been copied since.
-    void Save(uint id) { copied = null; session.FetchFiles(id); Notify(); }
+    void Save(uint id)
+    {
+        if (copied is var (_, count, name)) saved = (count, name);
+        (copied, isOffered, HasNews) = (null, false, false);
+        session.FetchFiles(id);
+        Notify();
+    }
 
     /// What there is to say. The same as long as only `Percent` changes.
-    public object? What => moving.FirstOrDefault() is { } now ? now.Id : ended ?? note ?? (object?)copied;
+    public object? What => moving.FirstOrDefault() is { } now ? now.Id : ended ?? note ?? (isHinting ? hint : isOffered ? copied : (object?)null);
+    /// What a screen reader says when it appears, because it asks for something.
+    public string? Spoken => moving.Count > 0 || ended != null || note != null ? null
+        : isHinting ? FileWords.Hint(computer) : isOffered && copied is var (_, count, name) ? FileWords.Save(count, name) : null;
     public double Percent => moving.FirstOrDefault() is { Total: > 0 } now ? 100.0 * now.Bytes / now.Total : 0;
 
     /// One line: what is moving, how it ended, or what can be saved.
@@ -106,7 +152,14 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
         }
         if (ended is { State: FileState.Stopped stopped }) return Said($"{Name(ended)}: {Words.For(stopped.Why)}", isProblem: true);
         if (note != null) return Said(note, isProblem: true);
-        if (copied is var (id, count, name)) return Ui.Link($"Save {(count > 1 ? $"{count} copied files" : $"“{name}”")} here", () => Save(id));
+        if (isHinting)
+        {
+            var close = Ui.Quiet("", () => { isHinting = false; Notify(); }).Named("Close");
+            (close.Content, close.Width, close.Padding) = (Ui.Glyph("\uE711", 11), 30, new Thickness(0));
+            return Ui.Across(4, Said(FileWords.Hint(computer)), close);
+        }
+        if (isOffered && copied is var (id, count, name))
+            return Ui.Link(FileWords.Save(count, name, words => Ui.Width(words, 13) <= 280), () => Save(id)).Named(FileWords.Save(count, name));
         return null;
     }
 

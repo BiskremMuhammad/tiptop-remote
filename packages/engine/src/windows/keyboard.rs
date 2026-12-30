@@ -26,9 +26,12 @@ pub enum Pressed {
     Key(Key),
     /// Windows showed something of its own, such as the lock screen, and may have kept the release of a key.
     LostTrack,
+    /// Ctrl+Alt+Shift+T, the only shortcut that stays here: for whoever has no mouse. `LostTrack` came right before.
+    Controls,
 }
 
 const CAPS_LOCK: u16 = 0x39;
+const T: u16 = 0x17;
 /// The Control that Windows presses along with AltGr. It has no usage, so this stands for it.
 const ALT_GR_CONTROL: (u32, u16) = (0x21D, u16::MAX);
 
@@ -133,6 +136,13 @@ impl KeyboardHook {
         }
     }
 
+    /// Works at once. Nothing stays pressed there under its old name.
+    pub fn set_alt_is_command(on: bool) {
+        if let Some(target) = &mut *target() {
+            target.set_alt_is_command(on);
+        }
+    }
+
     /// The window lost the keyboard: nothing is held any more.
     pub fn forget_held() {
         if let Some(target) = &mut *target() {
@@ -214,6 +224,14 @@ impl Target {
         if !down && !self.held.contains(&usage) {
             return false;
         }
+        if down && usage == T && self.is_shortcut_held() {
+            // Also this T: nobody gets its repeats and its release.
+            self.held.insert(usage);
+            self.release();
+            self.last = Instant::now();
+            (self.send)(Pressed::Controls);
+            return true;
+        }
         let is_repeat = down && !self.held.insert(usage);
         if !down {
             self.held.remove(&usage);
@@ -255,9 +273,34 @@ impl Target {
         }
         self.is_on = on;
         if !on {
-            self.dropped.append(&mut self.held);
-            (self.send)(Pressed::LostTrack);
+            self.release();
         }
+    }
+
+    /// Lets go of everything there. What is still down here does nothing more until it is pressed anew.
+    fn release(&mut self) {
+        self.dropped.append(&mut self.held);
+        (self.send)(Pressed::LostTrack);
+    }
+
+    fn set_alt_is_command(&mut self, on: bool) {
+        if self.alt_is_command == on {
+            return;
+        }
+        if !self.held.is_empty() {
+            self.release();
+        }
+        self.alt_is_command = on;
+    }
+
+    /// Ctrl, Alt and Shift as they are printed, whatever Alt works as. Only the left Ctrl and Alt: the right Alt writes letters on many
+    /// keyboards. A T that is already down doesn't count, and neither does this with a Windows key.
+    fn is_shortcut_held(&self) -> bool {
+        let has = |usage| self.held.contains(&usage);
+        has(0xE0)
+            && has(0xE2)
+            && (has(0xE1) || has(0xE5))
+            && ![0xE3, 0xE4, 0xE6, 0xE7, T].into_iter().any(has)
     }
 
     fn change(&self, usage: u16) -> u16 {
@@ -306,6 +349,7 @@ mod tests {
                 let _ = send.send(match pressed {
                     Pressed::Key(key) => Some((key.usage, key.down)),
                     Pressed::LostTrack => None,
+                    Pressed::Controls => Some((0, true)),
                 });
             }),
         };
@@ -346,6 +390,88 @@ mod tests {
             assert!(key(&mut target, code, down));
         }
         let all = [Some((0x28, true)), Some((0x28, false)), Some((0x04, true))];
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), all);
+    }
+
+    const CONTROL: u32 = 0x1D;
+    const ALT: u32 = 0x38;
+    const SHIFT: u32 = 0x2A;
+    const LETTER_T: u32 = 0x14;
+
+    #[test]
+    fn the_shortcut_releases_everything_there_and_its_t_never_arrives() {
+        let (mut target, sent) = listening();
+        for code in [A, CONTROL, ALT, SHIFT] {
+            assert!(target.take(code, false, true, false));
+        }
+        assert_eq!(sent.try_iter().count(), 4);
+        assert!(target.take(LETTER_T, false, true, false));
+        let asked = [None, Some((0, true))];
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), asked);
+        // Repeats and releases reach nobody, before the app takes the keys and after.
+        assert!(target.take(LETTER_T, false, true, false));
+        target.switch(false);
+        for code in [LETTER_T, A, SHIFT, ALT, CONTROL] {
+            assert!(target.take(code, false, false, false));
+        }
+        target.switch(true);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [None]);
+        assert!(target.held.is_empty() && target.dropped.is_empty());
+        assert!(target.take(LETTER_T, false, true, false));
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [Some((T, true))]);
+    }
+
+    #[test]
+    fn everything_like_the_shortcut_goes_to_the_other_computer() {
+        for (keys, why) in [
+            (&[(CONTROL, false), (ALT, false)][..], "no Shift"),
+            (&[(CONTROL, false), (SHIFT, false)], "no Alt"),
+            (&[(SHIFT, false), (0x21D, false), (ALT, true)], "AltGr"),
+            (
+                &[(CONTROL, false), (SHIFT, false), (ALT, true)],
+                "right Alt",
+            ),
+            (
+                &[(CONTROL, true), (SHIFT, false), (ALT, false)],
+                "right Ctrl",
+            ),
+            (
+                &[(CONTROL, false), (ALT, false), (SHIFT, false), (0x5B, true)],
+                "with Windows",
+            ),
+            (
+                &[
+                    (LETTER_T, false),
+                    (CONTROL, false),
+                    (ALT, false),
+                    (SHIFT, false),
+                ],
+                "T was first",
+            ),
+        ] {
+            let (mut target, sent) = listening();
+            for (code, extended) in keys {
+                target.take(*code, *extended, true, false);
+            }
+            assert!(target.take(LETTER_T, false, true, false), "{why}");
+            let sent: Vec<_> = sent.try_iter().collect();
+            assert!(!sent.contains(&None), "{why}");
+            assert_eq!(sent.last(), Some(&Some((T, true))), "{why}");
+        }
+    }
+
+    #[test]
+    fn alt_becomes_command_at_once_and_stays_pressed_under_no_name() {
+        let (mut target, sent) = listening();
+        target.set_alt_is_command(false);
+        target.set_alt_is_command(true);
+        assert!(sent.try_iter().next().is_none(), "nothing was held");
+        assert!(target.take(ALT, false, true, false));
+        target.set_alt_is_command(false);
+        assert!(target.take(ALT, false, true, false), "it is still down");
+        assert!(target.take(ALT, false, false, false));
+        assert!(target.take(ALT, false, true, false));
+        let all = [Some((0xE3, true)), None, Some((0xE2, true))];
         assert_eq!(sent.try_iter().collect::<Vec<_>>(), all);
     }
 
