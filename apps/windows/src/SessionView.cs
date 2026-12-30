@@ -76,6 +76,7 @@ sealed partial class SessionView : Grid
         SetColumn(right, 2);
         foreach (var part in (UIElement[])[drag, name, right]) bar.Children.Add(part);
         Children.Add(panel);
+        MakeFingers();
         Children.Add(bar);
         foreach (var part in (FrameworkElement[])[bar, right, files]) part.SizeChanged += (_, _) => FitBar();
 
@@ -102,6 +103,7 @@ sealed partial class SessionView : Grid
             session.Files.Changed -= ShowFiles;
             session.ControlsAsked -= ByShortcut;
             StopGliding();
+            ForgetFingers();
             window.DragBy(null);
         };
         panel.SizeChanged += (_, _) => Fit();
@@ -111,6 +113,8 @@ sealed partial class SessionView : Grid
             // The one that closed them may still be held. It presses nothing in the bar.
             if (tips == null) { if (controls == null && e.KeyStatus.WasKeyDown) e.Handled = true; return; }
             e.Handled = true;
+            // Ctrl alone doesn't close them, or the letter after it would do something over there.
+            if (e.Key is Windows.System.VirtualKey.Control or Windows.System.VirtualKey.Shift or Windows.System.VirtualKey.Menu or Windows.System.VirtualKey.LeftWindows or Windows.System.VirtualKey.RightWindows) return;
             CloseTips(seen: true);
         };
         Listen();
@@ -138,9 +142,10 @@ sealed partial class SessionView : Grid
         session.HasControls = true;
         CloseTips(seen: true);
         pressed.Clear();
+        ForgetFingers();
         // The window hasn't heard of the shortcut's keys, and shows no ring before somebody uses the keyboard.
         if (byKeyboard) window.UsesKeyboard = true;
-        controls = new(session, window, byKeyboard, CloseControls, Choose, ZoomTo, ShowTips);
+        controls = new(session, window, byKeyboard, window.UsesFingers && !byKeyboard, CloseControls, Choose, ZoomTo, () => ShowTips(Kind));
         controls.Place(captions.Width.Value);
         ShowBar(true);
         Children.Add(controls);
@@ -159,46 +164,54 @@ sealed partial class SessionView : Grid
         if (Ui.InFront == null) tune.Focus(FocusState.Pointer);
         ShowBar(!window.IsFull);
         session.HasControls = false;
+        // It may have been chosen just now what fingers do.
+        PlaceArrow();
     }
 
     // MARK: Tips
 
-    /// Over the first picture there ever was on this PC, and again after a question that came in between.
-    public void OfferTips()
+    /// Those about what the person uses. Over the first picture there ever was on this PC, with the first finger, and again after a question that came in between.
+    public void OfferTips() => Offer(Kind);
+
+    void Offer(TipsKind kind)
     {
 #if DEMO
         if (Demo.IsOn && !Demo.Has("--tips")) return;
 #endif
-        if (!session.SawTips && controls == null) ShowTips();
+        if (!session.IsOver && !session.SawTips(kind) && controls == null) ShowTips(kind);
     }
 
-    void ShowTips()
+    void ShowTips(TipsKind kind)
     {
         if (tips != null || !IsHitTestVisible || Ui.InFront != null) return;
         // First, so that no key gets there in between.
         session.HasTips = true;
         CloseControls();
         pressed.Clear();
-        tips = new(() => CloseTips(seen: true)) { Margin = new Thickness(0, BarHeight, 0, 0) };
+        ForgetFingers();
+        tips = new(kind, ActualWidth > 600 && Theme.TextScale <= 1.3, () => CloseTips(seen: true)) { Margin = new Thickness(0, BarHeight, 0, 0) };
         ShowBar(true);
         Children.Add(tips);
         Motion.To(tips, "Opacity", 1, Motion.Soon, start: 0);
+        PlaceArrow();
     }
 
     /// `seen`: the person closed them, so they don't come by themselves again.
     void CloseTips(bool seen)
     {
         if (tips == null) return;
+        var kind = tips.Kind;
         Children.Remove(tips);
         tips = null;
-        if (seen) session.TipsSeen();
+        if (seen) session.TipsSeen(kind);
+        PlaceArrow();
         if (Ui.InFront == null && controls == null) tune.Focus(FocusState.Pointer);
         ShowBar(!window.IsFull);
         session.HasTips = false;
     }
 
     /// Something else comes in front of the picture.
-    public void Uncover() { CloseControls(); CloseTips(seen: false); }
+    public void Uncover() { ForgetFingers(); CloseControls(); CloseTips(seen: false); }
 
     void ShowIcon() => (tune.Foreground, tune.Background) = controls != null ? (Theme.Text, Theme.Fill) : (Theme.Soft, Theme.Clear);
 
@@ -282,12 +295,12 @@ sealed partial class SessionView : Grid
 
     void WindowChanged(AppWindow sender, AppWindowChangedEventArgs change) { if (change.DidPresenterChange) Place(); }
     /// Nothing may stay pressed there when this PC's keyboard goes elsewhere.
-    void Activated(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState == WindowActivationState.Deactivated) { pressed.Clear(); session.ReleaseAll(); } }
+    void Activated(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState == WindowActivationState.Deactivated) { pressed.Clear(); ForgetFingers(); session.ReleaseAll(); } }
 
     void Place()
     {
         var isFull = window.IsFull;
-        panel.Margin = new Thickness(0, isFull ? 0 : BarHeight, 0, 0);
+        arrow.Margin = panel.Margin = new Thickness(0, isFull ? 0 : BarHeight, 0, 0);
         full.Content = isFull ? "Exit full screen" : "Full screen";
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
         controls?.Place(captions.Width.Value);
@@ -321,6 +334,7 @@ sealed partial class SessionView : Grid
         var native = MarshalInspectable<SwapChainPanel>.FromManaged(panel);
         try { session.Show(native, handle, (uint)Math.Round(panel.ActualWidth * scale), (uint)Math.Round(panel.ActualHeight * panel.CompositionScaleY), scale); }
         finally { Marshal.Release(native); }
+        PlaceArrow();
     }
 
     // MARK: Mouse
@@ -330,20 +344,32 @@ sealed partial class SessionView : Grid
         panel.PointerMoved += (_, e) =>
         {
             var point = e.GetCurrentPoint(panel);
+            e.Handled = true;
+            if (IsFinger(point)) { FingerMoved(point); return; }
+            MouseAt(point.Position);
             // Pushing against the top edge shows the bar. A zoomed picture comes down first.
             if (window.IsFull && point.Position.Y < 2 && session.Zoom <= 1) ShowBar(true);
             else if (window.IsFull && point.Position.Y > 80) ShowBar(false);
             // With one button held, the others are told here.
             if (!Press(point)) PointThere(point.Position);
-            if (point.PointerDeviceType != PointerDeviceType.Touch) { mouse = point.Position; Glide(); }
-            e.Handled = true;
+            mouse = point.Position;
+            Glide();
         };
         // While a button is held, the mouse still counts out there.
         panel.PointerExited += (_, _) => { if (pressed.Count == 0) mouse = null; };
-        panel.PointerPressed += (_, e) => { panel.CapturePointer(e.Pointer); Press(e.GetCurrentPoint(panel)); e.Handled = true; };
+        panel.PointerPressed += (_, e) =>
+        {
+            var point = e.GetCurrentPoint(panel);
+            panel.CapturePointer(e.Pointer);
+            e.Handled = true;
+            if (IsFinger(point)) { FingerDown(point); return; }
+            MouseAt(point.Position);
+            Press(point);
+        };
         panel.PointerReleased += (_, e) =>
         {
             var point = e.GetCurrentPoint(panel);
+            if (IsFinger(point)) { FingerUp(point); panel.ReleasePointerCapture(e.Pointer); e.Handled = true; return; }
             Press(point);
             // Let go out there, where nothing else tells that the mouse is gone.
             if (pressed.Count == 0 && !IsOver(point.Position)) mouse = null;
@@ -351,8 +377,8 @@ sealed partial class SessionView : Grid
             e.Handled = true;
         };
         // After a release this comes too, and then it says nothing new.
-        panel.PointerCaptureLost += (_, _) => { if (pressed.Count > 0) mouse = null; };
-        panel.PointerCanceled += (_, _) => { mouse = null; pressed.Clear(); session.ReleaseAll(); };
+        panel.PointerCaptureLost += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) FingerUp(e.GetCurrentPoint(panel), isCancelled: true); else if (pressed.Count > 0) mouse = null; };
+        panel.PointerCanceled += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) { FingerUp(e.GetCurrentPoint(panel), isCancelled: true); return; } mouse = null; pressed.Clear(); session.ReleaseAll(); };
         panel.PointerWheelChanged += (_, e) =>
         {
             var point = e.GetCurrentPoint(panel);
@@ -409,7 +435,7 @@ sealed partial class SessionView : Grid
     // MARK: Zoom
 
     /// From Controls. The mouse is there, so it is the middle that stays.
-    void ZoomTo(double to) => session.ZoomTo(to, panel.ActualWidth / 2, panel.ActualHeight / 2);
+    void ZoomTo(double to) { session.ZoomTo(to, panel.ActualWidth / 2, panel.ActualHeight / 2); PlaceArrow(); }
 
     void Glide()
     {

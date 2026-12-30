@@ -51,6 +51,8 @@ static partial class Native
     [LibraryImport("user32.dll")] private static unsafe partial uint GetRawInputDeviceList(RawDevice* list, ref uint count, uint size);
     [LibraryImport("user32.dll", EntryPoint = "GetRawInputDeviceInfoW")] private static unsafe partial uint GetRawInputDeviceInfo(nint device, uint what, byte* info, ref uint size);
 
+    public static bool HasTouch => GetSystemMetrics(95) > 0;
+
     /// One of those that Windows itself understands, with its pinch. Null: Windows doesn't say.
     public static unsafe bool? HasTouchpad()
     {
