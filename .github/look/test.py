@@ -46,6 +46,11 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         if path == "/repos/we/app/commits/main": return self.give(200, {"sha": "a" * 40, "commit": {"committer": {"date": stamp(world["merged"])}}})
         if path == "/repos/we/app/actions/workflows/release.yml/runs": return self.give(200, {"total_count": world["runs"], "workflow_runs": [{"id": 5}] * world["runs"]})
         if path == "/repos/we/app/actions/runs/5/jobs": return self.give(200, {"jobs": [{"name": "apple", "conclusion": "cancelled"}, {"name": "proof", "conclusion": world["proof"]}]})
+        if path == "/repos/we/app/actions/runs/7": return self.give(200, {"run_started_at": stamp(world["began"])})
+        if path == "/repos/we/app/actions/workflows/look.yml/runs" and query["branch"] == "main": return self.give(200, {"workflow_runs": world["looks"]})
+        if path == "/repos/we/app/actions/workflows/look.yml/dispatches" and self.command == "POST":
+            world["started"].append(body)
+            return self.give(204, b"")
         self.give(404, {})
 
     do_GET = do_POST = do_PATCH = do_HEAD = do
@@ -100,6 +105,35 @@ def tries(what, *titles, red=False):
 def stop(repo="we/updates", by="owner", hours=1.0, title="Stop"): issue(50, title, by, hours, repo)
 STOP, AGENTS = "The stop we/updates#50 isn't carried out", "The stop we/app#50 isn't carried out"
 
+
+def step(name):
+    """Runs what stands under that name in look.yml, as GitHub does."""
+    lines = (here.parent / "workflows/look.yml").read_text().split(f"- name: {name}\n")[1].split("run: |\n")[1].split("\n")
+    end = next((n for n, line in enumerate(lines) if line and not line.startswith(" " * 10)), len(lines))
+    return subprocess.run(["bash", "-e", "-c", "\n".join(line[10:] for line in lines[:end])], capture_output=True, text=True, env={"PATH": os.environ["PATH"], "GH_TOKEN": "throwaway", "GITHUB_API_URL": home,
+        "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "we/app", "GITHUB_REPOSITORY_OWNER": "owner", "GITHUB_RUN_ID": "7", "GITHUB_RUN_NUMBER": "30"})
+
+
+def goes_on(what, starts, red=False, says="", **more):
+    global bad
+    fresh(began=1.02, looks=[{"run_number": 30}], started=[])
+    world.update(more)
+    ran = step("Start the next look")
+    good = world["started"] == [{"ref": "main"}] * starts and (ran.returncode != 0) == red and says in ran.stdout
+    bad += not good
+    print("ok    " if good else "FAILED", what, "" if good else f"{world['started']} {ran}")
+
+
+goes_on("an hour later: it starts the next look, once", 1)
+goes_on("the pause is missing at GitHub: it starts nothing, and says so", 0, says="::warning::", began=0.01)
+goes_on("also when it is too short", 0, says="::warning::", began=0.8)
+goes_on("a newer look, by hand or by the schedule, goes on with it", 0, says="Look 31", looks=[{"run_number": 31}])
+goes_on("GitHub doesn't say which is the newest: it starts nothing", 0, red=True, looks=[])
+goes_on("GitHub doesn't answer: it starts nothing", 0, red=True, down=["/repos/we/app/actions/runs/7"])
+BLIND = "The look from outside couldn't look"
+fresh(down=["/mac"]); step("Say that it couldn't look"); tries("a look that failed: the owner hears it", BLIND, red=True)
+step("Say that it couldn't look"); tries("once", BLIND, red=True)
+world["down"] = []; tries("it closes when it can look again")
 fresh(); tries("all is well")
 fresh(mac="https://example.com/New.dmg"); tries("the Mac file comes from elsewhere", MAC)
 tries("it is said once", MAC)

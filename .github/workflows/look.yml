@@ -1,18 +1,54 @@
 name: Look from outside
 # Every hour, whether what people can download is what we released. No secrets: it reads what is public, and tells the owner in an issue.
 # The rest of what look.py can do is switched on in watch.json when versions go out by themselves.
+# Each look starts the next one an hour later. GitHub starts a schedule only every few hours: it begins the chain, and begins it anew when it broke.
 on:
   schedule: [{ cron: "17 * * * *" }]
   workflow_dispatch:
-permissions: { contents: read, issues: write }
-concurrency: { group: look }
+permissions: {}
 jobs:
   outside:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions: { contents: read, issues: write }
+    concurrency: { group: look }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: python3 .github/look/look.py
         env: { GH_TOKEN: "${{ github.token }}" }
+      # GitHub mails nobody about a look that another look started. look.py closes this issue when it can look again.
+      - name: Say that it couldn't look
+        if: failure()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          ask() { curl -sSf -m 30 --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
+          title="The look from outside couldn't look"
+          open=$(ask 'issues?creator=github-actions%5Bbot%5D&state=open&per_page=100&page=1' | jq --arg title "$title" '[.[] | select(.title == $title and .state == "open")] | length')
+          [ "$open" = 0 ] || exit 0
+          jq -n --arg title "$title" --arg who "@$GITHUB_REPOSITORY_OWNER" --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{title: $title, body: "\($who) The website or GitHub may not answer. It tries again in an hour. If this stays open, an agent has to look: \($run)\n\nThis closes by itself when it is all right again."}' | ask issues -d @- >/dev/null
+
+  # Waits its hour at GitHub, in the environment "an-hour", and not on a machine. Also after a look that failed, but not after one that a person cancelled.
+  again:
+    needs: outside
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: { name: an-hour, deployment: false }
+    # To start a workflow. GitHub has no smaller right for it. No code of the repo runs here.
+    permissions: { actions: write }
+    steps:
+      - name: Start the next look
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -o pipefail
+          ask() { curl -sSf -m 30 --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/$1" "${@:2}"; }
+          # Without the hour each look would start the next one at once.
+          began=$(ask "runs/$GITHUB_RUN_ID" | jq -e '.run_started_at | fromdateiso8601')
+          if [ $(($(date +%s) - began)) -lt 3000 ]; then echo "::warning::The environment an-hour has no pause of 60 minutes, so this starts nothing."; exit 0; fi
+          # Only the newest look goes on. So one by hand or by the schedule takes the chain over, and there are never two.
+          newest=$(ask 'workflows/look.yml/runs?branch=main&per_page=1' | jq -e '.workflow_runs[0].run_number')
+          if [ "$newest" != "$GITHUB_RUN_NUMBER" ]; then echo "Look $newest goes on with it."; exit 0; fi
+          ask workflows/look.yml/dispatches -d '{"ref": "main"}'
