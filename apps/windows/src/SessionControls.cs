@@ -26,8 +26,8 @@ sealed partial class SessionControls : Grid
 
     /// `chooses`: they want to pick files. Both that and getting files close the panel first. `byKeyboard`: "Leave" has the keyboard and its ring
     /// from the start, so Enter leaves. `zoom` brings the picture that close. `shows`: they want the tips, and those close the panel.
-    /// `byFinger`: a finger opened it, and needs more room.
-    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, bool byFinger, Action close, Action chooses, Action<double> zoom, Action shows)
+    /// `byFinger`: a finger opened it, and needs more room. `own`: the key for shortcuts, if there is one.
+    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, bool byFinger, string? own, Action close, Action chooses, Action<double> zoom, Action shows)
     {
         (this.session, this.window) = (session, window);
         // Side by side, two long words would be cut in large text.
@@ -37,6 +37,11 @@ sealed partial class SessionControls : Grid
         get = new(isLarge, wide, () => { close(); session.Files.Get(); });
         full = new(isLarge, wide, window.ToggleFullScreen);
         tips = new(isLarge, wide, shows);
+
+        // The mouse resting on a button says its shortcut too.
+        if (own != null)
+            foreach (var (tile, key) in ((Tile, char)[])[(send, 'S'), (get, 'G'), (full, 'F')])
+                tile.Button.PointerEntered += (_, _) => ToolTipService.SetToolTip(tile.Button, $"{tile.Words}, {own} + {key}");
 
         void To(double? to)
         {
@@ -190,6 +195,7 @@ sealed partial class SessionControls : Grid
             Button.Loaded += (_, _) => Dim();
         }
 
+        public string Words => title.Text;
         public bool Fits(string words) => Ui.Width(words, Theme.Small) <= room;
 
         public void Show(string glyph, string words, string? more, string spoken, bool isOn = true, bool isReady = false)

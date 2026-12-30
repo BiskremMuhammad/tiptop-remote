@@ -183,6 +183,9 @@ foreach ($look in 'light', 'dark') {
 }
 # Fingers, with real touches: the picture itself, a pointer to move, their tips and the wider panel.
 foreach ($look in 'light', 'dark') { See "fingers-$look" @('--look', $look, '--tips', '--touch') "over press:Open open fingers:$look press:Leave wait:1500" }
+# The key for shortcuts and the list of them.
+foreach ($look in 'light', 'dark') { See "shortcuts-$look" @('--look', $look) "press:Open open shortcuts:$look" }
+See 'shortcuts-touch' @('--look', 'light', '--touch', '--fingers') 'press:Open open holds shot:shortcuts-touch letgo press:Leave wait:1500'
 # The small controls: chosen in Settings, one round button instead of the bar.
 foreach ($look in 'light', 'dark') { See "round-$look" @('--look', $look, '--touch') "press:Settings wait:900 press:Experience wait:700 press:Small_controls wait:500 shot:small-setting-$look press:Done wait:900 press:Open open round:$look" }
 See 'round-hint' @('--look', 'light') 'press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 press:Open open press:Controls wait:700 press:Get_files_from_MacBook_Air wait:900 shot:small-hint press:Controls wait:700 press:Leave wait:1500'
@@ -256,6 +259,7 @@ try {
         See "tips-large-$look" @('--look', $look, '--tips', '--touchpad') "over small wait:700 press:Open open shot:tips-large-$look press:Leave wait:1500"
         See "fingers-large-$look" @('--look', $look, '--touch', '--fingers') "over small wait:700 press:Open open press:Controls wait:700 shot:controls-touch-large-$look press:Tips wait:700 shot:tips-touch-large-$look pan press:Tap_anywhere_to_start wait:700 press:Controls wait:700 press:Mouse press:Tips wait:700 shot:tips-mouse-large-$look press:Leave wait:1500"
         See "round-large-$look" @('--look', $look) "press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 small wait:700 press:Open open shot:small-large-$look press:Controls wait:700 shot:small-controls-large-$look press:Tips wait:700 shot:small-tips-large-$look press:Controls wait:700 press:Leave wait:1500"
+        See "shortcuts-large-$look" @('--look', $look) "over small wait:700 press:Open open holds shot:shortcuts-large-$look letgo press:Leave wait:1500"
         See "help-large-$look" @('--look', $look) "small wait:700 shot:home-large-$look press:Help wait:900 shot:help-large-$look scroll:9000 wait:700 shot:help-large-end-$look"
     }
 }
