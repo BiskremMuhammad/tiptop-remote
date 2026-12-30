@@ -24,13 +24,10 @@ public struct WallpaperFile: Sendable, Equatable {
 
     /// From pixels, never from somebody's file: that may say where a photo was taken.
     public init?(_ image: CGImage) {
-        guard let small = Self.redrawn(image) else { return nil }
+        guard let small = Self.redrawn(image, longest: Self.longestSide) else { return nil }
         var best: WallpaperFile?
         for quality in [0.8, 0.6, 0.4, 0.2] {
-            let file = NSMutableData()
-            guard let writer = CGImageDestinationCreateWithData(file, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-            CGImageDestinationAddImage(writer, small, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-            guard CGImageDestinationFinalize(writer), let plain = Self.plain(file as Data) else { return nil }
+            guard let plain = Self.jpeg(small, quality) else { return nil }
             if let made = WallpaperFile(plain) { best = made }
             if let best, best.data.count <= 200_000 { break }
         }
@@ -39,9 +36,9 @@ public struct WallpaperFile: Sendable, Equatable {
     }
 
     /// The same pixels in a new picture: sRGB, not see-through, and no bigger than allowed.
-    private static func redrawn(_ image: CGImage) -> CGImage? {
+    static func redrawn(_ image: CGImage, longest: Int) -> CGImage? {
         guard image.width > 0, image.height > 0 else { return nil }
-        let scale = min(1, Double(longestSide) / Double(max(image.width, image.height)))
+        let scale = min(1, Double(longest) / Double(max(image.width, image.height)))
         let width = max(1, Int((Double(image.width) * scale).rounded())), height = max(1, Int((Double(image.height) * scale).rounded()))
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -51,6 +48,13 @@ public struct WallpaperFile: Sendable, Equatable {
         context.interpolationQuality = .high
         context.draw(image, in: all)
         return context.makeImage()
+    }
+
+    static func jpeg(_ image: CGImage, _ quality: Double) -> Data? {
+        let file = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(file, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(writer, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        return CGImageDestinationFinalize(writer) ? plain(file as Data) : nil
     }
 
     /// Without the notes the system adds, such as the colour profile. Everything is sRGB.
@@ -225,11 +229,15 @@ enum WallpaperSign { static let side = 96, largest = 16_384 }
 extension WallpaperFile {
     /// Steps 4 and 5: the system's decoder, as JPEG only, and then a new picture of the pixels. Only after its fingerprint was written down.
     func remade() -> WallpaperFile? {
-        guard let size = Self.size(of: data),
-              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceTypeIdentifierHint: UTType.jpeg.identifier] as CFDictionary),
+        Self.size(of: data).flatMap { Self.decoded(data, size: $0) }.flatMap { WallpaperFile($0) }
+    }
+
+    /// With the size that was read before.
+    static func decoded(_ data: Data, size: (width: Int, height: Int)) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceTypeIdentifierHint: UTType.jpeg.identifier] as CFDictionary),
               CGImageSourceGetType(source) as String? == UTType.jpeg.identifier, CGImageSourceGetCount(source) == 1,
               let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary),
               image.width == size.width, image.height == size.height else { return nil }
-        return WallpaperFile(image)
+        return image
     }
 }

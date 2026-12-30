@@ -36,6 +36,8 @@ final class RemoteSession {
         clipboard = ClipboardSync(channel: channel, sendsCurrent: true)
         files = SharedFiles(channel: channel, computer: name)
         screen.start(clipboard)
+        controls.choiceChanged = { [displays] in displays.isChoiceOpen = $0 }
+        displays.live = { [screen] in if #available(macOS 14.4, iOS 17.4, *) { screen.renderer.displayedPixelBuffer() } else { nil } }
         idle = IdleClose { [weak self] reason in
             // A big file may take longer than the person stays. It asks again in a few seconds.
             guard let self, reason == nil || !files.isBusy else { return }
@@ -64,6 +66,7 @@ final class RemoteSession {
         // Open ones hold this session.
         controls.closeAll()
         controls.shortcuts = nil
+        controls.choiceChanged = nil
         displays.stop()
         screen.stop()
         channel.close()
@@ -109,7 +112,7 @@ final class RemoteSession {
                         return
                     case .pong: meter.countPong(payload)
                     case .displays: await self?.displays.receive(payload)
-                    case .preview: break // Nobody asked for one yet.
+                    case .preview: await self?.displays.receivePicture(payload)
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
                     default: guard try transfers.receive(type, payload) else { throw ChannelError.unexpected(type) }
                     }

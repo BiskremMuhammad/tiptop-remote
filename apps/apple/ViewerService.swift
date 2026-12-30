@@ -66,6 +66,8 @@ final class ViewerService {
     @ObservationIgnored private(set) var wallpapers: WallpaperRounds?
     /// The same for the screen, with the switches.
     @ObservationIgnored private(set) var pictures = RealWallpapers(nil)
+    /// This app is in front, and its lock is open.
+    @ObservationIgnored var isInUse = false { didSet { pictures.isInUse(isInUse); session?.displays.isInUse = isInUse } }
     @ObservationIgnored private var nearby: [String: (name: String, endpoint: NWEndpoint, look: String?)] = [:]
     @ObservationIgnored private var attempt: Task<Void, Never>?
     @ObservationIgnored private var prompt = BiometricPrompt()
@@ -237,6 +239,7 @@ final class ViewerService {
                     wallpapers?.isBusy = opening != nil
                     refresh()
                 }
+                session.displays.isInUse = isInUse
                 self.session = session
                 openKey = peer.key
             } catch where Task.isCancelled {

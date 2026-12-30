@@ -13,6 +13,9 @@ final class SessionDisplays {
     private(set) var slowNumber: Int?
     private(set) var note: SeenDisplays.Note?
 
+    /// A small still picture of each, only while the choice is open.
+    private(set) var pictures: [DisplayID: CGImage] = [:]
+
     /// Everything that is held down over there, before another display is asked for.
     @ObservationIgnored var letGo: (() -> Void)?
     @ObservationIgnored private var seen = SeenDisplays()
@@ -22,13 +25,15 @@ final class SessionDisplays {
     private static func seconds(_ time: ContinuousClock.Instant = .now) -> Double { (time - start) / .seconds(1) }
 
     init(channel: SecureChannel) { self.channel = channel }
-    func stop() { clock?.cancel(); letGo = nil }
+    func stop() { clock?.cancel(); letGo = nil; live = nil; isChoiceOpen = false }
 
     /// Only what is another one now, because keys come through here too.
     @discardableResult private func change<Answer>(_ how: (inout SeenDisplays) -> Answer) -> Answer {
         let answer = how(&seen), slow = seen.slowNumber(at: Self.seconds())
+        let isOther = choice != seen.choice || shown != seen.shown
         if choice != seen.choice { choice = seen.choice }
         if shown != seen.shown { shown = seen.shown }
+        if isOther { choiceChanged(isNew: true) }
         if slowNumber != slow { slowNumber = slow }
         if note != seen.note { note = seen.note }
         return answer
@@ -59,6 +64,7 @@ final class SessionDisplays {
     func receive(_ payload: Data) {
         guard let list = Displays.read(payload) else { return }
         if let old = change({ $0.listed(list.displays) }) { ask(old) }
+        choiceChanged(isNew: true)
     }
     func begun(_ id: DisplayID?) { change { $0.begun(id, at: Self.seconds()) } }
     /// Not the first one: that is where one begins.
@@ -66,6 +72,72 @@ final class SessionDisplays {
     func sees(_ id: DisplayID?) {
         guard change({ $0.sees(id) }), note == nil, let number = seen.number(id) else { return }
         AccessibilityNotification.Announcement("Display \(number)").post()
+    }
+
+    // MARK: Small pictures
+
+    /// The controls or the list of shortcuts are open.
+    @ObservationIgnored var isChoiceOpen = false { didSet { choiceChanged() } }
+    /// This app is in front, and its lock is open.
+    @ObservationIgnored var isInUse = false { didSet { choiceChanged() } }
+    /// What one sees right now.
+    @ObservationIgnored var live: (() -> CVPixelBuffer?)?
+    @ObservationIgnored private var asking = AskedPreviews()
+    @ObservationIgnored private var asker: Task<Void, Never>?
+    @ObservationIgnored private var taken: (id: DisplayID, round: Int)?
+    @ObservationIgnored private var isTaking = false
+
+    /// `isNew`: another list, or another display is shown.
+    private func choiceChanged(isNew: Bool = false) {
+        let isOpen = isChoiceOpen && isInUse && !choice.isEmpty, others = choice.map(\.id).filter { $0 != shown }
+        if isOpen == asking.isOpen {
+            guard isOpen, isNew else { return }
+            asking.listed(others, all: choice.map(\.id))
+            pictures = pictures.filter { seen.number($0.key) != nil }
+        } else if isOpen { asking.open(others) } else {
+            asking.close()
+            pictures = [:]
+        }
+        if isOpen { takeLive() }
+        asker?.cancel()
+        asker = Task { [weak self] in await self?.askForPictures() }
+    }
+
+    private func askForPictures() async {
+        while !Task.isCancelled {
+            switch asking.next(at: Self.seconds()) {
+            case .ask(let id): try? channel.send(.previewRequest, json: PreviewRequest(id: id))
+            case .wait(nil): return
+            case .wait(let until?): try? await Task.sleep(for: .seconds(max(0.001, until - Self.seconds())))
+            }
+        }
+    }
+
+    /// The one that is shown needs no question. Once when the choice opens and once for every other display, however often a list comes, and never two at a time.
+    private func takeLive() {
+        let round = asking.round
+        guard !isTaking, asking.isOpen, let shown, taken?.id != shown || taken?.round != round, let buffer = live?() else { return }
+        (isTaking, taken) = (true, (shown, round))
+        nonisolated(unsafe) let still = buffer
+        Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) { Preview.still(of: still) }.value
+            guard let self else { return }
+            isTaking = false
+            if asking.isOpen, asking.round == round, self.shown == shown { pictures[shown] = image }
+            takeLive()
+        }
+    }
+
+    func receivePicture(_ payload: Data) {
+        guard let id = Preview.id(in: payload), let round = asking.answered(id) else { return }
+        Task { [weak self] in
+            // It comes from another computer: checked and read away from here and from the network.
+            let image = await Task.detached(priority: .userInitiated) { Preview.read(payload)?.image }.value
+            guard let self else { return }
+            if asking.read(round), seen.number(id) != nil { pictures[id] = image }
+            asker?.cancel()
+            asker = Task { [weak self] in await self?.askForPictures() }
+        }
     }
 
     // MARK: Clicking and typing
@@ -115,7 +187,7 @@ struct DisplayShapes: View {
                 Text("Displays").font(.system(size: Theme.small, weight: .medium)).foregroundStyle(Theme.soft).lineLimit(1).frame(minHeight: 20).accessibilityHidden(true)
                 Desk(displays: all, high: high, isInRow: isInRow) {
                     ForEach(Array(all.enumerated()), id: \.element.id) { place, display in
-                        DisplayShape(number: place + 1, isShown: display.id == session.displays.shown) { session.show(display.id) }
+                        DisplayShape(number: place + 1, picture: session.displays.pictures[display.id], isShown: display.id == session.displays.shown) { session.show(display.id) }
                             .ring(focus == place, Theme.corner.inner).zIndex(focus == place ? 1 : 0).accessibilitySortPriority(Double(-place))
                     }
                 }
@@ -143,7 +215,7 @@ private struct Desk: Layout {
 }
 
 private struct DisplayShape: View {
-    let number: Int, isShown: Bool
+    let number: Int, picture: CGImage?, isShown: Bool
     let press: () -> Void
 
     var body: some View {
@@ -152,6 +224,8 @@ private struct DisplayShape: View {
         Button(action: press) {
             ZStack(alignment: .bottomLeading) {
                 shape.fill(Theme.fill)
+                    .overlay { if let picture { Image(decorative: picture, scale: 1).resizable().scaledToFill().transition(.opacity) } }
+                    .clipShape(shape).animation(Theme.quick, value: picture)
                 if isShown {
                     shape.strokeBorder(Theme.accent, lineWidth: 2)
                     shape.inset(by: 2).strokeBorder(Theme.panel, lineWidth: 1)

@@ -38,7 +38,10 @@ final class SessionControls {
         (isOpen, tips, ring, isListing) = (open, kind, FocusRing(stop), list)
         if !open { stops = []; pressDisplay = nil }
         changed?()
+        choiceChanged?(open || list)
     }
+    /// Whether the displays can be chosen now, so that their small pictures are wanted.
+    @ObservationIgnored var choiceChanged: ((Bool) -> Void)?
     func open() { set(true, nil) }
     /// So that Return is the way out. The ring says it.
     func openByKeyboard() { set(true, nil, .leave) }
