@@ -224,6 +224,12 @@ impl ViewerSession {
         self.choice().seen(display);
     }
 
+    /// How long ago the last piece of a picture or of something else that is big arrived. On a slow line a new display may take long: give up
+    /// only when 5 seconds passed since asking and since the last piece.
+    pub fn since_piece(&self) -> Duration {
+        self.sender.since_piece()
+    }
+
     /// The display in the picture that is on the screen. `None`: the other computer knows only its main one.
     pub fn shown_display(&self) -> Option<u32> {
         self.choice().shown()
@@ -372,9 +378,7 @@ async fn keep_reading(
                     let mut own = choice.lock().unwrap_or_else(PoisonError::into_inner);
                     own.listed(displays.clone());
                     drop(own);
-                    if displays.len() == 1 {
-                        pictures.is_alone();
-                    }
+                    pictures.listed(displays.len() == 1);
                     events.displays(displays)
                 }
                 None => Ok(()),
