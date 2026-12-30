@@ -15,7 +15,7 @@ use windows::Win32::{
 
 use super::scancodes::{PAUSE, scan_code};
 use crate::{
-    message::{Button, Key, Pointer, Scroll, modifier},
+    message::{Button, Display, Key, Pointer, Scroll, modifier},
     session::HostInput,
 };
 
@@ -49,6 +49,8 @@ pub struct Injector {
     keys: BTreeSet<u16>,
     buttons: BTreeSet<u8>,
     rest: (f64, f64),
+    /// Where the display is that the viewer sees, in pixels. `None`: the main one.
+    place: Option<Display>,
     clipboard: Box<dyn Fn(String) + Send>,
     /// Where events go. Tests look at them instead.
     post: Post,
@@ -70,9 +72,30 @@ impl Injector {
             keys: BTreeSet::new(),
             buttons: BTreeSet::new(),
             rest: (0.0, 0.0),
+            place: None,
             clipboard: Box::new(clipboard),
             post: Box::new(post),
         }
+    }
+
+    /// `x` and `y` are fractions of the display that is shown. The main one starts at 0, 0.
+    fn at(&self, x: f64, y: f64, flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
+        let size = |index| f64::from(unsafe { GetSystemMetrics(index) });
+        let (across, down) = match &self.place {
+            Some(own) => (
+                (f64::from(own.x), f64::from(own.width)),
+                (f64::from(own.y), f64::from(own.height)),
+            ),
+            None => ((0.0, size(SM_CXSCREEN)), (0.0, size(SM_CYSCREEN))),
+        };
+        let all = (size(SM_XVIRTUALSCREEN), size(SM_CXVIRTUALSCREEN));
+        let high = (size(SM_YVIRTUALSCREEN), size(SM_CYVIRTUALSCREEN));
+        mouse(
+            spot(x, across, all),
+            spot(y, down, high),
+            flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            data,
+        )
     }
 
     /// Some viewers only say that a modifier is held, without pressing its key. Hold it for this one event.
@@ -92,7 +115,7 @@ impl Injector {
 
 impl HostInput for Injector {
     fn pointer(&mut self, pointer: Pointer) {
-        (self.post)(&[at(pointer.x, pointer.y, MOUSE_EVENT_FLAGS(0), 0)]);
+        (self.post)(&[self.at(pointer.x, pointer.y, MOUSE_EVENT_FLAGS(0), 0)]);
     }
 
     fn button(&mut self, button: Button) {
@@ -105,7 +128,7 @@ impl HostInput for Injector {
             self.buttons.remove(&button.button);
         }
         // Windows counts double clicks itself.
-        let event = at(button.x, button.y, flags, data);
+        let event = self.at(button.x, button.y, flags, data);
         if button.down && matches!(button.button, 0 | 1) {
             self.with(button.modifiers, [event]);
         } else {
@@ -194,6 +217,18 @@ impl HostInput for Injector {
     fn clipboard(&mut self, text: String) {
         (self.clipboard)(text);
     }
+
+    fn shows(&mut self, display: &Display) {
+        self.place = Some(*display);
+    }
+
+    fn let_go(&mut self, button: u8) {
+        if self.buttons.remove(&button)
+            && let Some((flags, data)) = click(button, false)
+        {
+            (self.post)(&[mouse(0, 0, flags, data)]);
+        }
+    }
 }
 
 fn key(usage: u16, down: bool) -> Option<INPUT> {
@@ -245,30 +280,12 @@ fn click(button: u8, down: bool) -> Option<(MOUSE_EVENT_FLAGS, i32)> {
     })
 }
 
-/// `x` and `y` are fractions of the main screen, which starts at 0, 0 of all screens together.
-fn at(x: f64, y: f64, flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
-    let size = |index| f64::from(unsafe { GetSystemMetrics(index) });
-    let place = |fraction: f64, screen: f64, start: f64, all: f64| {
-        let pixel = (fraction * (screen - 1.0)).round() - start;
-        // Windows rounds down when it turns this back into pixels.
-        (pixel * 65536.0 / all.max(1.0)).ceil() as i32
-    };
-    mouse(
-        place(
-            x,
-            size(SM_CXSCREEN),
-            size(SM_XVIRTUALSCREEN),
-            size(SM_CXVIRTUALSCREEN),
-        ),
-        place(
-            y,
-            size(SM_CYSCREEN),
-            size(SM_YVIRTUALSCREEN),
-            size(SM_CYVIRTUALSCREEN),
-        ),
-        flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-        data,
-    )
+/// `fraction` of a display that begins at `start` and is `side` long, in the units of all screens together, which begin at `first` and are
+/// `all` long.
+fn spot(fraction: f64, (start, side): (f64, f64), (first, all): (f64, f64)) -> i32 {
+    let pixel = start + (fraction * (side - 1.0)).round() - first;
+    // Windows rounds down when it turns this back into pixels.
+    (pixel * 65536.0 / all.max(1.0)).ceil() as i32
 }
 
 fn mouse(x: i32, y: i32, flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
@@ -317,6 +334,51 @@ mod tests {
             },
         );
         (injector, seen)
+    }
+
+    /// As Windows does it, from the place in an event back to a pixel.
+    #[test]
+    fn clicks_land_on_the_display_that_is_shown() {
+        // The main one at 0, 0, one left of and above it, and one to the right.
+        let displays = [
+            ((0, 1920), (0, 1080)),
+            ((-2560, 2560), (-360, 1440)),
+            ((1920, 1080), (-200, 1920)),
+        ];
+        let first = |all: [i32; 3]| f64::from(all.into_iter().min().unwrap());
+        let (left, top) = (first([0, -2560, 1920]), first([0, -360, -200]));
+        let (wide, high) = (2560.0 + 1920.0 + 1080.0, 360.0 + 1720.0);
+        for (across, down) in displays {
+            for ((start, side), first, all) in [(across, left, wide), (down, top, high)] {
+                for (fraction, pixel) in [(0.0, start), (1.0, start + side - 1)] {
+                    let place = (f64::from(start), f64::from(side));
+                    let sent = spot(fraction, place, (first, all));
+                    let back = (f64::from(sent) * all / 65536.0).floor() + first;
+                    assert_eq!(back, f64::from(pixel), "{start} {side} {fraction}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_button_of_an_old_picture_is_let_go_where_the_pointer_is() {
+        let (mut injector, seen) = watched();
+        injector.let_go(0);
+        assert!(seen.lock().unwrap().is_empty(), "nothing was pressed");
+        let left = Button {
+            x: 0.5,
+            y: 0.5,
+            button: 0,
+            down: true,
+            clicks: 1,
+            modifiers: 0,
+            display: None,
+        };
+        injector.button(left);
+        seen.lock().unwrap().clear();
+        injector.let_go(0);
+        let up = click(0, false).unwrap().0;
+        assert_eq!(*seen.lock().unwrap(), [i64::from(up.0) << 16]);
     }
 
     fn press(usage: u16, down: bool, modifiers: u8) -> Key {
