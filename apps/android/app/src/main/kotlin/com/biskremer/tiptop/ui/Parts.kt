@@ -122,6 +122,10 @@ private fun PlainButton(text: String, color: Color, modifier: Modifier, enabled:
 @Composable
 fun Modifier.lifted(shape: Shape): Modifier = dropShadow(shape, Shadow(radius = 56.dp, color = Theme.colors.shadow, offset = DpOffset(0.dp, 20.dp)))
 
+/** The same for a message or a hint. */
+@Composable
+fun Modifier.floats(shape: Shape): Modifier = dropShadow(shape, Shadow(radius = 36.dp, color = Theme.colors.shadow, offset = DpOffset(0.dp, 8.dp)))
+
 /** Something is on its way. */
 @Composable
 fun Busy(modifier: Modifier = Modifier) {

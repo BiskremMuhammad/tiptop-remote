@@ -75,7 +75,7 @@ sealed partial class Home : Grid
     {
         (this.model, this.window) = (model, window);
         stage.RenderTransform = camera;
-        empty = new(() => { }) { Opacity = 0.45, IsTabStop = false, IsHitTestVisible = false };
+        empty = new(() => { }) { IsTabStop = false, IsHitTestVisible = false };
         AutomationProperties.SetAccessibilityView(empty, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         loose = new LooseMessage(Theme.Small, Viewer.ProblemSeen).With(new Thickness(24, 48, 24, 0), down: VerticalAlignment.Top);
         list = new(Press, Actions, Viewer.ProblemSeen) { Visibility = Visibility.Collapsed, IsHitTestVisible = false, Opacity = 0 };
@@ -127,6 +127,7 @@ sealed partial class Home : Grid
     }
 
     /// Closes the open computer, or gives up on opening one.
+    public void CloseControls() => (live.Children.FirstOrDefault() as SessionView)?.CloseControls();
     public void Leave() { Viewer.Session?.Leave(); if (Viewer.Opening != null) Viewer.Cancel(); }
 
     /// Nothing else comes to the front while one is being opened or is open.
@@ -554,6 +555,8 @@ sealed partial class Prop : Button
     /// When something else is on its screen, the picture with that comes in on top.
     readonly Image next = new() { Stretch = Stretch.Uniform, Opacity = 0 };
     readonly Ellipse shadow = new() { Fill = Theme.Shadow };
+    /// All of the above. It gets paler at the side, and the ring doesn't.
+    readonly Canvas computer;
     readonly Border ring = new() { BorderBrush = Theme.Accent, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly CompositeTransform place;
     WriteableBitmap[] frames = [];
@@ -579,7 +582,8 @@ sealed partial class Prop : Button
         (Background, Padding, UseSystemFocusVisuals) = (Theme.Clear, new Thickness(0), false);
         RegisterPropertyChangedCallback(FocusStateProperty, (_, _) => ring.Visibility = FocusState == FocusState.Keyboard ? Visibility.Visible : Visibility.Collapsed);
         (HorizontalContentAlignment, VerticalContentAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
-        Content = new Canvas { Children = { shadow, image, next, ring } };
+        computer = new Canvas { Children = { shadow, image, next } };
+        Content = new Canvas { Children = { computer, ring } };
         place = Motion.Transform(this);
         Click += (_, _) => pressed();
     }
@@ -640,7 +644,7 @@ sealed partial class Prop : Button
         Motion.To(place, "TranslateY", to.Y, way, still, start?.Y);
         Motion.To(place, "ScaleX", to.Scale, way, still, start?.Scale);
         Motion.To(place, "ScaleY", to.Scale, way, still, start?.Scale);
-        Motion.To(this, "Opacity", to.Opacity, way, still, start?.Opacity);
+        Motion.To(computer, "Opacity", to.Opacity, way, still, start?.Opacity);
     }
 
     /// With nothing on it the screen is dark. A wallpaper that comes later fades in together with its bar.

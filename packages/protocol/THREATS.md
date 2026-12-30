@@ -75,7 +75,7 @@ What this doesn't cover is a device of yours that somebody has taken over. If yo
 | Open a computer with an unlocked phone | The biometric or the PIN, every time |
 | Guess the PIN | By hand: five tries on each computer, counted on disk before each check. Then it is off there until the biometric is used, or a newer PIN arrives. This doesn't stop somebody who has taken over one of your devices: see below |
 | Know the phone's own passcode | **Not stopped.** The system accepts it in place of the biometric, as you decided. Remove a lost device from another one |
-| Walk up to a computer you opened from afar, after you left it | It locks again if its screen was locked when you opened it, or at any moment while you were inside. **Not stopped** if it never was, while you are inside, for up to 20 seconds after a line broke, when Tiptop is killed there, or when the system doesn't take the lock: after 10 tries the screen stays open, when quitting after 5 seconds |
+| Walk up to a computer you opened from afar, after you left it | A Mac locks again if its screen was locked when you opened it, or at any moment while you were inside. **Not stopped** if it never was locked, while you are inside, for up to 20 seconds after a line broke, when Tiptop is killed there, or when the system doesn't take the lock: after 10 tries the screen stays open, when quitting after 5 seconds. **Not stopped** on Windows: a PC that is unlocked when you leave stays so. A locked one can't be unlocked through Tiptop at all |
 | Turn on hosting, add a device or change the PIN on an unlocked computer | Each asks for the owner |
 
 ### A device on your list that was taken over

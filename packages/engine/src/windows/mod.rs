@@ -489,6 +489,15 @@ pub trait ScreenEvents: Send + Sync {
     fn sized(&self, width: u32, height: u32) -> Result<(), PlatformError>;
     /// This PC can't show the pictures.
     fn failed(&self, why: String) -> Result<(), PlatformError>;
+    /// Somebody pressed Ctrl+Alt+Shift+T. Nothing is held at the other computer any more. All typing on this PC waits for the answer.
+    fn controls(&self) -> Result<(), PlatformError>;
+}
+
+/// On the other computer's screen from 0 to 1, as `Session.pointer` and `Session.button` take it, or in the panel in the app's own pixels.
+#[derive(uniffi::Record)]
+pub struct PicturePoint {
+    pub x: f64,
+    pub y: f64,
 }
 
 /// The other computer's screen on a `SwapChainPanel`, and this PC's keyboard going there. It lives as long as the session.
@@ -528,13 +537,16 @@ impl RemoteScreen {
         let glass = Arc::new(Glass::new(shape).map_err(problem)?);
         unsafe { glass.connect(panel as isize) }.map_err(problem)?;
 
-        let typed = session.clone();
+        let (typed, asked) = (session.clone(), events.clone());
         let hook = KeyboardHook::start(
             window as isize,
             alt_is_command,
             move |pressed| match pressed {
                 Pressed::Key(key) => typed.key(key.usage, key.down, key.is_repeat, key.modifiers),
                 Pressed::LostTrack => typed.release_all(),
+                Pressed::Controls => {
+                    let _ = asked.controls();
+                }
             },
         )
         .ok_or_else(|| Error::Platform {
@@ -580,6 +592,31 @@ impl RemoteScreen {
         });
     }
 
+    /// 1 is as big as fits, 5 the most. What is under `x`, `y` stays there. Returns the zoom it has now: on a very large panel the most is a
+    /// little less. This and the next three measure in the app's own pixels, from the panel's top left.
+    pub fn zoom(&self, to: f64, x: f64, y: f64) -> f64 {
+        self.glass.zoom(to, (x, y))
+    }
+
+    /// Moves a zoomed picture right and down. Returns how far it really went: 0 where its edge is there already.
+    pub fn move_picture(&self, dx: f64, dy: f64) -> PicturePoint {
+        let (x, y) = self.glass.move_by(dx, dy);
+        PicturePoint { x, y }
+    }
+
+    /// The way back from `spot`: where that place of the other screen is in the panel, for a pointer drawn over the picture. It may be
+    /// outside of the panel.
+    pub fn point(&self, x: f64, y: f64) -> PicturePoint {
+        let (x, y) = self.glass.point((x, y));
+        PicturePoint { x, y }
+    }
+
+    /// The place on the other screen that is drawn here, from 0 to 1, for the pointer. Beside the picture it is the nearest one.
+    pub fn spot(&self, x: f64, y: f64) -> PicturePoint {
+        let (x, y) = self.glass.spot((x, y));
+        PicturePoint { x, y }
+    }
+
     /// The window lost the keyboard: nothing may stay pressed there.
     pub fn release_all(&self) {
         KeyboardHook::forget_held();
@@ -593,6 +630,14 @@ impl RemoteScreen {
         // After `close` there may be another screen, and this one has no say about its keys.
         if hook.is_some() {
             KeyboardHook::take_keys(on);
+        }
+    }
+
+    /// Alt as Command and the Windows key as Option, from now on.
+    pub fn set_alt_is_command(&self, on: bool) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::set_alt_is_command(on);
         }
     }
 
