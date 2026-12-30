@@ -10,14 +10,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -60,8 +61,10 @@ private fun Shape(index: Int, isShown: Boolean, spot: DisplayShapes.Spot, modifi
         AbsoluteAlignment.BottomLeft,
     ) {
         val edge = if (isShown) 2.dp else 5.dp
-        Box(Modifier.padding(edge).sizeIn(20.dp, 20.dp, 28.dp, 28.dp).background(Theme.colors.panel, CircleShape).border(1.dp, Theme.colors.line, CircleShape).clearAndSetSemantics {}, Alignment.Center) {
-            Text("${index + 1}", size = Theme.small, weight = FontWeight.SemiBold, lines = 1)
+        // Round with every text size. The line is higher than its figure, so it may stand out of the spot.
+        val round = (20 * LocalDensity.current.fontScale).coerceIn(20f, 28f).dp
+        Box(Modifier.padding(edge).size(round).background(Theme.colors.panel, CircleShape).border(1.dp, Theme.colors.line, CircleShape).clearAndSetSemantics {}, Alignment.Center) {
+            Text("${index + 1}", Modifier.wrapContentSize(unbounded = true), size = Theme.small, weight = FontWeight.SemiBold, lines = 1)
         }
     }
 }

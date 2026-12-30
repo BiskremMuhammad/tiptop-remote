@@ -65,7 +65,7 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
             // In the same order as with a real computer: its first picture is there before its size is told.
             listener.cover()
             display = id
-            Thread.sleep(100)
+            Thread.sleep(30)
             tellSize()
             listener.sees(id)
         }
