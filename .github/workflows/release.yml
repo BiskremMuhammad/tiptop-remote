@@ -75,15 +75,19 @@ jobs:
           done
 
   # Both on one machine, because GitHub has few Macs. It gives up on a job after 15 minutes without one, so there are two more tries.
+  # Such a job never began, and that is all they ask: GitHub calls it cancelled in one place and failed in another. One that began and failed isn't tried again.
   apple:
     needs: number
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
-    outputs: &made { mac: "${{ steps.is.outputs.mac }}", ios: "${{ steps.is.outputs.ios }}", mac-sum: "${{ steps.is.outputs.mac-sum }}", ios-sum: "${{ steps.is.outputs.ios-sum }}" }
+    outputs: &made { began: "${{ steps.began.outputs.began }}", mac: "${{ steps.is.outputs.mac }}", ios: "${{ steps.is.outputs.ios }}", mac-sum: "${{ steps.is.outputs.mac-sum }}", ios-sum: "${{ steps.is.outputs.ios-sum }}" }
     env: &numbers { VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
     steps: &apple
+      - id: began
+        run: echo "began=yes" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - run: .github/xcode.sh
       # It writes the project that is built, so it is one fixed version.
       - run: |
           curl -sSfL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
@@ -123,16 +127,16 @@ jobs:
         with: { name: dry-run-ios, path: out/ios.zip, if-no-files-found: error, retention-days: 3 }
   apple-2:
     needs: [number, apple]
-    if: ${{ !cancelled() && needs.number.result == 'success' && needs.apple.result == 'cancelled' }}
-    runs-on: macos-26
+    if: ${{ always() && needs.number.result == 'success' && needs.apple.result != 'success' && !needs.apple.outputs.began }}
+    runs-on: xcode-27
     timeout-minutes: 40
     outputs: *made
     env: *numbers
     steps: *apple
   apple-3:
     needs: [number, apple-2]
-    if: ${{ !cancelled() && needs.number.result == 'success' && needs.apple-2.result == 'cancelled' }}
-    runs-on: macos-26
+    if: ${{ always() && needs.number.result == 'success' && contains(fromJSON('["failure", "cancelled"]'), needs.apple-2.result) && !needs.apple-2.outputs.began }}
+    runs-on: xcode-27
     timeout-minutes: 40
     outputs: *made
     env: *numbers
@@ -179,6 +183,12 @@ jobs:
       - run: rustup toolchain install --no-self-update
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with: { global-json-file: global.json }
+      # GitHub changes these with its machine, and nothing pins them. Only for the log.
+      - name: Windows SDK and C++ tools on this machine
+        continue-on-error: true
+        run: |
+          (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Lib" -Directory).Name
+          & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find 'VC\Tools\MSVC\*'
       - run: .github/release/version.sh stamp "$VERSION"
         shell: bash
       - run: .github/release/values.sh check
@@ -202,10 +212,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: dry-run-windows, path: out/windows.msix, if-no-files-found: error, retention-days: 3 }
 
-  # Everything after this needs it. So a build that fails can't leave the others with half a release.
+  # Everything after this needs it. So a build that fails can't leave the others with half a release. Whoever stops the run stops what comes after this.
   together:
     needs: [number, tested, apple, apple-2, apple-3, android, windows]
-    if: ${{ !cancelled() && needs.tested.result == 'success' && needs.android.result == 'success' && needs.windows.result == 'success' && (needs.apple.result == 'success' || needs.apple-2.result == 'success' || needs.apple-3.result == 'success') }}
+    if: ${{ always() && needs.tested.result == 'success' && needs.android.result == 'success' && needs.windows.result == 'success' && (needs.apple.result == 'success' || needs.apple-2.result == 'success' || needs.apple-3.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
