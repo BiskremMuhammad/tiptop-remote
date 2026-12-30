@@ -20,6 +20,7 @@ pub(crate) struct Choice {
 impl Choice {
     /// Any list ends the waiting.
     pub fn listed(&mut self, list: Vec<Display>) {
+        self.is_alone &= list.len() == 1;
         (self.list, self.asked) = (list, None);
     }
 
@@ -52,9 +53,9 @@ impl Choice {
 
     /// A picture of this display is on the screen.
     pub fn seen(&mut self, display: u32) {
-        if self.shown != Some(display) {
-            (self.shown, self.asked) = (Some(display), None);
-        }
+        self.shown = Some(display);
+        // It may be one that was asked for before the last one, or that the host chose. Then the waiting goes on.
+        self.asked.take_if(|asked| *asked == display);
         self.settle();
     }
 
@@ -151,6 +152,26 @@ mod tests {
         choice.taken(Some(2), false);
         choice.seen(2);
         assert_eq!(choice.place(), Some(Some(2)));
+    }
+
+    #[test]
+    fn asking_twice_quickly_waits_for_the_last_one() {
+        let mut choice = begun(&[1, 2, 3]);
+        assert!(choice.ask(2) && choice.ask(3));
+        choice.taken(Some(2), false);
+        choice.seen(2);
+        // The host is on its way to 3 and would ignore a click.
+        assert!(choice.shown() == Some(2) && choice.place().is_none());
+        choice.taken(Some(3), false);
+        choice.seen(3);
+        assert_eq!(choice.place(), Some(Some(3)));
+        assert!(choice.typing_waits());
+        // Or the last one can't be shown.
+        assert!(choice.ask(1) && choice.ask(2));
+        choice.seen(1);
+        assert!(choice.place().is_none());
+        choice.listed(list(&[1, 2, 3]));
+        assert_eq!(choice.place(), Some(Some(1)));
     }
 
     #[test]

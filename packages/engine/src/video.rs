@@ -234,9 +234,18 @@ impl Pictures {
         }
     }
 
-    /// The host has only one display left.
-    pub fn is_alone(&self) {
-        self.lock().alone = Alone::Listed;
+    /// A list came. `is_alone`: the host has only one display left.
+    pub fn listed(&self, is_alone: bool) {
+        let mut state = self.lock();
+        if is_alone {
+            state.alone = Alone::Listed;
+        } else {
+            // Another one is back, so typing waits for a click after all.
+            state.alone = Alone::No;
+            for picture in &mut state.pictures {
+                picture.is_alone = false;
+            }
+        }
     }
 
     pub fn configure(&self, mut config: VideoConfig) {
@@ -312,6 +321,7 @@ impl Pictures {
                     // It replaces everything before it.
                     for old in std::mem::take(&mut state.pictures) {
                         self.confirm(old.sequence);
+                        picture.is_alone |= old.is_alone;
                     }
                     // Others may follow every second. The first one counts, until something fails.
                     if std::mem::take(&mut state.needs_keyframe) {
@@ -374,6 +384,9 @@ impl Pictures {
         let mut state = self.lock();
         for old in std::mem::take(&mut state.pictures) {
             self.confirm(old.sequence);
+            if old.is_alone && state.alone == Alone::No {
+                state.alone = Alone::Configured;
+            }
         }
         state.misses_whole();
         state.current = None;
@@ -628,7 +641,13 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
         });
     }
 
-    /// Like [`submit`](Self::submit), for a computer with several displays. The first one that comes is shown. A picture of another one waits,
+    /// Say it before the session goes on. Pictures of any other display then wait for [`switch_to`](Self::switch_to).
+    pub(crate) fn begin_with(&self, display: u32) {
+        self.0.change(|slot| slot.display = Some(display));
+    }
+
+    /// Like [`submit`](Self::submit), for a computer with several displays. Without [`begin_with`](Self::begin_with) the first one that
+    /// comes is shown. A picture of another one waits,
     /// and that is what `true` means.
     pub(crate) fn submit_from(&self, display: u32, picture: P) -> bool {
         let mut waits = false;

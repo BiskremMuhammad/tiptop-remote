@@ -21,7 +21,7 @@ use crate::{
     screens::Screens,
     session::SessionEvents,
     video::VideoSender,
-    wallpaper::{Pixels, PlainJpeg, guarded},
+    wallpaper::{LARGEST_PREVIEW, Pixels, PlainJpeg, guarded},
 };
 
 /// No more than four in a second.
@@ -119,7 +119,7 @@ impl Previews {
             let most = match (is_narrow, sender.is_relayed()) {
                 (true, _) => 8_192,
                 (_, true) => 16_384,
-                _ => 32_768,
+                _ => LARGEST_PREVIEW,
             };
             let made = match screens.handle(id) {
                 None => None,
@@ -340,6 +340,12 @@ impl Asking {
         };
         let Some(number) = lock(&self.state).answered(id) else {
             return;
+        };
+        // One that is too large is none, and isn't even copied.
+        let jpeg = if jpeg.len() > LARGEST_PREVIEW {
+            &[]
+        } else {
+            jpeg
         };
         let (own, events, jpeg) = (self.clone(), events.clone(), jpeg.to_vec());
         spawn_blocking(move || {

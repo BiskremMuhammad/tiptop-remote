@@ -239,6 +239,12 @@ impl ViewerSession {
         self.choice().seen(display);
     }
 
+    /// How long ago the last piece of a picture or of something else that is big arrived. On a slow line a new display may take long: give up
+    /// only when 5 seconds passed since asking and since the last piece.
+    pub fn since_piece(&self) -> Duration {
+        self.sender.since_piece()
+    }
+
     /// The display in the picture that is on the screen. `None`: the other computer knows only its main one.
     pub fn shown_display(&self) -> Option<u32> {
         self.choice().shown()
@@ -399,9 +405,7 @@ async fn keep_reading(
                     own.listed(displays.clone());
                     asking.listed(own.others(), &displays);
                     drop(own);
-                    if displays.len() == 1 {
-                        pictures.is_alone();
-                    }
+                    pictures.listed(displays.len() == 1);
                     events.displays(displays)
                 }
                 None => Ok(()),
@@ -528,7 +532,7 @@ impl HostSession {
             }
             std::future::pending::<()>().await;
         });
-        let mut gate = screens.map(|screens| Gate::new(screens, self.sender.clone(), input.0));
+        let mut gate = screens.map(|screens| Gate::new(screens, self.sender.clone(), video));
         loop {
             let due = gate.as_mut().and_then(|gate| gate.look(video, input.0));
             let screens = gate.as_ref().map(Gate::screens);
@@ -611,10 +615,10 @@ fn apply_shown<P: Send + Sync + 'static>(
         MessageType::Pointer => gate.pointer(pointer(payload)?, video, input),
         MessageType::Button => gate.button(button(payload)?, video, input),
         MessageType::Scroll => gate.scroll(decode(payload)?, video, input),
-        MessageType::Key => gate.key(decode(payload)?, video, input),
+        MessageType::Key => gate.key(decode(payload)?, input),
         MessageType::Text => {
             let text = decode::<Text>(payload)?.plain();
-            if gate.types(video) {
+            if gate.types() {
                 input.text(text);
             }
         }

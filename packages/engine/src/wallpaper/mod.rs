@@ -17,6 +17,7 @@ mod visits;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+pub(crate) use jpeg::LARGEST_PREVIEW;
 #[cfg(all(windows, feature = "uniffi"))]
 pub(crate) use jpeg::PREVIEW_SIDE;
 pub use jpeg::{Pixels, PlainJpeg};
