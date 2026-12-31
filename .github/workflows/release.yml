@@ -161,28 +161,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs: { is: "${{ steps.is.outputs.is }}", sum: "${{ steps.is.outputs.sum }}", notices: "${{ steps.notices.outputs.notices }}" }
-    # The four for notifications stand in every finished app too. The key is a secret only so that no log shows it.
     env:
       VERSION: ${{ needs.number.outputs.version }}
       BUILD: ${{ needs.number.outputs.build }}
-      FIREBASE_APP: ${{ vars.FIREBASE_APP }}
-      FIREBASE_KEY: ${{ secrets.FIREBASE_KEY }}
-      FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT }}
-      FIREBASE_NUMBER: ${{ vars.FIREBASE_NUMBER }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: rustup toolchain install --no-self-update
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006" > /dev/null'
       - run: .github/release/version.sh stamp "$VERSION"
+      # The four for them stand in every finished app too. The key is a secret only so that no log shows it. When they are missing or not the approved ones,
+      # Android is built without them and not sent, and the Mac and the iPhone don't wait for it.
       - name: Whether it gets notifications
         id: notices
+        env:
+          FIREBASE_APP: ${{ vars.FIREBASE_APP }}
+          FIREBASE_KEY: ${{ secrets.FIREBASE_KEY }}
+          FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT }}
+          FIREBASE_NUMBER: ${{ vars.FIREBASE_NUMBER }}
         run: |
-          if [ -z "$FIREBASE_APP$FIREBASE_KEY$FIREBASE_PROJECT$FIREBASE_NUMBER" ]; then echo "notices=no" | tee -a "$GITHUB_OUTPUT"; exit 0; fi
-          apps/android/check-firebase.sh
-          .github/release/values.sh check firebase
-          echo "notices=yes" | tee -a "$GITHUB_OUTPUT"
+          notices=no
+          if apps/android/check-firebase.sh && .github/release/values.sh check firebase; then notices=yes; else echo "::warning::Android's values for notifications are missing or aren't the approved ones. So it isn't sent to Google Play."; fi
+          echo "notices=$notices" | tee -a "$GITHUB_OUTPUT"
       - name: Build it, unsigned
+        env: &firebase
+          FIREBASE_APP: ${{ steps.notices.outputs.notices == 'yes' && vars.FIREBASE_APP || '' }}
+          FIREBASE_KEY: ${{ steps.notices.outputs.notices == 'yes' && secrets.FIREBASE_KEY || '' }}
+          FIREBASE_PROJECT: ${{ steps.notices.outputs.notices == 'yes' && vars.FIREBASE_PROJECT || '' }}
+          FIREBASE_NUMBER: ${{ steps.notices.outputs.notices == 'yes' && vars.FIREBASE_NUMBER || '' }}
         run: |
           .github/release/values.sh check
           cd apps/android
@@ -190,6 +196,7 @@ jobs:
             -Ptiptop.firebase.app="$FIREBASE_APP" -Ptiptop.firebase.key="$FIREBASE_KEY" -Ptiptop.firebase.project="$FIREBASE_PROJECT" -Ptiptop.firebase.number="$FIREBASE_NUMBER"
       - name: What the finished app says
         id: is
+        env: *firebase
         run: |
           mkdir out && cp apps/android/app/build/outputs/bundle/release/app-release.aab out/android.aab
           .github/release/values.sh inside "SERVER GOOGLE_WEB$([ -z "$FIREBASE_APP" ] || echo " FIREBASE_APP FIREBASE_KEY FIREBASE_PROJECT FIREBASE_NUMBER")" out/android.aab
@@ -594,7 +601,7 @@ jobs:
                   sys.exit(f"Google still looks at the version before, and this doesn't take it back. {version} isn't out. When that one is out, press \"Re-run failed jobs\".")
               try: said = json.loads(said)["error"]["message"]
               except Exception: said = error.reason
-              sys.exit(f"Google said no ({error.code}): {said}\nNobody got anything. If it names the key that signed it: a new upload key counts only after about two days. Then press \"Re-run failed jobs\".")
+              sys.exit(f"Google said no ({error.code}): {said}\nNobody got anything. If it names the key that signed it: Google Play knows another upload key than this one. When it is right, press \"Re-run failed jobs\".")
           if is_public: done("sent", f"{version} ({build}) is with Google Play, for everybody. It goes public by itself when Google says yes.")
           done("waits", f"Google Play has no public Tiptop yet. So {version} ({build}) waits in the internal test. When the first one is public, start this job again.")
 
@@ -619,7 +626,7 @@ jobs:
               sent) echo "- $1: sent for everybody. It goes public by itself when the store says yes";;
               waits) echo "- $1: not public yet, because the first version isn't out there. Its job says where this one waits. When the first one is out, start that job again";;
               off) echo "- $1: nothing. The owner's setup for it isn't done yet, so it goes by hand";;
-              silent) echo "- $1: nothing. The values for notifications are missing, so it goes by hand";;
+              silent) echo "- $1: nothing. Its values for notifications are missing or aren't the approved ones. The run's warning says which";;
               *) echo "- $1: NOT sent. Its job says why. Then press \"Re-run failed jobs\"";;
             esac
           }

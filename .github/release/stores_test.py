@@ -102,6 +102,16 @@ try:
         used = set(re.findall(r"\$\{\{ (?:secrets|vars)\.(\w+) \}\}", job(upload)))
         ok(f"{upload}: it looks for every key that it uses", asked == used, asked ^ used)
 
+    # Android's values for notifications: whatever is wrong with them, the job goes on, so that the Mac and the iPhone don't wait.
+    name = "Whether it gets notifications"
+    for folder in ("apps/android", ".github/release"): (try_in / "work" / folder).mkdir(parents=True)
+    for what, shapes, approved, answer in (("right", 0, 0, "yes"), ("missing or malformed", 1, 0, "no"), ("not the approved ones", 0, 1, "no")):
+        for path, code in (("apps/android/check-firebase.sh", shapes), (".github/release/values.sh", approved)):
+            (script := try_in / "work" / path).write_text(f"#!/bin/bash\nexit {code}\n"); script.chmod(0o755)
+        (try_in / "output").write_text("")
+        ok(f"Android's values for notifications are {what}: {answer}, and the job goes on", run(name)[0] == 0 and (try_in / "output").read_text() == f"notices={answer}\n")
+    ok("a store that says no holds up neither the Mac nor the other store", not any(set(UPLOADS) & behind(name) for name in ("proof", "together")) and "google-play" not in behind("app-store-3") and not {"app-store", "app-store-2", "app-store-3"} & behind("google-play"))
+
     name = "The list of Android versions is online"
     if shutil.which("jq"):
         for what, answer, good in (("a right list", '{"public":{"name":"1.26.1229","build":1303}}', True), ("no list", "", False), ("a page instead of a list", "<html>", False), ("a list without a build", '{"public":{"name":"1.26.1229"}}', False)):
