@@ -6,9 +6,23 @@ import SwiftUI
 final class SessionControls {
     private(set) var isOpen = false
     private(set) var tips: Tips.Kind?
-    /// The list of shortcuts, while their key is held.
-    private(set) var isListing = false
-    /// What our letters do now, in the order of the list. The session's view says so. It holds the session, so the end of that empties it.
+    /// The panel of the shortcuts, as one sees it. It is open while their key is held. After a choice it is lit for a moment, and then it fades.
+    enum Panel { case gone, open, lit, fading }
+    private(set) var panel = Panel.gone
+    /// Which tile lights up.
+    private(set) var lit: Character?
+    /// Something can be chosen in it.
+    var isListing: Bool { panel == .open }
+    /// It goes, but its key is still held. Until it is gone nothing gets through to the other computer.
+    private(set) var isLeaving = false
+    /// Nothing else is open. It goes with its key, so nobody may take the keys away from the screen meanwhile.
+    var isOnlyListing: Bool { !isOpen && tips == nil && (isListing || isLeaving) }
+    /// Its names and signs. They don't change any more once something was chosen.
+    var listed: [Shortcut] { panel == .open ? shortcuts?() ?? [] : kept }
+    @ObservationIgnored private var kept: [Shortcut] = []
+    @ObservationIgnored private var going: Task<Void, Never>?
+    @ObservationIgnored var panelWent: (() -> Void)?
+    /// What our letters do now. The session's view says so. It holds the session, so the end of that empties it.
     @ObservationIgnored var shortcuts: (() -> [Shortcut])?
     /// 1 shows all of the picture. The screen says so whenever it changes.
     var zoom: Double = 1
@@ -23,7 +37,7 @@ final class SessionControls {
     static let mouse = "fingerIsMouse"
     static var isMouse: Bool { UserDefaults.standard.bool(forKey: mouse) }
 
-    var cover: KeyGate.Cover { tips != nil ? .tips : isOpen || isListing ? .asks : .none }
+    var cover: KeyGate.Cover { tips != nil ? .tips : isOpen || isListing || isLeaving ? .asks : .none }
 
     /// What a keyboard can reach in the controls, in the order they stand there.
     enum Stop: Hashable { case display(Int), zoomOut, fit, zoomIn, alt, tile(Int), leave }
@@ -35,11 +49,51 @@ final class SessionControls {
 
     private func set(_ open: Bool, _ kind: Tips.Kind?, _ stop: Stop? = nil, list: Bool = false) {
         guard open != isOpen || kind != tips || list != isListing else { return }
-        (isOpen, tips, ring, isListing) = (open, kind, FocusRing(stop), list)
+        let wasListing = isListing
+        (isOpen, tips, ring) = (open, kind, FocusRing(stop))
+        if list { going?.cancel(); (panel, lit, isLeaving, kept) = (.open, nil, false, []) } else if wasListing { leave() }
         if !open { stops = []; pressDisplay = nil }
         changed?()
-        choiceChanged?(open || list)
+        choiceChanged?(open || panel != .gone)
     }
+
+    /// Its key is still held, unless `keepKeys` says otherwise.
+    private func leave(lit letter: Character? = nil) {
+        kept = listed
+        let shows = kept.contains { $0.letter == letter && !$0.leadsAway }
+        (panel, lit, isLeaving) = (shows ? .lit : .fading, letter, true)
+        going?.cancel()
+        going = Task { [weak self] in
+            if shows {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                self?.panel = .fading
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            if !Task.isCancelled { self?.dropPanel() }
+        }
+    }
+    /// Something in it was chosen, and happens right after this. A tenth display has no key.
+    func light(_ letter: Character?) {
+        guard isListing else { return }
+        leave(lit: letter)
+        changed?()
+    }
+    /// Whether other keys still have to wait for the end of it.
+    func keepKeys(_ on: Bool) {
+        guard isLeaving != on, !on || panel == .lit || panel == .fading else { return }
+        isLeaving = on
+        changed?()
+    }
+    /// Gone, without a fade.
+    func dropPanel() {
+        guard panel != .gone else { return }
+        going?.cancel()
+        (panel, lit, kept) = (.gone, nil, [])
+        choiceChanged?(isOpen)
+        panelWent?()
+    }
+
     /// "Slow connection" hangs below the small controls, for a moment.
     var saysSlow = false
     /// Whether the displays can be chosen now, so that their small pictures are wanted.
@@ -380,7 +434,7 @@ struct Tile: View {
 extension Tile {
     /// The same two by our letters.
     @MainActor static func shortcuts(_ session: RemoteSession, send: @escaping () -> Void) -> [Shortcut] {
-        zip(files(session, send: send), [("S", "Send files"), ("G", "Get files")] as [(Character, String)]).map { Shortcut(letter: $1.0, words: $1.1, isOff: $0.isOff, press: $0.action) }
+        zip(files(session, send: send), [("S", "Send files"), ("G", "Get files")] as [(Character, String)]).map { Shortcut(letter: $1.0, name: $1.1, icon: $0.icon, isOff: $0.isOff, leadsAway: $1.0 == "S", press: $0.action) }
     }
 }
 

@@ -37,7 +37,7 @@ final class RemoteScreenView: UIView {
         }
         if cover != .none { shortcuts.covered(byQuestion: isAsked) }
         if !controls.isListing { shortcuts.listClosed() }
-        if isAsked { typing.resignFirstResponder(); resignFirstResponder() } else if !controls.isListing { takeKeys() }
+        if isAsked { typing.resignFirstResponder(); resignFirstResponder() } else if !controls.isOnlyListing { takeKeys() }
     }
     private var clipboard: ClipboardSync?
     private var viewport = Viewport()
@@ -95,7 +95,7 @@ final class RemoteScreenView: UIView {
         buttons.forget()
         keys.releaseAll()
         // The list stays only as long as the screen hears of its key.
-        guard !controls.isListing else { return }
+        guard !controls.isOnlyListing else { return }
         isLeftDown = false
         typing.resignFirstResponder()
         resignFirstResponder()

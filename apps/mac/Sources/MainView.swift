@@ -400,6 +400,7 @@ struct SessionView: View {
     /// The system's window for choosing files, while it is up.
     @State private var chooser: NSOpenPanel?
     private var controls: SessionControls { session.controls }
+    private static let larger = "arrow.up.left.and.arrow.down.right", smaller = "arrow.down.right.and.arrow.up.left"
 
     var body: some View {
         let tips = isCovered ? nil : controls.tips
@@ -407,7 +408,7 @@ struct SessionView: View {
             Color.black
             RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true)
                 .overlay { if let tips { Tips(kind: tips, columns: 1, top: isSmall && !hasBar ? max(below, round.maxY) : 0) { controls.closeTips() }.transition(.opacity) } }
-                .overlay { ShortcutLayer(session: session) }.padding(.top, isOver ? 0 : 40)
+                .overlay { ShortcutLayer(session: session, top: isOver && hasBar ? 40 : 0) }.padding(.top, isOver ? 0 : 40)
             SlowDisplay(displays: session.displays).frame(maxWidth: .infinity, maxHeight: .infinity)
             if session.files.isDropping { dropHint.transition(.opacity) }
             if !isSmall || hasBar { DisplayNote(displays: session.displays).padding(.top, hasBar ? 52 : session.files.isQuiet ? 12 : 54) }
@@ -424,7 +425,7 @@ struct SessionView: View {
             if hasBar { bar.transition(.move(edge: .top)) }
             if !isCovered {
                 ControlsLayer(session: session, icon: isSmall && !isFromBar ? round : icon, bar: 40, setZoom: { session.screen.setZoom($0) }, tiles: Tile.files(session, send: chooseFiles) + [
-                    Tile(name: isFull ? "Exit full screen" : "Full screen", icon: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", letter: "F") { controls.close(); session.screen.window?.toggleFullScreen(nil) },
+                    Tile(name: isFull ? "Exit full screen" : "Full screen", icon: isFull ? Self.smaller : Self.larger, letter: "F") { controls.close(); session.screen.window?.toggleFullScreen(nil) },
                     Tile(name: "Tips", icon: "lightbulb") { controls.show(.zoom) }])
             }
         }
@@ -480,11 +481,11 @@ struct SessionView: View {
 
     /// Only what is the same for the whole session: this view may be another one by then.
     private var shortcuts: () -> [Shortcut] {
-        { [session, controls, chooser = $chooser] in
+        { [session, controls, chooser = $chooser, isFull = $isFull] in
             session.displayShortcuts + Tile.shortcuts(session) { Self.chooseFiles(session, chooser) } + [
-                Shortcut(letter: "F", words: "Full screen") { controls.close(); session.screen.window?.toggleFullScreen(nil) },
-                Shortcut(letter: "C", words: "Controls") { controls.isOpen ? controls.close() : controls.openByKeyboard() },
-                Shortcut(letter: "L", words: "Leave") { session.leave() }]
+                Shortcut(letter: "F", name: isFull.wrappedValue ? "Exit full screen" : "Full screen", icon: isFull.wrappedValue ? Self.smaller : Self.larger) { controls.close(); session.screen.window?.toggleFullScreen(nil) },
+                Shortcut(letter: "C", name: "Controls", icon: "slider.horizontal.3", leadsAway: true) { controls.isOpen ? controls.close() : controls.openByKeyboard() },
+                Shortcut(letter: "L", name: "Leave", icon: "xmark", leadsAway: true) { session.leave() }]
         }
     }
 
