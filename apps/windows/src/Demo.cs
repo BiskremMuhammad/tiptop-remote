@@ -1,4 +1,5 @@
 #if DEMO
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -219,11 +220,12 @@ static partial class Demo
                     // One of ours, and what it lights stays lit until `letgo`.
                     case "lights": ShortcutRow.StaysLit = true; var code = value[0] switch { 'D' => (byte)0x20, 'G' => (byte)0x22, _ => (byte)0x03 }; await Strike(window, ((byte)value[0], code, true), ((byte)value[0], code, false)); break;
                     case "letgo": await Strike(window, Own(false)); Must(!Find<ShortcutRow>(window).Any(), "and goes"); ShortcutRow.StaysLit = false; break;
-                    case "dimmed": await Dimmed(window, value); break;
+                    case "dimmed": await Dimmed(window, model, value); break;
+                    case "pushes": await Pushes(window); break;
                     case "picks": await Picks(window, model, int.Parse(value)); break;
                     case "fingers": await Hands(window, model, value); break;
                     case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;
-                    case "moving": await Moving(window, model, isSending: value == "there"); break;
+                    case "moving": await Moving(window, model, isSending: value != "here", isLong: value == "long"); break;
                     case "say": model.Viewer.Session!.Files.Say("That can’t be sent."); await Task.Delay(300); break;
                     // Under a name that the picture then shows.
                     case "report": EngineTools.DemoCopy([.. Enumerable.Range(1, int.Parse(value)).Select(i => Sample(i == 1 ? "Report.pdf" : $"Picture {i}.png", 3))]); await Task.Delay(700); break;
@@ -334,7 +336,7 @@ static partial class Demo
     {
         foreach (var (key, code, down) in keys)
         {
-            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+            MustBeInFront(window.Handle);
             // The right Alt and the right Ctrl are the left ones with a mark, and the Windows key has it too.
             keybd_event(key, code, (down ? 0u : 2u) | (key is 0xA3 or 0xA5 or 0x5B ? 1u : 0), 0);
             await Task.Delay(40);
@@ -353,7 +355,7 @@ static partial class Demo
         ClientToScreen(window.Handle, ref corner);
         foreach (var (what, data) in (IEnumerable<(uint, int)>)[(0x8001, 0), .. does])
         {
-            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+            MustBeInFront(window.Handle);
             // Rounded up, or it may end one before the place.
             mouse_event(what | 0x8001, (int)Math.Ceiling((corner.X + x * scale) * 65535 / (Native.GetSystemMetrics(0) - 1)), (int)Math.Ceiling((corner.Y + y * scale) * 65535 / (Native.GetSystemMetrics(1) - 1)), unchecked((uint)data), 0);
             await Task.Delay(150);
@@ -380,7 +382,7 @@ static partial class Demo
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (isUp.Contains(false))
             {
-                MustBeInFront(Native.GetForegroundWindow() == handle);
+                MustBeInFront(handle);
                 var now = clock.Elapsed.TotalSeconds;
                 var told = new List<Contact>();
                 for (var i = 0; i < fingers.Length; i++)
@@ -541,16 +543,33 @@ static partial class Demo
         Must(model.Viewer.Session == null, "L leaves");
     }
 
-    /// A tile that has nothing to do now: by key and by mouse. Our key is held.
-    static async Task Dimmed(MainWindow window, string name)
+    /// In full screen there is no bar, also after the list, until the mouse pushes against the top edge.
+    static async Task Pushes(MainWindow window)
     {
+        var view = Find<SessionView>(window).Single();
+        bool HasBar() => Find<ButtonBase>(window).Any(button => NameOf(button) == "Leave");
+        await Mouse(window, view.ActualWidth / 2, view.ActualHeight / 2);
+        await Task.Delay(300);
+        Must(window.IsFull && !HasBar(), "in full screen there is no bar");
+        await Mouse(window, view.ActualWidth / 2, 0);
+        await Task.Delay(300);
+        Must(HasBar(), "and the top edge brings it");
+    }
+
+    /// A tile that has nothing to do now: by key and by mouse. Our key is held, and a file is on its way there all the time.
+    static async Task Dimmed(MainWindow window, AppModel model, string name)
+    {
+        void Moves(string when) => Must(model.Viewer.Session!.Files.IsSending, $"the file is still on its way {when}");
         var words = name.Replace('_', ' ');
         var row = Find<ShortcutRow>(window).Single();
         var tile = Find<ButtonBase>(row).Single(button => NameOf(button) == words);
         Must(!tile.IsEnabled, "it is off");
+        Moves("before the key");
         await Strike(window, ((byte)name[0], 0x1F, true), ((byte)name[0], 0x1F, false));
+        Moves("after the key");
         var at = tile.TransformToVisual(window.Content).TransformPoint(new(tile.ActualWidth / 2, 30));
         await Click(window, at.X, at.Y);
+        Moves("after the press");
         Must(Find<ShortcutRow>(window).Contains(row) && !row.IsGoing, "its key and a press do nothing, and the list stays");
     }
     [LibraryImport("user32.dll", EntryPoint = "LoadKeyboardLayoutW", StringMarshalling = StringMarshalling.Utf16)] private static partial nint LoadKeyboardLayout(string name, uint flags);
@@ -633,7 +652,22 @@ static partial class Demo
     static void Must(bool isTrue, string what) { if (!isTrue) throw new InvalidOperationException(what); Log("ok: " + what); }
 
     /// Real keys go to whatever window is in front, so they are only pressed while that is the demo's.
-    static void MustBeInFront(bool isIt) { if (!isIt) throw new InvalidOperationException("Stopped: the demo's window isn't in front, and the keys would go to another one"); }
+    static void MustBeInFront(bool isIt) { if (!isIt) throw new InvalidOperationException($"Stopped: the demo's window isn't in front, and the keys would go to another one: {Front()}"); }
+    static void MustBeInFront(nint window) => MustBeInFront(Native.GetForegroundWindow() == window);
+
+    /// Which window that is, by its title and its program.
+    static string Front()
+    {
+        var window = Native.GetForegroundWindow();
+        var title = new char[200];
+        var length = GetWindowText(window, title, title.Length);
+        GetWindowThreadProcessId(window, out var id);
+        string program;
+        try { using var process = Process.GetProcessById((int)id); program = process.ProcessName; } catch (ArgumentException) { program = "none"; }
+        return $"“{new string(title, 0, length)}” of {program}";
+    }
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowTextW", StringMarshalling = StringMarshalling.Utf16)] private static partial int GetWindowText(nint window, [Out] char[] title, int most);
+    [LibraryImport("user32.dll")] private static partial uint GetWindowThreadProcessId(nint window, out uint process);
 
     /// Really presses keys on this PC while the other computer is in front, and looks at what arrived there.
     static async Task Keys(MainWindow window)
@@ -655,11 +689,11 @@ static partial class Demo
     }
 
     /// Starts with something big, and comes back while it is under way.
-    static async Task Moving(MainWindow window, AppModel model, bool isSending)
+    static async Task Moving(MainWindow window, AppModel model, bool isSending, bool isLong)
     {
         var files = model.Viewer.Session!.Files;
         var big = Sample("Long.mov", 0);
-        using (var file = File.OpenWrite(big)) file.SetLength(600_000_000);
+        using (var file = File.OpenWrite(big)) file.SetLength(isLong ? 4_000_000_000 : 600_000_000);
         if (isSending) files.Send([big]);
         else
         {
@@ -1467,7 +1501,7 @@ static partial class Demo
         var (scale, place, size) = (window.Content.XamlRoot.RasterizationScale, window.AppWindow.Position, window.AppWindow.Size);
         // The window's own edges are outside of what it shows.
         var edge = (size.Width - window.AppWindow.ClientSize.Width) / 2;
-        MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+        MustBeInFront(window.Handle);
         // Tells whether the window heard of the mouse at all.
         var heard = "nothing";
         var hears = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) => heard = $"{e.GetCurrentPoint(window.Content).Position}");
@@ -1581,7 +1615,7 @@ static partial class Demo
 
     static async Task Key(MainWindow window, Windows.System.VirtualKey key)
     {
-        MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+        MustBeInFront(window.Handle);
         keybd_event((byte)key, 0, 0, 0);
         keybd_event((byte)key, 0, 2, 0);
         await Task.Delay(300);
@@ -1850,7 +1884,7 @@ static partial class Demo
         // With their scan codes, or they mean nothing to the other computer.
         void Send(byte key, byte code, bool down)
         {
-            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+            MustBeInFront(window.Handle);
             keybd_event(key, code, down ? 0u : 2u, 0);
         }
         async Task Tap(byte key, byte code) { Send(key, code, true); Send(key, code, false); await Task.Delay(300); }
