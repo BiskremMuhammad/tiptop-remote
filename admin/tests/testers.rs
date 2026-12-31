@@ -25,7 +25,6 @@ async fn site() -> (Site, Arc<Mutex<Option<String>>>) {
     let site = Site::with(|config| {
         config.places.list = there;
         config.list_lives = Duration::ZERO;
-        config.takes_testers = true;
     })
     .await;
     (site, list)
@@ -187,22 +186,4 @@ async fn only_super_admins_and_admins_with_a_passkey() {
     let (_, team) = sam.get("/api/team").await;
     assert_eq!(team["log"][0]["what"], "testerAdded");
     let _ = key;
-}
-
-#[tokio::test]
-async fn until_the_privacy_page_says_so_only_the_first_super_admins() {
-    // As it is when nobody changes a setting.
-    let site = Site::new().await;
-    let (mut sam, key) = sam(&site).await;
-    for who in [KIM, "ann@gmail.com"] {
-        let (status, why) = sam.act(&key, put("addTester", who, &["iphone"])).await;
-        assert_eq!((status, &why["error"]), (409, &json!("notYet")));
-    }
-    assert_eq!(site.ask::<i64>("SELECT count(*) FROM testers"), 0);
-    let first = put("addTester", "s.am@gmail.com", &["iphone"]);
-    assert_eq!(sam.act(&key, first).await.0, 200);
-    // Whoever is there can always go.
-    let out = put("setTester", FIRST, &[]);
-    assert_eq!(sam.act(&key, out).await.0, 200);
-    assert_eq!(testers(&mut sam).await, json!([]));
 }
