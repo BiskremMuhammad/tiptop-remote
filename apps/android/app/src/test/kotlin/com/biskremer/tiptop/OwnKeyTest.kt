@@ -23,6 +23,7 @@ class OwnKeyTest {
         override fun can(letter: Char) = letter !in cannot
         override fun act(letter: Char) { did += "$letter" }
         override fun list(shows: Boolean) { assertTrue("Twice", listShows != shows); listShows = shows; did += if (shows) "list" else "gone" }
+        override fun light(letter: Char) { assertTrue("Not there", listShows); listShows = false; did += "light $letter" }
         override fun clock(runs: Boolean) { clockRuns = runs }
     }) { readsAloud }
     private fun there(key: Int, down: Boolean) {
@@ -59,9 +60,35 @@ class OwnKeyTest {
         assertTrue(there.isEmpty())
     }
 
-    @Test fun `a letter from the list does it, and the list goes first`() {
-        down(ALT); halfASecond(); down(S); did("list", "gone", "S")
+    @Test fun `a letter from the list lights and does it at once`() {
+        down(ALT); halfASecond(); down(S); did("list", "light S", "S")
         up(ALT); up(S); did()
+    }
+
+    @Test fun `while the list goes nothing slips through, and our letters still work`() {
+        for (close in listOf({ down(S); up(S); did("list", "light S", "S") }, { own.closed(); did("list", "gone") })) {
+            down(ALT); halfASecond(); close()
+            assertTrue(own.keepsPresses)
+            own.clicked(); own.closed(); own.picked('S'); down(X); again(X); did()
+            down(D); up(D); did("D")
+            own.gone(); assertFalse(own.keepsPresses)
+            up(X); did()
+            // Nothing can be seen any more: another key is the computer's.
+            down(X); up(X); up(ALT); did("e6+", "1b+", "1b-", "e6-")
+        }
+    }
+
+    @Test fun `once our key is let go the next one gets there, also while the list still fades`() {
+        down(ALT); halfASecond(); down(S); up(S); up(ALT); did("list", "light S", "S")
+        assertFalse(own.keepsPresses)
+        down(X); up(X); own.gone(); down(X); up(X); did("1b+", "1b-", "1b+", "1b-")
+    }
+
+    @Test fun `a press on the list does the same as its letter, and nothing when that is off or the list is on its way out`() {
+        cannot = setOf('S')
+        down(ALT); halfASecond(); own.picked('S'); did("list")
+        own.picked('D'); own.picked('D'); did("light D", "D")
+        up(ALT); own.picked('D'); did()
     }
 
     @Test fun `while the list shows nothing else gets to the computer, also when it goes up later`() {
@@ -169,7 +196,7 @@ class OwnKeyTest {
                     3, 4 -> held.randomOrNull(random)?.let { held -= it; up(it) }
                     5 -> halfASecond()
                     6 -> held.randomOrNull(random)?.let(::again)
-                    else -> when (random.nextInt(4)) { 0 -> own.clicked(); 1 -> own.picked(); 2 -> if (!loses) key = listOf(ALT, OwnKey.RIGHT_CONTROL, null).random(random); else -> cannot = if (cannot.isEmpty()) setOf('D') else emptySet() }
+                    else -> when (random.nextInt(4)) { 0 -> own.clicked(); 1 -> when (random.nextInt(3)) { 0 -> own.closed(); 1 -> own.picked('D'); else -> own.gone() }; 2 -> if (!loses) key = listOf(ALT, OwnKey.RIGHT_CONTROL, null).random(random); else -> cannot = if (cannot.isEmpty()) setOf('D') else emptySet() }
                 }
                 assertTrue("$seed: something is held that isn't", held.containsAll(there))
             }

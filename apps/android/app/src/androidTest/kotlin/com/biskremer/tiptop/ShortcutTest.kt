@@ -103,6 +103,13 @@ class ShortcutTest {
             assertTrue("Another key closed it", "L, Leave" in names)
             send(KeyEvent.ACTION_UP, alt)
             until("The list stayed") { "L, Leave" !in names }
+            // A letter from the list does its thing at once, and the list goes though the key is still held. Its words stay until then.
+            send(KeyEvent.ACTION_DOWN, alt); until("No list") { "M, Use touch" in names }; press(KeyEvent.KEYCODE_M)
+            assertFalse("M waited", settings.fingerIsMouse)
+            assertFalse("The words changed", "M, Use mouse" in names)
+            until("The list stayed") { "L, Leave" !in names }
+            assertEquals("The computer heard of it", 0, session.keys.modifiers)
+            send(KeyEvent.ACTION_UP, alt)
             // Controls from the list, and the list instead of the controls.
             send(KeyEvent.ACTION_DOWN, alt); until("No list") { "C, Controls" in names }; press(KeyEvent.KEYCODE_C); send(KeyEvent.ACTION_UP, alt)
             until("No controls") { "Tips" in names && "C, Controls" !in names }
@@ -132,6 +139,10 @@ class ShortcutTest {
             until("Not opened") { viewer.session?.hasPicture == true && viewer.session!!.displays.list.size == 3 }
             SystemClock.sleep(3000)
             val session = viewer.session!!
+            send(KeyEvent.ACTION_DOWN, alt)
+            until("No displays in the list") { names.containsAll(listOf("Display 1, main", "Display 2", "Display 3", "D, Switch display")) }
+            send(KeyEvent.ACTION_UP, alt)
+            until("The list stayed") { "D, Switch display" !in names }
             send(KeyEvent.ACTION_DOWN, alt)
             press(KeyEvent.KEYCODE_D); press(KeyEvent.KEYCODE_D)
             until("The second one did nothing") { session.displays.shown == 3u }

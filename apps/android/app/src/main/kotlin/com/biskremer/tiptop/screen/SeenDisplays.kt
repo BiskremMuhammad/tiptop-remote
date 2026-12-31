@@ -24,7 +24,9 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
     /** In the picture on the screen. */
     var shown by mutableStateOf<UInt?>(null); private set
     /** Chosen, and not there yet. */
-    private var wanted: UInt? = null
+    private var wanted by mutableStateOf<UInt?>(null)
+    /** The one on the screen soon, or already. */
+    val going get() = wanted ?: shown
     /** The number of the one that is waited for, once that takes longer. */
     var slowNumber by mutableStateOf<Int?>(null); private set
     var note by mutableStateOf<Note?>(null); private set
@@ -36,7 +38,7 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
 
     fun choose(id: UInt) {
         val number = number(id) ?: return
-        if (id == (wanted ?: shown)) return
+        if (id == going) return
         letGo()
         if (!show(id)) return
         waiting?.cancel()
@@ -62,7 +64,7 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
         }
     }
     /** Pressed again while it still changes, it goes one further. */
-    fun next() { DisplayShapes.next(list, wanted ?: shown)?.let { choose(it.id) } }
+    fun next() { DisplayShapes.next(list, going)?.let { choose(it.id) } }
 
     fun listed(now: List<Display>) {
         // The list comes again when that one can't be shown.

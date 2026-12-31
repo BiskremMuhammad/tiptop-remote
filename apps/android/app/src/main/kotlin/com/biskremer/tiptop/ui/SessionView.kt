@@ -3,9 +3,11 @@ package com.biskremer.tiptop.ui
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +57,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -91,6 +95,15 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     var tips by remember { mutableStateOf(false) }
     /** While Tiptop's own key is held. */
     var shortcuts by remember { mutableStateOf(false) }
+    /** What was picked from their list. It lights for a moment, and nothing waits for that. */
+    var lit by remember { mutableStateOf<Char?>(null) }
+    /** Counts what happens to the list. */
+    var turns by remember { mutableIntStateOf(0) }
+    // When something else comes in front, the list is gone at once.
+    val isInFront = isReachable && LocalWindowInfo.current.isWindowFocused
+    val list = remember(isInFront) { MutableTransitionState(false) }.apply { targetState = shortcuts && isInFront }
+    LaunchedEffect(lit, shortcuts) { if (lit != null && shortcuts) { delay(150); shortcuts = false } }
+    LaunchedEffect(view, list, list.isIdle, list.currentState, turns) { if (!shortcuts && list.isIdle && !list.currentState) view?.listIsGone() }
     /** Every key and press is for that one. */
     val covered = controls || tips
     fun uncover() { controls = false; tips = false; if (isReachable) view?.isInFront = true }
@@ -99,13 +112,14 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     val isMouse = settings.fingerIsMouse
     fun explain() { if (isMouse) settings.sawMouseTips = true else settings.sawTouchTips = true; isTyping = false; controls = false; tips = true }
     // Once for each way to use the fingers, over the first picture or when it was chosen and the controls are closed. Never in pictures of the demo.
-    LaunchedEffect(session.hasPicture, isReachable, isMouse, controls, isTyping) {
+    val hasList = list.currentState || list.targetState
+    LaunchedEffect(session.hasPicture, isReachable, isMouse, controls, isTyping, hasList) {
         // The controls close for other reasons too: to leave, to choose files, or to type. Then the tips wait until the keyboard is gone.
         if (isMouse) delay(300)
-        if (session.hasPicture && isReachable && !controls && !tips && !isTyping && !session.isOver && !(if (isMouse) settings.sawMouseTips else settings.sawTouchTips) && !RemoteScreenView.showsInPictures) explain()
+        if (session.hasPicture && isReachable && !controls && !tips && !isTyping && !hasList && !session.isOver && !(if (isMouse) settings.sawMouseTips else settings.sawTouchTips) && !RemoteScreenView.showsInPictures) explain()
     }
     BackHandler(isReachable && covered, ::uncover)
-    BackHandler(isReachable && shortcuts) { view?.closeList() }
+    BackHandler(isReachable && view?.keepsPresses == true) { view?.closeList() }
     val hasTouch = LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
     /** Two or more, or none: then nothing about displays is there. */
     val displays = session.displays.list
@@ -115,17 +129,17 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     // The size of the new picture comes in the same moment.
     var before by remember { mutableStateOf(shown) }
     LaunchedEffect(view, shown) { if (before != null && before != shown) view?.displayChanged(session.size); before = shown }
-    /** The letters that do something now, each the same as its button. */
-    fun can(letter: Char) = when (letter) { 'D' -> displays.isNotEmpty(); in '1'..'9' -> displays.size >= letter.digitToInt(); 'S', 'G' -> session.files.isFree; 'M' -> hasTouch; 'C', 'L' -> true; else -> false }
+    /** The letters that do something now, each the same as its button. Anything else is the number of a display. */
+    fun can(letter: Char) = when (letter) { 'D' -> displays.isNotEmpty(); 'S', 'G' -> session.files.isFree; 'M' -> hasTouch; 'C', 'L' -> true; else -> letter - '1' in displays.indices }
     fun act(letter: Char) {
         when (letter) {
             'D' -> { uncover(); session.displays.next() }
-            in '1'..'9' -> go(displays[letter.digitToInt() - 1])
             'S' -> { uncover(); send() }
             'G' -> { uncover(); session.files.copied?.let(save) ?: session.files.ask() }
             'M' -> { tips = false; settings.fingerIsMouse = !settings.fingerIsMouse }
             'C' -> control()
             'L' -> session.leave()
+            else -> displays.getOrNull(letter - '1')?.let(::go)
         }
     }
     // The one button instead of the bar: how far it is dragged, how far down the words below it go, and what the bar would say, for a moment.
@@ -160,7 +174,9 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
             it.isInFront = isReachable && !covered; it.isMouse = isMouse; it.isUnderTips = tips
             it.takesOwnKey = isReachable; it.canDo = ::can; it.does = ::act
             // It takes the place of the controls and the tips.
-            it.lists = { shows -> if (shows) { controls = false; tips = false }; shortcuts = shows }
+            it.lists = { shows -> if (shows) { controls = false; tips = false; lit = null }; shortcuts = shows; turns++ }
+            // Whatever comes in front comes at once.
+            it.lights = { letter -> lit = letter; if (letter == 'S' || letter == 'C' || letter == 'L') shortcuts = false; turns++ }
         }
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
@@ -168,6 +184,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { free = it.area() })
             if (isTyping || isUp) KeyRow(session, if (onSide) ({ type(false) }) else null)
         }
+        val rise = with(LocalDensity.current) { 8.dp.roundToPx() }
         val low = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp().value }
         if (isSmall) Hanging(at, dragged::floatValue, isBeside = false, gap = 8f, bottom = low) { FileLine(session.files, session.displays, isMouse, Modifier, saysSlow, save) }
         else FileLine(session.files, session.displays, isMouse, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save = save)
@@ -206,11 +223,18 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         // Said once it is there.
         val number = displays.indexOfFirst { it.id == shown } + 1
         if (number > 0) Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "Display $number" })
-        // Over everything, in the middle of the picture. A press outside closes it and goes nowhere.
-        if (shortcuts) Box(Modifier.fillMaxSize().closes { view?.closeList() })
-        Box(Modifier.fillMaxSize().padding(top = if (!onSide && !isSmall) BAR.dp else 0.dp).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), Alignment.Center) {
-            androidx.compose.animation.AnimatedVisibility(shortcuts, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
-                ShortcutList(displays, shown, session.pictures, ::can, onSide, Modifier, { view?.closeList(); if (can(it)) act(it) }, { view?.closeList(); go(it) }) { view?.closeList() }
+        // Over everything, at the bottom of the picture. A press outside closes it and goes nowhere, also while it fades and the key is held.
+        if (view?.keepsPresses == true) Box(Modifier.fillMaxSize().closes { view?.closeList() })
+        val isPhone = LocalConfiguration.current.smallestScreenWidthDp < 600
+        val under = if (isTyping || isUp) (maxHeight.value - free.bottom / LocalDensity.current.density).coerceAtLeast(low) + 12 else if (isPhone) low + 12 else maxOf(28f, low + 12)
+        // What fades is as large as the screen, or the shadow would be cut off at the panel's edge meanwhile.
+        if (isInFront) androidx.compose.animation.AnimatedVisibility(list, Modifier.fillMaxSize(), enter = fadeIn(tween(250)) + slideInVertically(tween(250)) { rise }, exit = fadeOut(tween(250))) {
+            Box(
+                Modifier.fillMaxSize().padding(top = if (!onSide && !isSmall) BAR.dp else 0.dp).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                    .padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = under.dp),
+                Alignment.BottomCenter,
+            ) {
+                ShortcutList(displays, session.displays.going, session.pictures, hasTouch, isMouse, session.files.isFree, lit, isPhone, { view?.pick(it) }) { view?.closeList() }
             }
         }
     }

@@ -569,6 +569,8 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     var does: (Char) -> Unit = {}
     /** Whether the list of the letters shows. */
     var lists: (Boolean) -> Unit = {}
+    /** What was picked from it. It goes by itself then, and says so with `listIsGone`. */
+    var lights: (Char) -> Unit = {}
     /** Of the keyboard that is typed on, in the language it has now. */
     private var layout: KeyCharacterMap? = null
     private fun ownKey() = OwnKey.which(chosenKey()) { layout?.let { OwnKey.rightAltWrites(it::get) } == true }
@@ -580,9 +582,13 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         override fun can(letter: Char) = canDo(letter)
         override fun act(letter: Char) = does(letter)
         override fun list(shows: Boolean) { if (shows) letGoOfAll(); lists(shows) }
+        override fun light(letter: Char) = lights(letter)
         override fun clock(runs: Boolean) { if (runs) postDelayed(waited, OwnKey.PATIENCE) else removeCallbacks(waited) }
     }) { context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled }
-    fun closeList() = own.picked()
+    fun pick(letter: Char) = own.picked(letter)
+    fun closeList() = own.closed()
+    fun listIsGone() = own.gone()
+    val keepsPresses get() = own.keepsPresses
 
     private fun layoutOf(event: KeyEvent) = event.device?.takeIf { !it.isVirtual }?.keyCharacterMap ?: event.keyCharacterMap
     private fun keepsOwn(event: KeyEvent, usage: Int): Boolean {
