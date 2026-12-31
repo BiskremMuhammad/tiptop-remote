@@ -36,6 +36,8 @@ targets:
         CFBundleDisplayName: Tiptop Remote
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        # The owner's answer to Apple: it encrypts, only with what is in Apple's system. Without it Apple asks at every upload, and nobody can install that one until then.
+        ITSAppUsesNonExemptEncryption: false
         LSApplicationCategoryType: public.app-category.utilities
         NSFaceIDUsageDescription: Tiptop Remote asks for Face ID to unlock the app, and every time you open a computer.
         NSLocalNetworkUsageDescription: Tiptop Remote finds and connects to your computers on this network.
