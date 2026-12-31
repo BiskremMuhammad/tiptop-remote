@@ -46,8 +46,10 @@ jobs:
 
   # The tests run once, in the pull request, or in CI and Windows on main. This only waits for what those two say about exactly this commit on main.
   # Everything is built meanwhile, and nothing leaves this run before it.
+  # By hand nothing is waited for: main doesn't test what doesn't ship, and without the proof nothing of it can be signed or sent.
   tested:
     needs: number
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions: { actions: read, contents: read }
@@ -242,7 +244,7 @@ jobs:
   # Everything after this needs it. So a build that fails can't leave the others with half a release. Whoever stops the run stops what comes after this.
   together:
     needs: [number, tested, apple, apple-2, apple-3, android, windows]
-    if: ${{ always() && needs.tested.result == 'success' && needs.android.result == 'success' && needs.windows.result == 'success' && (needs.apple.result == 'success' || needs.apple-2.result == 'success' || needs.apple-3.result == 'success') }}
+    if: ${{ always() && (needs.tested.result == 'success' || github.event_name == 'workflow_dispatch') && needs.android.result == 'success' && needs.windows.result == 'success' && (needs.apple.result == 'success' || needs.apple-2.result == 'success' || needs.apple-3.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -262,7 +264,7 @@ jobs:
   # The proof is public, like the repo: our name, the commit and the four sums.
   proof:
     needs: [apple, apple-2, apple-3, android, windows, together]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.together.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.together.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { id-token: write, attestations: write }
@@ -598,8 +600,8 @@ jobs:
 
   # One page that says where everything went.
   sent:
-    needs: [number, android, proof, app-store, app-store-2, app-store-3, google-play]
-    if: ${{ !cancelled() && needs.proof.result == 'success' }}
+    needs: [number, android, together, proof, app-store, app-store-2, app-store-3, google-play]
+    if: ${{ !cancelled() && (needs.proof.result == 'success' || github.event_name == 'workflow_dispatch' && needs.together.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -622,11 +624,11 @@ jobs:
             esac
           }
           {
-            echo "### $VERSION, build $BUILD: all four are tested, built and have the same version"
+            echo "### $VERSION, build $BUILD: all four are built and have the same version"
             [ "$RELEASE" = yes ] || echo "Nothing in the apps changed since the last release, so nobody needs this one."
             if [ "$GITHUB_EVENT_NAME" = push ]; then
               echo "- Mac: the signer takes it from here"
               store "iPhone, App Store" "$IPHONE"; store "Android, Google Play" "$ANDROID"
               echo "- Windows: nothing. It goes to the Microsoft Store by hand"
-            else echo "Started by hand, so nothing was signed or sent."; fi
+            else echo "Started by hand, so nothing was tested, signed or sent."; fi
           } | tee -a "$GITHUB_STEP_SUMMARY"

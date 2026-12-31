@@ -7,15 +7,17 @@ concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
 
 # Actions are pinned to exact commits: a tag can be moved, a commit can't.
 jobs:
-  # GitHub has few Macs. A pull request goes without one only when every file it changes is Android's, Windows's or a text. Whatever else there is, or when
-  # this can't tell, the job runs. To GitHub a skipped job is a passed one.
-  # On main each platform is left out that was green with the very same files a short time ago: see once.sh.
+  # A pull request tests only what reads a file that it changes, and the one that ships tests everything. main tests only what is still open, for example
+  # before a new server goes online. When this can't tell, a job runs. To GitHub a skipped job is a passed one. See once.sh.
   look:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read, actions: read, pull-requests: read }
     outputs:
-      mac: ${{ steps.look.outputs.mac }}
+      apple-rest: ${{ steps.once.outputs.apple-rest }}
+      rust-rest: ${{ steps.once.outputs.rust-rest }}
+      android-rest: ${{ steps.once.outputs.android-rest }}
+      container-rest: ${{ steps.once.outputs.container-rest }}
       apple-key: ${{ steps.once.outputs.apple-key }}
       apple-was: ${{ steps.once.outputs.apple-was }}
       rust-key: ${{ steps.once.outputs.rust-key }}
@@ -28,15 +30,6 @@ jobs:
       # A pull request is checked out as it would be merged. The commit before that is main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 2, persist-credentials: false }
-      - id: look
-        run: |
-          mac=yes
-          # A file that was moved counts at both places.
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = main ] && git rev-parse -q --verify HEAD^2 && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
-            others=$(grep -vE '^apps/(windows|android)/|\.md$' <<<"$files") || [ $? = 1 ] || others=unknown
-            [ -n "$others" ] || mac=no
-          fi
-          echo "mac=$mac" | tee -a "$GITHUB_OUTPUT"
       - run: .github/once-test.sh
       - run: .github/release/test.sh
       # Whoever changes that file ships. So it is looked at before the merge as release.yml does after it.
@@ -48,9 +41,6 @@ jobs:
           version=$(.github/release/version.sh number | sed -n 's/^version=//p')
           .github/release/whats_new.py ship "$(git rev-parse HEAD^1)" "$version"
       - run: python3 .github/look/test.py
-      - id: once
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: .github/once.sh look ci.yml apple rust android container | tee -a "$GITHUB_OUTPUT"
       # That job also makes the server's image. So it is left out only when main at GitHub's store already is this build. Else, and when in doubt, it runs.
       - id: server
         if: github.event_name == 'push'
@@ -60,10 +50,13 @@ jobs:
           if this=$(docker buildx imagetools inspect --raw "$image:$build") && main=$(docker buildx imagetools inspect --raw "$image:main") && [ -n "$this" ] && [ "$this" = "$main" ]; then
             echo "made=$build" | tee -a "$GITHUB_OUTPUT"
           fi
+      - id: once
+        env: { GH_TOKEN: "${{ github.token }}", BEFORE: "${{ github.event.before }}", SERVER_WAITS: "${{ github.event_name == 'push' && !steps.server.outputs.made && 'yes' || '' }}" }
+        run: .github/once.sh look ci.yml apple rust android container | tee -a "$GITHUB_OUTPUT"
 
   apple:
     needs: look
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.look.outputs.mac != 'no') && !needs.look.outputs.apple-was }}
+    if: ${{ !cancelled() && !needs.look.outputs.apple-was && !needs.look.outputs.apple-rest }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -107,11 +100,12 @@ jobs:
 
   rust:
     needs: look
-    if: ${{ !cancelled() && !needs.look.outputs.rust-was }}
+    if: ${{ !cancelled() && !needs.look.outputs.rust-was && !needs.look.outputs.rust-rest }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: .github/once.sh clean rust
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "~/.cargo/registry\ntarget", key: "rust-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}" }
       # The version in rust-toolchain.toml, which every later command takes by itself.
@@ -124,7 +118,7 @@ jobs:
 
   android:
     needs: look
-    if: ${{ !cancelled() && !needs.look.outputs.android-was }}
+    if: ${{ !cancelled() && !needs.look.outputs.android-was && !needs.look.outputs.android-rest }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -151,12 +145,13 @@ jobs:
 
   container:
     needs: look
-    if: ${{ !cancelled() && !needs.look.outputs.container-was }}
+    if: ${{ !cancelled() && !needs.look.outputs.container-was && !needs.look.outputs.container-rest }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs: { build: "${{ steps.build.outputs.build }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: .github/once.sh clean container
       - name: The server is made with the same Rust as everything else
         run: |
           image=$(sed -nE 's/^FROM (rust[^ ]+) AS build$/\1/p' server/Dockerfile)

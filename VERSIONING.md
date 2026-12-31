@@ -23,7 +23,7 @@ A merge to `main` ships no app. A version ships when a pull request puts it on t
    - Sound works again after sleep
    ```
 
-   For people, not for us: short, simple, nothing technical. The groups in this order, and only those that have something. Points of at most 90 letters, 500 letters in all, because Google Play takes no more. Older versions stay below. The pull request's job `look` checks all this, so merge only when it is green too.
+   For people, not for us: short, simple, nothing technical. The groups in this order, and only those that have something. Points of at most 90 letters, 500 letters in all, because Google Play takes no more. Older versions stay below. The pull request's job `look` checks all this, so merge only when it is green too. This is the one pull request that tests everything, so it takes longer. Bring it up to date with `main` before: if `main` has something newer, all of it is tested again after the merge.
 2. **Merge it the same day, and nothing else until "Release" is through**, about half an hour. Another merge would stop its tests.
 3. **The Mac** goes by itself from there: the owner's Mac first, everybody later.
 4. **iPhone and Android** go to everybody by themselves too, from the same run and with this text: to Apple's review, on the way also to TestFlight's internal group, and to Google Play. Each goes public by itself when the store says yes. Nothing else in the stores changes: no country, no price, no other text. The run's page says at its end where everything went. When one wasn't sent, its job says why, and "Re-run failed jobs" tries again without sending anything twice. **While a store still looks at the version before,** the new one isn't sent and its job is red: run it again when that one is out. **While a store has no public version yet,** the new one waits in the test group and nothing is red: start that job again when the first one is out. TestFlight's outside testers stay by hand. **As long as the owner's setup for one of them isn't done,** the page says so, and it goes by hand from exactly that commit: `make testflight`, `make android-release`, with the text of `.github/release/whats_new.py text`. **Windows** goes to the Microsoft Store by hand.
@@ -33,7 +33,7 @@ A merge to `main` ships no app. A version ships when a pull request puts it on t
 - **A second one on the same day:** `## 1.27.105 (2)` on top. People see the same name. The App Store takes each name only once, so there it stays in TestFlight when the first one is out already.
 - **After a stopped version:** ship a new entry, on the same day with `(2)`.
 - **Leave the file alone otherwise.** A corrected text ships nothing: the run stops before it builds. But that run is then the newest one, and a version that isn't signed yet would be passed over. Correct the text in the stores and on GitHub's page instead.
-- **A try without shipping:** start "Release" by hand under Actions. The Mac's signer never takes that one.
+- **A try without shipping:** start "Release" by hand under Actions. It builds without waiting for tests, and gets no proof, so nothing of it can be signed or sent.
 
 ## Shape: `MAJOR.YY.MDD`
 

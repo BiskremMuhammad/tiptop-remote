@@ -60,6 +60,7 @@ for name in ("app-store-2", "app-store-3"):
 needs = {name: re.findall(r"[\w-]+", line(name, "needs")) for name in re.findall(r"^  ([\w-]+):\n", flow[flow.index("\njobs:"):], re.M) if name != "number"}
 def behind(name): return {name} | {more for one in needs.get(name, []) for more in behind(one)}
 ok("a corrected text: every upload waits for the proof, and that for \"number\", the tests and all builds", all({"proof", "together", "tested", "apple", "android", "windows", "number"} <= behind(name) for name in UPLOADS))
+ok("without the tests there is no proof, and by hand there is none at all", "(needs.tested.result == 'success' || github.event_name == 'workflow_dispatch') &&" in line("together", "if") and "github.event_name == 'push'" in line("proof", "if") and line("tested", "if") == "github.event_name == 'push'")
 ok("nothing is built or proved when \"number\" stops", all("number" in needs[name] for name in ("tested", "apple", "android", "windows", "together")) and "needs.number.result == 'success'" in line("apple-2", "if") and "needs.together.result == 'success'" in line("proof", "if"))
 
 # Where the keys are.
@@ -222,7 +223,7 @@ try:
         ok(f"Google: {what}, and nobody gets anything", code != 0 and not commits(asked))
 
     # The page at the end.
-    for what, changed, words in (("not set up yet", {"IPHONE": "off", "ANDROID": "off"}, "setup for it isn't done yet"), ("sent", {}, "App Store: sent for everybody"), ("the first version isn't out", {"IPHONE": "waits"}, "not public yet"), ("failed", {"IPHONE": "failed"}, "NOT sent"), ("by hand", {"GITHUB_EVENT_NAME": "workflow_dispatch"}, "nothing was signed or sent")):
+    for what, changed, words in (("not set up yet", {"IPHONE": "off", "ANDROID": "off"}, "setup for it isn't done yet"), ("sent", {}, "App Store: sent for everybody"), ("the first version isn't out", {"IPHONE": "waits"}, "not public yet"), ("failed", {"IPHONE": "failed"}, "NOT sent"), ("by hand", {"GITHUB_EVENT_NAME": "workflow_dispatch"}, "nothing was tested, signed or sent")):
         code, said, page = run("Where everything went", **{"VERSION": "1.26.1231", "BUILD": "1711", "RELEASE": "yes", "GITHUB_EVENT_NAME": "push", "IPHONE": "sent", "ANDROID": "sent"} | changed)
         ok(f"the page says: {what}", code == 0 and words in page, said)
 finally: shutil.rmtree(try_in)
