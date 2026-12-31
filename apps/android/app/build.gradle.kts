@@ -21,8 +21,8 @@ android {
         // 28 is the first with a system prompt that unlocks a key for a single use.
         minSdk = 28
         targetSdk = 37
-        // One version on every platform: VERSIONING.md. The release job sets the code.
-        versionName = Regex("""MARKETING_VERSION: "([^"]+)"""").find(repository.resolve("apps/mac/project.yml").readText())!!.groupValues[1]
+        // One version on every platform: VERSIONING.md. A release sets both.
+        versionName = providers.gradleProperty("tiptop.version").orNull ?: Regex("""MARKETING_VERSION: "([^"]+)"""").find(repository.resolve("apps/mac/project.yml").readText())!!.groupValues[1]
         versionCode = providers.gradleProperty("tiptop.build").orNull?.toInt() ?: 1
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }   // the same as in Engine.targets

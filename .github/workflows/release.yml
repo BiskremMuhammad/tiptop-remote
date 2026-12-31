@@ -1,10 +1,11 @@
 name: Release
-# After each push to main: builds all four apps under one version, looks at them, and proves where they come from. Nothing is signed or sent here:
+# Ships only when a push to main brings a new version in WHATS_NEW.md: see "How we ship" in VERSIONING.md. It builds all four apps under one version, looks at them, and proves where they come from. Nothing is signed or sent here:
 # there is no step that could, and no key. The Mac app is taken from here and signed on a Mac of the owner's. The other three are a dry
 # run: they are only kept for three days, and Android gets no notifications and Windows no Google sign-in yet. By hand, it is a dry run for all four.
 # No cache anywhere: what goes into a release is made new each time.
 on:
-  push: { branches: [main] }
+  # GitHub compares main before and after the push, however many commits are between. Any other merge starts nothing here.
+  push: { branches: [main], paths: [WHATS_NEW.md] }
   workflow_dispatch:
 permissions: { contents: read }
 # One at a time. While one runs, only the newest waits.
@@ -30,6 +31,13 @@ jobs:
       - run: .github/release/test.sh
       - id: number
         run: .github/release/version.sh number | tee -a "$GITHUB_OUTPUT"
+      # Everything waits for this job, so nothing is built when only an older text was corrected.
+      - name: A new version, and what is new in it
+        if: github.event_name == 'push'
+        env: { BEFORE: "${{ github.event.before }}", VERSION: "${{ steps.number.outputs.version }}" }
+        run: |
+          .github/release/whats_new.py ship "$BEFORE" "$VERSION"
+          { echo "For TestFlight and Google Play:"; echo '```'; .github/release/whats_new.py text; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Whether anything in the apps changed since the last release
         id: changed
         run: .github/release/version.sh changed | tee -a "$GITHUB_OUTPUT"
@@ -60,7 +68,7 @@ jobs:
                   elif ! grep -qE " $name [0-9a-f]{32}@[0-9]+(,|$)" <<<"$said"; then echo "$name was left out, and nothing says that it was tested." >&2; return 1; fi;;
                 ""|running) missing="$missing $name";;
                 "cancelled before it started")
-                  if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" -q .sha)" != "$GITHUB_SHA" ]; then echo "A newer merge stopped the tests: $name. Start this again on that one." >&2
+                  if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" -q .sha)" != "$GITHUB_SHA" ]; then echo "A newer merge stopped the tests: $name. Open $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run and press \"Re-run jobs\", \"Re-run failed jobs\". When they are green, do the same here. Merge nothing until then." >&2
                   else echo "GitHub had no free machine for \"$name\", so nothing was tested and nothing is wrong. Open $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run and press \"Re-run jobs\", \"Re-run failed jobs\". Then start this again." >&2; fi
                   return 1;;
                 *) echo "The tests didn't pass or were stopped: $name. So there is no release of this commit." >&2; return 1;;

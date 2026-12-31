@@ -59,3 +59,65 @@ for bad in http://api.example.com https://api.example.com:8080 https://me@api.ex
 printf '\x17%s\0' "$SERVER" >app; ./values.sh inside SERVER app >/dev/null && echo 'ok: it is in the app'
 no 'another one is missing in the app' ./values.sh inside 'SERVER GOOGLE_WEB' app
 printf '\x1b%s.org' "$SERVER" >app; no 'the app has a longer address' ./values.sh inside SERVER app
+
+# whats_new.py. What ships, what doesn't, and what people read.
+new=$(dirname "$run")/whats_new.py
+mkdir "$try/new" && cd "$try/new" && git init -q -b main && git config user.name test && git config user.email test@example.com && git config commit.gpgsign false
+write() { printf "# What's new\n\n%b" "$1" >WHATS_NEW.md; }
+says() { local what=$1 words=$2 got; shift 2; if got=$("$@" 2>&1 >/dev/null); then echo "$what: it didn't stop" >&2; exit 1; fi; [[ $got == *"$words"* ]] || { echo "$what: it says \"$got\"" >&2; exit 1; }; echo "ok: $what"; }
+last() { git rev-parse HEAD~"${1:-1}"; }
+one='## 1.26.1231\n\n### New\n- Wake a Mac\n- See all screens\n\n### Fixed\n- Sound works again\n'
+commit '2026-12-30T10:00:00Z'
+write "$one"; commit '2026-12-31T10:00:00Z'
+is 'the first version there ever was' "$("$new" ship "$(last)" 1.26.1231)" '1.26.1231 ships.'
+is 'started again: the same' "$("$new" ship "$(last)" 1.26.1231)" '1.26.1231 ships.'
+is 'for the stores' "$("$new" text)" $'New\n• Wake a Mac\n• See all screens\n\nFixed\n• Sound works again'
+is 'for GitHub' "$("$new" markdown)" $'### New\n\n- Wake a Mac\n- See all screens\n\n### Fixed\n\n- Sound works again'
+says 'another day than the commit' "today's is 1.27.101" "$new" ship "$(last)" 1.27.101
+write "${one/works/plays}"; commit '2026-12-31T11:00:00Z'
+says 'a corrected text ships nothing' 'was in WHATS_NEW.md before' "$new" ship "$(last)" 1.26.1231
+write "## 1.26.1231 (2)\n### Fixed\n- One more thing\n\n$one"; commit '2026-12-31T12:00:00Z'
+is 'a second one on the same day' "$("$new" ship "$(last)" 1.26.1231)" '1.26.1231 (2) ships.'
+echo x >other; commit '2026-12-31T12:30:00Z'
+is 'it came in an earlier commit of the same push' "$("$new" ship "$(last 2)" 1.26.1231)" '1.26.1231 (2) ships.'
+says 'no such commit' "couldn't say" "$new" ship 1111111111111111111111111111111111111111 1.26.1231
+long=$(printf 'a%.0s' {1..90})
+write "## 1.26.1231\n### New\n- $long\n" && "$new" text >/dev/null && echo 'ok: a point of 90 letters'
+wrong() { write "$3"; says "$1" "$2" "$new" text; }
+wrong 'a point of 91' '91 letters' "## 1.26.1231\n### New\n- a$long\n"
+wrong 'more than Google takes' '500 are the most' "## 1.26.1231\n### New\n$(for _ in 1 2 3 4 5 6; do printf -- '- %s\\n' "$long"; done)"
+wrong 'groups in another order' 'in this order' '## 1.26.1231\n### Fixed\n- a\n### New\n- b\n'
+wrong 'a group twice' 'only once' '## 1.26.1231\n### New\n- a\n### New\n- b\n'
+wrong 'another group' 'the groups are' '## 1.26.1231\n### Changed\n- a\n'
+wrong 'an empty group' 'is empty' '## 1.26.1231\n### New\n### Fixed\n- a\n'
+wrong 'a version that says nothing' 'says nothing' "## 1.27.101\n\n$one"
+wrong 'a long dash' 'hyphen' '## 1.26.1231\n### New\n- a \xe2\x80\x93 b\n'
+wrong 'a name that GitHub would call' 'only words' '## 1.26.1231\n### New\n- thanks @somebody\n'
+wrong 'the newest at the bottom' 'on top' "$one\n## 1.27.101\n### New\n- a\n"
+wrong 'a version twice' 'only once' "$one\n$one"
+wrong 'a point over two lines' 'each on one line' '## 1.26.1231\n### New\n- a\n  b\n'
+wrong 'something else than a version' 'a version looks like' '## Next\n### New\n- a\n'
+wrong 'no version' 'has no version' ''
+
+# on-github.sh, with a pretend list and a pretend gh.
+mkdir -p "$try/bin" "$try/there/.github" && cp -R "$(dirname "$run")" "$try/there/.github/release" && cd "$try/there"
+git init -q -b main && git config user.name test && git config user.email test@example.com && git config commit.gpgsign false && git remote add origin "$try/there"
+printf '#!/bin/bash\ncat "%s/list"\n' "$try" >"$try/bin/curl"
+printf '#!/bin/bash\necho "$*" >>"%s/asked"\n[ "$2" != view ] || [ -e "%s/made" ]\n' "$try" "$try" >"$try/bin/gh"
+chmod +x "$try/bin/"*
+export PATH="$try/bin:$PATH"
+list() { printf '<sparkle:version>%s</sparkle:version>\n<sparkle:shortVersionString>%s</sparkle:shortVersionString>\n' "$2" "$1" >"$try/list"; }
+tell=$try/there/.github/release/on-github.sh
+commit '2026-12-30T10:00:00Z'; write "$one"; commit '2026-12-31T10:00:00Z'; shipped=$(git rev-parse HEAD)
+echo x >later; commit '2027-01-01T10:00:00Z'
+list 1.26.1231 2
+is 'it shows the text of the version that is out' "$("$tell" 2>/dev/null | head -4)" $'### New\n\n- Wake a Mac\n- See all screens'
+no 'and asks GitHub for nothing' test -e "$try/asked"
+"$tell" publish >/dev/null 2>&1
+is 'it makes the release at the commit that was built' "$(tail -1 "$try/asked" | sed 's/ --title.*//')" "release create mac/v1.26.1231+2 --repo BiskremMuhammad/tiptop-remote --target $shipped"
+touch "$try/made"; "$tell" publish >/dev/null 2>&1
+is 'only once' "$(grep -c create "$try/asked")" 1
+list 1.26.1230 1; says 'a version from before the file' 'there is no text' "$tell" publish
+list 1.26.1230 2; says 'the list and the text name different versions' 'not for 1.26.1230' "$tell" publish
+list 1.26.1231 9; says 'a build that main never had' 'No commit' "$tell" publish
+echo >"$try/list"; says 'a list without a version' 'exactly one version' "$tell" publish

@@ -44,7 +44,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         if m := re.fullmatch(r"/repos/(we/\w+)/issues/(\d+)/comments", path): return self.give(200, world["comments"].get(int(m[2]), []))
         if m := re.fullmatch(r"/repos/(we/\w+)/releases/tags/(.+)", path): return self.give(200, world["releases"][m[2]]) if m[2] in world["releases"] else self.give(404, {})
         if path == "/repos/we/app/commits/main": return self.give(200, {"sha": "a" * 40, "commit": {"committer": {"date": stamp(world["merged"])}}})
-        if path == "/repos/we/app/actions/workflows/release.yml/runs": return self.give(200, {"total_count": world["runs"], "workflow_runs": [{"id": 5}] * world["runs"]})
+        if path == "/repos/we/app/actions/workflows/release.yml/runs": return self.give(200, {"total_count": world["runs"], "workflow_runs": [{"id": 5, "run_started_at": stamp(world["shipped"])}] * world["runs"]})
         if path == "/repos/we/app/actions/runs/5/jobs": return self.give(200, {"jobs": [{"name": "apple", "conclusion": "cancelled"}, {"name": "proof", "conclusion": world["proof"]}]})
         if path == "/repos/we/app/actions/runs/7": return self.give(200, {"run_started_at": stamp(world["began"])})
         if path == "/repos/we/app/actions/workflows/look.yml/runs" and query["branch"] == "main": return self.give(200, {"workflow_runs": world["looks"]})
@@ -72,7 +72,7 @@ PAGE, LINK = '<a href="/mac">Mac</a><a href="/privacy">x</a><a href="https://git
 def fresh(**more):
     """All is well."""
     world.clear()
-    world.update(mac=FILE + "mac%2Fv2/New.dmg", list=f'<enclosure url="{FILE}mac%2Fv2/New.zip"', page=PAGE, merged=1, runs=1, proof="success", comments={}, issues=[], releases={"mac/v2": {"published_at": stamp(48), "assets": [{"name": "New.dmg", "digest": "sha256:b2"}]}})
+    world.update(mac=FILE + "mac%2Fv2/New.dmg", list=f'<enclosure url="{FILE}mac%2Fv2/New.zip"', page=PAGE, merged=1, runs=1, shipped=1, proof="success", comments={}, issues=[], releases={"mac/v2": {"published_at": stamp(48), "assets": [{"name": "New.dmg", "digest": "sha256:b2"}]}})
     alive()
     world.update(more)
 
@@ -158,10 +158,11 @@ fresh(page=PAGE + '<META HTTP-EQUIV="Refresh" CONTENT="0; url=https://example.co
 fresh(down=["/"]); tries("no front page: red, and no issue", red=True)
 fresh(down=["/mac"]); tries("the website doesn't answer: red, and no issue", red=True)
 fresh(mac="https://example.com/x"); look(); world.update(mac=FILE + "mac%2Fv2/New.dmg", down=["/repos/we/app/commits/main"]); tries("while it can't look at all, it closes nothing", MAC, red=True)
-fresh(runs=0); tries("just merged, not built yet")
-fresh(runs=0, merged=4); alive(); tries("four hours and no build", BUILD)
-fresh(merged=4); tries("the first try found no Mac, and the second did")
-fresh(merged=4, proof="skipped"); tries("four hours, and the build broke off", BUILD)
+fresh(runs=0, merged=4); tries("merged, and nothing ever shipped")
+fresh(merged=4, shipped=200); tries("merged, and nothing shipped for days")
+fresh(proof=None); tries("it ships, and isn't through yet")
+fresh(shipped=4); tries("the first try found no Mac, and the second did")
+fresh(shipped=4, proof="skipped"); tries("four hours, and the build broke off", BUILD)
 fresh(merged=30); alive(25); tries("nothing to do, and silent for 25 hours")
 alive(27); tries("for 27", SILENT)
 fresh(merged=2); alive(11); tries("something was merged, and silent for 11 hours")
