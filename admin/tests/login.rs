@@ -325,7 +325,7 @@ async fn a_newer_file_is_left_alone() {
     assert!(tiptop_admin::Store::open(&site.file).is_err());
 }
 
-/// Everything in the file but the invitations.
+/// Everything in the file that the first version knew.
 fn all(file: &std::path::Path) -> Vec<String> {
     let db = rusqlite::Connection::open(file).unwrap();
     let mut rows = vec![];
@@ -355,13 +355,13 @@ fn all(file: &std::path::Path) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_file_from_before_invitations_goes_on_and_back() {
+async fn a_file_from_before_the_later_tables_goes_on_and_back() {
     let site = Site::new().await;
     let (mut sam, mut eve) = (site.browser(), site.browser());
     let (key, _) = sam.join("1", FIRST).await;
     eve.join("2", SECOND).await;
     // As the first version made it.
-    site.sql("DROP TABLE invitations");
+    site.sql("DROP TABLE invitations; DROP TABLE tests; DROP TABLE testers");
     let before = all(&site.file);
     assert!(before.len() > 25, "{}", before.len());
     let new = Site::with(|config| {
@@ -371,7 +371,10 @@ async fn a_file_from_before_invitations_goes_on_and_back() {
     assert_eq!(all(&new.file), before);
     // The program from before looks at this number, and refuses a higher one than its own.
     assert_eq!(new.ask::<i64>("PRAGMA user_version"), 1);
-    assert_eq!(new.ask::<i64>("SELECT count(*) FROM invitations"), 0);
+    for table in ["invitations", "testers", "tests"] {
+        let count = new.ask::<i64>(&format!("SELECT count(*) FROM {table}"));
+        assert_eq!(count, 0, "{table}");
+    }
     let mut later = new.browser();
     let (_, question) = later.post("/api/signin/ask", json!({})).await;
     assert_eq!(later.post("/api/signin", key.sign(&question)).await.0, 200);
