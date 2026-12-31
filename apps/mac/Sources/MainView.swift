@@ -32,6 +32,12 @@ struct MainView: View {
             if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount, notices: model.notices, isAtHome: isAtHome) }
         }
         .animation(.easeOut(duration: 0.3), value: page)
+        // After a card that asks something else.
+        .asksIfSure("Get test versions?", Binding { asksAccount || asksPairing || model.isBusy ? nil : updates?.asked } set: { updates?.asked = $0 }) { number in
+            Button("Get Test Versions") { updates?.join(number) }
+        } note: { _ in Text("You get new versions of Tiptop before everybody else. They can have mistakes.") }
+        // Never over an open computer, nor on this Mac while somebody sees it.
+        .onChange(of: model.isBusy) { if $1 { updates?.asked = nil } }
         .onChange(of: updates?.wantsHelp, initial: true) {
             guard updates?.wantsHelp == true else { return }
             updates?.wantsHelp = false

@@ -6,7 +6,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: testflight testflight-upload test-store-check sparkle test-updates update-key feed licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial android-values android-release android-sign android-sign-bundle mac ios android run install package version server test-accounts suites-ran
+.PHONY: testflight testflight-upload test-store-check sparkle test-updates update-key feed licences chip-guard test-looks test-testers test-opening speed profile test-keychain release demo test trial phone android-trial android-values android-release android-sign android-sign-bundle mac ios android run install package version server test-accounts suites-ran
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -41,10 +41,17 @@ speed:
 	@grep -q 'SHARP ' $(CACHE)/sharp.txt || { echo "The sharpness wasn't measured."; exit 1; }
 
 # Every device picture stands on the same line on a phone. Uses the app's own code, without a simulator.
-test-looks:
+# GitHub runs this one, and with it the test of the testers' link.
+test-looks: test-testers
 	mkdir -p $(CACHE)/looks && ln -sfn $(CURDIR)/apps/mac/Resources/Devices $(CACHE)/looks/Devices
 	swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos14 -o $(CACHE)/looks/looks apps/apple/DeviceLook.swift apps/apple/DeviceShape.swift apps/apple/Theme.swift apps/mac/Tests/looks.swift
 	$(CACHE)/looks/looks
+
+# The link that a tester gets by mail, and the list on the website that says whose counts.
+test-testers:
+	mkdir -p $(CACHE)/testers
+	swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos14 -o $(CACHE)/testers/testers apps/mac/Sources/TestVersions.swift apps/mac/Tests/testers.swift
+	$(CACHE)/testers/testers
 
 # What isn't secret of Google's: the client ids GOOGLE_APPLE (type iOS), GOOGLE_WEB (for Android) and GOOGLE_DESKTOP (for Windows), and FIREBASE_APP,
 # FIREBASE_KEY, FIREBASE_PROJECT and FIREBASE_NUMBER for notifications on Android. Git ignores this file.

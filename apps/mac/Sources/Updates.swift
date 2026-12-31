@@ -49,6 +49,13 @@ final class Updates: NSObject {
         }
     }
 
+    /// Of a link that somebody just opened, as long as nobody said yes or no.
+    var asked: String?
+    /// This Mac takes part because of such a link.
+    private(set) var isTester = false
+    /// Brings the window with the question to the front.
+    @ObservationIgnored var showWindow: (() -> Void)?
+
     /// Somebody is using a computer through this app, or is in the middle of something.
     @ObservationIgnored private let isBusy: () -> Bool
     /// Nobody has been at this Mac for that long, so nobody sees the app go and come back.
@@ -56,11 +63,22 @@ final class Updates: NSObject {
     @ObservationIgnored private let wait: TimeInterval
     @ObservationIgnored private let pace: (Bool) -> Pace
     @ObservationIgnored private let check: UpdateCheck
-    /// This Mac gets new versions first: its settings name the early list as `SUFeedURL`, and Sparkle asks that instead of the one in the app.
+    @ObservationIgnored private let tester: TestVersions
+    @ObservationIgnored private let testers: () async -> Data?
+    /// The list of testers is loading.
+    @ObservationIgnored private var asking: Task<Void, Never>?
+    /// For which number it was loaded, for the look that comes now, and when, by a clock that nobody sets.
+    @ObservationIgnored private var heard: (number: String, at: TimeInterval)?
+    /// The one beside the list in the app, on the same website.
+    private static var early: String? {
+        guard let usual = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, usual.hasSuffix("/mac.xml") else { return nil }
+        return usual.dropLast("mac.xml".count) + "early.xml"
+    }
+    /// This Mac gets new versions first: somebody was invited, or its settings name the early list as `SUFeedURL`, and Sparkle asks that instead of the one in the app.
     /// Only exactly the one beside ours counts, on the same website. Nothing is less strict there: only what our key signed goes in.
     var isFirst: Bool {
-        guard let usual = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, usual.hasSuffix("/mac.xml") else { return false }
-        return updater?.feedURL?.absoluteString == usual.dropLast("mac.xml".count) + "early.xml"
+        guard let early = Self.early else { return false }
+        return updater?.feedURL?.absoluteString == early
     }
     @ObservationIgnored private var updater: SPUUpdater?
     /// Answers Sparkle: load the one that was found.
@@ -102,12 +120,14 @@ final class Updates: NSObject {
     @ObservationIgnored private var anHour: Timer?
 
     /// Nil in a copy that wasn't made for people: it has no update key, and nothing may replace it.
-    init?(wait: TimeInterval = 30, pace: @escaping (Bool) -> Pace = Pace.usual, check: UpdateCheck = .ours,
+    init?(wait: TimeInterval = 30, pace: @escaping (Bool) -> Pace = Pace.usual, check: UpdateCheck = .ours, tester: TestVersions = TestVersions(), testers: @escaping () async -> Data? = { await TestVersions.load() },
           isBusy: @escaping () -> Bool, isAway: @escaping (TimeInterval) -> Bool = Updates.nobodyIsHere) {
         guard let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String, !key.isEmpty,
               let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, !feed.isEmpty else { return nil }
         (self.wait, self.pace, self.check, self.isBusy, self.isAway) = (wait, pace, check, isBusy, isAway)
+        (self.tester, self.testers) = (tester, testers)
         super.init()
+        isTester = tester.number != nil
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
         // Whoever keeps the list and the files for us sees the internet address, because there is no other way, and nothing else: not which version this is, nor the
         // languages of this Mac, which the system would add. The privacy page says so.
@@ -135,10 +155,11 @@ final class Updates: NSObject {
 
     #if DEBUG
     /// For looking at a state: nothing is fetched, and no button does anything.
-    init(showing state: State, isWaiting: Bool = false, isBusy: @escaping () -> Bool = { false }) {
+    init(showing state: State, isWaiting: Bool = false, isTester: Bool = false, asked: String? = nil, isBusy: @escaping () -> Bool = { false }) {
         (self.wait, self.pace, self.check, self.isBusy, self.isAway) = (0, Pace.usual, .ours, isBusy, { _ in false })
+        (tester, testers) = (TestVersions(), { nil })
         super.init()
-        (self.state, self.isWaiting) = (state, isWaiting)
+        (self.state, self.isWaiting, self.isTester, self.asked) = (state, isWaiting, isTester, asked)
     }
     #endif
 
@@ -173,6 +194,57 @@ final class Updates: NSObject {
         return false
     }
 
+    /// A link from outside, which anybody can send. All it does is ask, one question at a time and never while somebody is connected or signs in.
+    func open(_ link: String) {
+        guard let number = TestVersions.number(in: link), asked == nil, number != tester.number, !isBusy() else { return }
+        asked = number
+        showWindow?()
+    }
+
+    /// The answer was yes.
+    func join(_ number: String) {
+        asked = nil
+        tester.join(number)
+        lookAnew()
+    }
+
+    func stopTesting() {
+        tester.stop()
+        lookAnew()
+    }
+
+    /// In the list that counts from now on.
+    private func lookAnew() {
+        (isTester, heard, lastLook) = (tester.number != nil, nil, .distantPast)
+        planNext()
+        lookByItself()
+    }
+
+    /// Before each look for a new version, a tester's number is looked up. On every other Mac this does nothing but go on.
+    private func lookUp(then look: @escaping () -> Void) {
+        guard tester.number != nil, !isHeard else { return look() }
+        Task {
+            while let number = tester.number, !isHeard {
+                let one = asking ?? Task {
+                    let answer = TestVersions.answer(await testers(), for: number)
+                    tester.heard(answer, about: number)
+                    (heard, asking, isTester) = ((number, ProcessInfo.processInfo.systemUptime), nil, tester.number != nil)
+                }
+                asking = one
+                await one.value
+            }
+            look()
+        }
+    }
+    private var isHeard: Bool { heard.map { $0.number == tester.number && ProcessInfo.processInfo.systemUptime - $0.at < 60 } ?? false }
+
+    private func lookInBackground() {
+        lookUp { [weak self] in
+            guard let updater = self?.updater, !updater.sessionInProgress else { return }
+            updater.checkForUpdatesInBackground()
+        }
+    }
+
     private func clear() {
         isBlocked = false
         do { try FileManager.default.removeItem(at: UpdateCheck.downloads) } catch CocoaError.fileNoSuchFile {} catch {
@@ -205,7 +277,7 @@ final class Updates: NSObject {
             return waitForTheMoment()
         }
         guard !updater.sessionInProgress else { return }
-        updater.checkForUpdatesInBackground()
+        lookInBackground()
     }
 
     private func waitForTheMoment() {
@@ -240,7 +312,7 @@ final class Updates: NSObject {
             // It may still be tidying up after the last time.
             guard updater?.sessionInProgress == false, isRested else { return waitForTheMoment() }
             missedLook = false
-            updater?.checkForUpdatesInBackground()
+            lookInBackground()
         }
     }
 
@@ -256,7 +328,12 @@ final class Updates: NSObject {
     /// It may be looking or loading by itself right now, and then this shows how that ends. Or it is still tidying up after the last time.
     private func lookWhenFree() {
         guard let updater else { return }
-        guard updater.sessionInProgress else { return updater.checkForUpdates() }
+        guard updater.sessionInProgress else {
+            return lookUp { [weak self] in
+                // One by itself may have begun meanwhile.
+                if updater.sessionInProgress { self?.lookWhenFree() } else { updater.checkForUpdates() }
+            }
+        }
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
             if let self, self.isAnswering { self.lookWhenFree() }
@@ -308,14 +385,19 @@ extension Updates: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
         if isBlocked { clear() }
         if isBlocked { throw CocoaError(.fileWriteNoPermission) }
-        guard updateCheck != .updates, isBusy() else {
-            (lastLook, missedLook, loading, hasStarted) = (Date(), false, nil, true)
+        // Sparkle's own look, which didn't ask first whether this Mac still takes part.
+        let isTooEarly = updateCheck != .updates && tester.number != nil && !isHeard
+        guard updateCheck != .updates, isBusy() || isTooEarly else {
+            (lastLook, missedLook, loading, hasStarted, heard) = (Date(), false, nil, true, nil)
             return planNext()
         }
         missedLook = true
         waitForTheMoment()
         throw CocoaError(.userCancelled)
     }
+
+    /// Nil leaves it to the settings and the app.
+    func feedURLString(for updater: SPUUpdater) -> String? { tester.isIn ? Self.early : nil }
 
     /// A version that not everybody gets yet is marked "first" in the signed list. Only a Mac that asks the early list takes it.
     func allowedChannels(for updater: SPUUpdater) -> Set<String> { isFirst ? ["first"] : [] }
