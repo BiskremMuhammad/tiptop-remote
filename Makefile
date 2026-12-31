@@ -228,7 +228,9 @@ release-values: export GOOGLE_DESKTOP := $(GOOGLE_DESKTOP)
 release-values:
 	@sum=$$(.github/release/values.sh sum) && for name in SERVER GOOGLE_APPLE GOOGLE_WEB GOOGLE_DESKTOP; do printf %s "$$(printenv $$name)" | gh variable set $$name || exit 1; done && echo "$$sum" > .github/release/values.sha256
 
-IOS_VERSION = $(shell sed -nE 's/.*MARKETING_VERSION: "(.*)"/\1/p' apps/ios/project.yml)
+# The version of this commit, the same that release.yml gives all apps.
+VERSION_HERE = $(shell .github/release/version.sh number | sed -n 's/^version=//p')
+IOS_VERSION = $(VERSION_HERE)
 testflight: test-store-check
 	@apps/mac/Scripts/release-number.sh source "$(BRANCH)" >/dev/null
 	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
@@ -237,7 +239,7 @@ testflight: test-store-check
 	cd apps/ios && xcodegen generate --quiet
 	mkdir -p "$(STORE)"
 	xcodebuild -project apps/ios/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=iOS" -derivedDataPath $(CACHE)/ios-trial -allowProvisioningUpdates \
-		-archivePath "$(STORE)/Tiptop.xcarchive" DEVELOPMENT_TEAM=28ZZZUC7C5 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES -quiet archive
+		-archivePath "$(STORE)/Tiptop.xcarchive" DEVELOPMENT_TEAM=28ZZZUC7C5 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES MARKETING_VERSION=$(IOS_VERSION) -quiet archive
 	plutil -create xml1 "$(STORE)/export.plist"
 	plutil -insert method -string app-store-connect "$(STORE)/export.plist"
 	plutil -insert destination -string export "$(STORE)/export.plist"
@@ -281,7 +283,7 @@ android-release: android-values
 	@test "$$(git rev-parse --is-shallow-repository)" = false || { echo "The build number counts every commit, and this copy doesn't have them all."; exit 1; }
 	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
 	@test -n "$(GOOGLE_WEB)" || { echo "Set GOOGLE_WEB in google.local.mk first, or nobody can sign in."; exit 1; }
-	@cd apps/android && ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB) $(FIREBASE) -Ptiptop.apple=$(ANDROID_APPLE) -Ptiptop.build=$$(git rev-list --count HEAD)
+	@cd apps/android && ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB) $(FIREBASE) -Ptiptop.apple=$(ANDROID_APPLE) -Ptiptop.build=$$(git rev-list --count HEAD) -Ptiptop.version=$(VERSION_HERE)
 	mkdir -p dist && cp $(CACHE)/android/app/outputs/apk/release/app-release-unsigned.apk dist/Tiptop-android-unsigned.apk
 	cp $(CACHE)/android/app/outputs/bundle/release/app-release.aab dist/Tiptop-android-unsigned.aab
 

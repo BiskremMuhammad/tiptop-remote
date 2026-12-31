@@ -38,6 +38,15 @@ jobs:
           fi
           echo "mac=$mac" | tee -a "$GITHUB_OUTPUT"
       - run: .github/once-test.sh
+      - run: .github/release/test.sh
+      # Whoever changes that file ships. So it is looked at before the merge as release.yml does after it.
+      - name: A new version in WHATS_NEW.md is right
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- WHATS_NEW.md; then echo "This ships nothing."; exit 0; fi
+          git fetch -q --unshallow origin
+          version=$(.github/release/version.sh number | sed -n 's/^version=//p')
+          .github/release/whats_new.py ship "$(git rev-parse HEAD^1)" "$version"
       - run: python3 .github/look/test.py
       - id: once
         env: { GH_TOKEN: "${{ github.token }}" }

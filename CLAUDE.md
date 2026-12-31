@@ -23,7 +23,7 @@ make package   # dist/Tiptop-mac.zip, to copy to another Mac. Not scanned by App
 make release   # dist/Tiptop-mac-release.zip, for people: Developer ID, scanned by Apple, opens without a warning. Only from main as it is at GitHub
 make test-updates # a changed, foreign or older Mac update is refused. Run it after changing Updates.swift or Sparkle
 make feed      # after make release: what brings it to every Mac. Uploads nothing; read VERSIONING.md
-make version   # stamp today's date as the version; read VERSIONING.md before any release
+make version   # stamp today's date as the version, only for a Mac release by hand. A merge ships no app: "How we ship" in VERSIONING.md. A changed server goes live by itself after a merge, so that merge needs the owner's yes before it
 cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swiftpm --filter AuthenticationTests
 ```
 

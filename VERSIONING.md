@@ -2,6 +2,39 @@
 
 **One release, one name, on every platform.** The identical version ships on Mac, Windows, Linux, iPhone and Android. If the name differs anywhere, the release is not done.
 
+## How we ship
+
+A merge to `main` ships no app. A version ships when a pull request puts it on top of `WHATS_NEW.md`, and that happens only on the owner's word: "now update the version and ship". **The server is different:** a merge that changes it goes live by itself, so such a merge needs the owner's yes before it.
+
+1. **One small pull request with only `WHATS_NEW.md`.** With any other file in it, nothing ships. The version's name is today's date in UTC (`date -u`). Touch no `project.yml`: the build stamps the version itself.
+
+   ```
+   # What's new
+
+   ## 1.27.105
+
+   ### New
+   - See all screens of a computer at once
+
+   ### Improved
+   - Pictures come faster on a slow network
+
+   ### Fixed
+   - Sound works again after sleep
+   ```
+
+   For people, not for us: short, simple, nothing technical. The groups in this order, and only those that have something. Points of at most 90 letters, 500 letters in all, because Google Play takes no more. Older versions stay below. The pull request's job `look` checks all this, so merge only when it is green too.
+2. **Merge it the same day, and nothing else until "Release" is through**, about half an hour. Another merge would stop its tests.
+3. **The Mac** goes by itself from there: the owner's Mac first, everybody later.
+4. **iPhone and Android, by hand for now, from exactly that commit:** `make testflight`, `make android-release`. `.github/release/whats_new.py text` prints the text for "What to Test" in TestFlight and for the release notes in Google Play. It also stands on the page of the Release run.
+5. **When everybody can have the Mac version:** `.github/release/on-github.sh` shows the text for GitHub's page of releases, and `on-github.sh publish` puts it there. It goes by the public list, so it can't be too early.
+
+- **A run failed or was stopped:** open it and press "Re-run failed jobs". It stays the same version, and needs no new pull request. If a newer merge stopped the tests, do that first in CI or Windows of the same commit.
+- **A second one on the same day:** `## 1.27.105 (2)` on top. People see the same name.
+- **After a stopped version:** ship a new entry, on the same day with `(2)`.
+- **Leave the file alone otherwise.** A corrected text ships nothing: the run stops before it builds. But that run is then the newest one, and a version that isn't signed yet would be passed over. Correct the text in the stores and on GitHub's page instead.
+- **A try without shipping:** start "Release" by hand under Actions. The Mac's signer never takes that one.
+
 ## Shape: `MAJOR.YY.MDD`
 
 A date version, stamped with the day the release is cut.
@@ -18,9 +51,9 @@ Three parts, because Apple rejects a fourth. Each new date compares higher than 
 
 ## Rules
 
-- **A new version means today's date.** Run `make version`. Don't type it by hand.
+- **A new version means the day it ships.** `.github/release/version.sh` takes it from the commit. `make version` is only for a Mac release made by hand.
 - **There is no hotfix number.** A hotfix is a new release with its own date.
-- **Two releases on one day keep the same name.** Only the build number goes up.
+- **Two releases on one day keep the same name.** Only the build number goes up, and `WHATS_NEW.md` calls the second one `(2)`.
 - **Never reuse or rewind a name** once a copy carrying it has reached anyone, testers included. Always go forwards.
 
 ## Where the number lives
@@ -29,7 +62,7 @@ One place per app, never duplicated. Every target of an app takes it from there.
 
 | App | File | Field |
 |---|---|---|
-| Mac, iPhone and iPad | `apps/mac/project.yml`, `apps/ios/project.yml` | `MARKETING_VERSION`. `make version` stamps both |
+| Mac, iPhone and iPad | `apps/mac/project.yml`, `apps/ios/project.yml` | `MARKETING_VERSION`. A release stamps its own copy with the day of the commit, so what stands here may be older |
 | Android, Windows, Linux | added with each app | must equal the Mac one |
 
 ## Build numbers
@@ -50,7 +83,7 @@ Tag every store submission as `<platform>/v<version>+<build>`. Where the build n
 mac/v1.26.1229+1050    android/v1.27.105+12
 ```
 
-The release jobs will create the tags. Nobody does it by hand.
+The release jobs will create the tags. Nobody does it by hand. The Mac's comes with `on-github.sh publish`.
 
 ## What changes together
 

@@ -3,7 +3,7 @@
 It only reads what is public, and can write nothing but issues in this repo. It says each thing once, reminds once a day, and closes its issue by itself when all is well again.
 What is watched stands in watch.json, next to this file:
   mac      the file with the SHA-256 of the Mac apps that /mac may give out
-  builds   the workflow that has to run for each new commit on main, or nothing
+  builds   the workflow that makes a version when one is to ship, or nothing. Days without one are normal
   signer   {"repo", "login", "stoppers", "lists"}: where the signed versions lie, the name of the signer's app, who may stop it in which repo, and the
            addresses of its lists, or nothing
 """
@@ -104,16 +104,15 @@ def the_front_page():
             "If not, put the last version of the website back.")
 
 
-def the_builds(head):
-    if now - at(head["commit"]["committer"]["date"]) < 3 * HOUR: return
-    runs = github(f"repos/{REPO}/actions/workflows/{watch['builds']}/runs?head_sha={head['sha']}&event=push&branch=main&per_page=1")
-    if runs["total_count"] == 0: why = "never ran for it. Look under Actions whether that workflow is switched off."
-    else:
-        # What GitHub calls the whole run says little: it is a failure too when only a second try found a Mac. The proof is made after everything else.
-        jobs = github(f"repos/{REPO}/actions/runs/{runs['workflow_runs'][0]['id']}/jobs?filter=latest&per_page=100")["jobs"]
-        if any(job["name"] == "proof" and job["conclusion"] == "success" for job in jobs): return
-        why = "didn't finish it. An agent has to look at that run, and start it again if GitHub only had no machine."
-    wrong["No version was built"] = f"The newest commit on main is older than three hours and `{watch['builds']}` {why}"
+def the_builds():
+    runs = github(f"repos/{REPO}/actions/workflows/{watch['builds']}/runs?event=push&branch=main&per_page=1")["workflow_runs"]
+    # The time of its last try.
+    if not runs or now - at(runs[0]["run_started_at"]) < 3 * HOUR: return
+    # What GitHub calls the whole run says little: it is a failure too when only a second try found a Mac. The proof is made after everything else.
+    jobs = github(f"repos/{REPO}/actions/runs/{runs[0]['id']}/jobs?filter=latest&per_page=100")["jobs"]
+    if any(job["name"] == "proof" and job["conclusion"] == "success" for job in jobs): return
+    wrong["No version was built"] = (f"The last version that was to ship began more than three hours ago, and `{watch['builds']}` didn't finish it. "
+        "An agent has to look at that run, and start it again if GitHub only had no machine.")
 
 
 def is_stop(issue):
@@ -178,7 +177,7 @@ def tell(failed):
 
 
 failed, head = [], None
-for what, look in {"mac": lambda: (the_mac_file(), the_front_page()), "builds": lambda: the_builds(head), "signer": lambda: the_signer(head)}.items():
+for what, look in {"mac": lambda: (the_mac_file(), the_front_page()), "builds": the_builds, "signer": lambda: the_signer(head)}.items():
     if not watch.get(what): print(what, "isn't watched yet"); continue
     try:
         head = head or github(f"repos/{REPO}/commits/main")
