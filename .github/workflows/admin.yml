@@ -22,7 +22,8 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
-  container:
+  # Not "container": that is the name of a required check of the server's, and a green one here would count for it.
+  admin-container:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs: { build: "${{ steps.build.outputs.build }}" }
@@ -86,12 +87,12 @@ jobs:
   # because most pull requests don't start it. So this is what keeps a red one away: without both jobs green nothing is published or signed.
   publish:
     if: github.event_name == 'push'
-    needs: [admin, container]
+    needs: [admin, admin-container]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { contents: read, packages: write, id-token: write, attestations: write }
     outputs: { new: "${{ steps.push.outputs.digest }}" }
-    env: { IMAGE: ghcr.io/biskremmuhammad/tiptop-admin, BUILD: "${{ needs.container.outputs.build }}" }
+    env: { IMAGE: ghcr.io/biskremmuhammad/tiptop-admin, BUILD: "${{ needs.admin-container.outputs.build }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -133,13 +134,13 @@ jobs:
 
   # Fails, and so emails the owner, when our machine went back to the old version. Only once the page is online, which admin/deploy/online says.
   deployed:
-    needs: [publish, container]
+    needs: [publish, admin-container]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - env: { BUILD: "${{ needs.container.outputs.build }}" }
+      - env: { BUILD: "${{ needs.admin-container.outputs.build }}" }
         run: |
           if [ ! -e admin/deploy/online ]; then echo "It isn't online yet."; exit 0; fi
           while [ $SECONDS -lt 1080 ]; do
