@@ -1,0 +1,35 @@
+# The admin page
+
+A small program for the few people who run Tiptop. It has its own data file and its own libraries. It can't reach the app's server, open a device, or add one to somebody's account. Not online yet, and not tested at GitHub yet.
+
+## Signing in
+
+- **A passkey** is enough alone: it always demands the finger, the face or the device's password.
+- **Google or Apple** is only the first step. The second is a passkey or a code from an authenticator app. Who has none sets it up before seeing anything else. A super admin's second step is a passkey.
+- **Recovery codes** lead only to a new second step.
+- A person is the provider's own number for them, never their address. The addresses in `ADMIN_FIRST` make the first super admins: each once, and only when Google says it.
+- A session ends after 15 minutes without use and after 8 hours at the latest.
+- Passkeys, authenticators, recovery codes and ways to sign in change only with a fresh proof for exactly that change. Who has a passkey can't use a code for it.
+- What we keep of cookies and recovery codes is their hash. The secret of an authenticator is readable in the file: alone it opens nothing.
+
+Neither Google nor Apple gets or gives a secret: the browser brings us their signed token, with a one-time number that belongs to this browser.
+
+## Settings
+
+| | |
+|---|---|
+| `ADMIN_HOST` | The page's name, such as `admin.example.com`. Passkeys belong to it: with another name all of them are lost |
+| `ADMIN_GOOGLE_CLIENT`, `ADMIN_APPLE_CLIENT` | Our id at Google ("Web application") and Apple (Services ID). At least one. Return addresses: `https://<host>/in/google` and `/in/apple` |
+| `ADMIN_FIRST` | Gmail addresses of the first super admins, with commas between. Never in this repository |
+| `ADMIN_DATABASE`, `ADMIN_LISTEN`, `ADMIN_BUILD` | The data file (`admin.db`), where it listens (`127.0.0.1:8080`), which build it is |
+
+It speaks plain HTTP and believes the last address in `X-Forwarded-For`, so it needs nginx in front.
+
+## Commands
+
+```bash
+cargo test                      # in this folder
+cargo run --example pretend     # with a pretend Google, to see it in a browser
+tiptop-admin --backup <file>    # a copy, also while it runs
+tiptop-admin --forget-second-step <email>   # for an admin who has lost everything
+```

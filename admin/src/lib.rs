@@ -1,0 +1,185 @@
+//! Tiptop's admin page. A program of its own: it can't reach the app's server, its data or its keys, and it can't open a device.
+
+mod config;
+mod fail;
+mod limits;
+mod login;
+mod second;
+mod secret;
+mod store;
+mod token;
+
+pub use config::{Config, Provider, database};
+pub use store::{Store, forget_second_step};
+
+use axum::{
+    Router,
+    extract::{DefaultBodyLimit, Request, State},
+    http::{
+        HeaderName, HeaderValue, Method,
+        header::{
+            CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, ORIGIN, REFERRER_POLICY,
+            X_CONTENT_TYPE_OPTIONS,
+        },
+    },
+    middleware::{Next, from_fn_with_state},
+    response::Response,
+    routing::{get, post},
+};
+use fail::{Fail, Result};
+use limits::{Limits, Rule, caller};
+use std::{sync::Arc, time::Duration};
+use url::Url;
+use webauthn_rs::{Webauthn, WebauthnBuilder};
+
+/// The largest real one is an ID token or a new passkey, about 4 KiB.
+const LARGEST_BODY: usize = 32 * 1024;
+
+/// How long a question to a passkey counts.
+const ASKED: Duration = Duration::from_secs(120);
+
+struct App {
+    config: Config,
+    store: Store,
+    checkers: Vec<token::Checker>,
+    limits: Limits,
+    starts: secret::Waiting<login::Start>,
+    halves: secret::Waiting<login::Half>,
+    asked: secret::Waiting<second::Asked>,
+    /// The secrets of authenticators that somebody is setting up.
+    new_codes: secret::Waiting<[u8; 20]>,
+    passkeys: Webauthn,
+}
+
+impl App {
+    fn checker(&self, provider: &str) -> Option<&token::Checker> {
+        self.checkers
+            .iter()
+            .find(|one| one.provider.name == provider)
+    }
+}
+
+pub fn router(config: Config) -> Result<Router, String> {
+    let store = Store::open(&config.database).map_err(|error| {
+        format!(
+            "Can't open the database {}: {error}",
+            config.database.display()
+        )
+    })?;
+    // Exactly our name and our address: no neighbour, no other port.
+    let origin = Url::parse(&config.origin()).map_err(|error| error.to_string())?;
+    let passkeys = WebauthnBuilder::new(&config.host, &origin)
+        .and_then(|one| one.rp_name("Tiptop Admin").timeout(ASKED).build());
+    let app = Arc::new(App {
+        passkeys: passkeys.map_err(|error| error.to_string())?,
+        asked: secret::Waiting::new(ASKED),
+        new_codes: secret::Waiting::new(config.step_lives),
+        checkers: config
+            .providers
+            .iter()
+            .cloned()
+            .map(token::Checker::new)
+            .collect(),
+        limits: Limits::default(),
+        starts: secret::Waiting::new(config.step_lives),
+        halves: secret::Waiting::new(config.step_lives),
+        store,
+        config,
+    });
+    let file =
+        |kind: &'static str, text: &'static str| get(async move || ([(CONTENT_TYPE, kind)], text));
+    let router = Router::new()
+        .route(
+            "/",
+            file(
+                "text/html; charset=utf-8",
+                include_str!("../page/index.html"),
+            ),
+        )
+        .route(
+            "/admin.css",
+            file("text/css; charset=utf-8", include_str!("../page/admin.css")),
+        )
+        .route(
+            "/admin.js",
+            file(
+                "text/javascript; charset=utf-8",
+                include_str!("../page/admin.js"),
+            ),
+        )
+        .route("/health", get(health))
+        .route("/in/google", post(login::google))
+        .route("/in/apple", post(login::apple))
+        .route("/api/me", get(login::me))
+        .route("/api/start", post(login::start))
+        .route("/api/out", post(login::out))
+        .route("/api/out/everywhere", post(second::out_everywhere))
+        .route("/api/signin/ask", post(second::ask_sign_in))
+        .route("/api/signin", post(second::sign_in))
+        .route("/api/second/ask", post(second::ask_second))
+        .route("/api/second", post(second::second))
+        .route("/api/setup", post(second::set_up))
+        .route("/api/passkey", post(second::add_passkey))
+        .route("/api/code", post(second::add_code))
+        .route("/api/ask", post(second::ask))
+        .route("/api/do", post(second::act));
+    Ok(router
+        .fallback(async || Fail::NOT_HERE)
+        .layer(DefaultBodyLimit::max(LARGEST_BODY))
+        .layer(from_fn_with_state(app.clone(), front_door))
+        .with_state(app))
+}
+
+async fn health(State(app): State<Arc<App>>) -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({ "build": app.config.build }))
+}
+
+/// Nothing from elsewhere, no page around ours, and only our own script.
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; \
+    form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+/// Every request passes here first.
+async fn front_door(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    let mut answer = match may_enter(&app, &request) {
+        Ok(()) => next.run(request).await,
+        Err(fail) => axum::response::IntoResponse::into_response(fail),
+    };
+    let own = |name| HeaderName::from_static(name);
+    for (name, value) in [
+        (CACHE_CONTROL, "no-store"),
+        (CONTENT_SECURITY_POLICY, POLICY),
+        (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (REFERRER_POLICY, "no-referrer"),
+        (own("cross-origin-opener-policy"), "same-origin"),
+        (own("cross-origin-resource-policy"), "same-origin"),
+        (
+            own("permissions-policy"),
+            "publickey-credentials-get=(self), publickey-credentials-create=(self)",
+        ),
+    ] {
+        answer
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    answer
+}
+
+fn may_enter(app: &App, request: &Request) -> Result<()> {
+    let (headers, path) = (request.headers(), request.uri().path());
+    // The machine asks this without a name, whether a new version works.
+    if path == "/health" {
+        return Ok(());
+    }
+    app.limits.count(Rule::Request(caller(headers)))?;
+    let says = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    if says(HOST) != Some(&app.config.host) {
+        return Err(Fail::NOT_HERE);
+    }
+    // A browser says truly where a request comes from. Only the answers of Google and Apple come from elsewhere: they need the cookie of their start.
+    let is_answer = path.starts_with("/in/");
+    if request.method() != Method::GET && !is_answer && says(ORIGIN) != Some(&*app.config.origin())
+    {
+        return Err(Fail::ELSEWHERE);
+    }
+    Ok(())
+}

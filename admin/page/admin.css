@@ -1,0 +1,23 @@
+:root{color-scheme:light dark;--bg:#f7f1e8;--card:#fffdf9;--ink:#33271f;--soft:#75655a;--line:#e6dacb;--bad:#b03a2e;--run:#b05f22;--shade:0 14px 50px rgba(60,35,15,.07)}
+@media(prefers-color-scheme:dark){:root{--bg:#1a1411;--card:#28201b;--ink:#f3e9dc;--soft:#b9a898;--line:#40332b;--bad:#f08d80;--run:#eda565;--shade:0 14px 50px rgba(0,0,0,.18)}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:1rem/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:30rem;margin:0 auto;padding:12vh 1.25rem 4rem;display:grid;gap:1rem}
+h1{font-size:1.75rem;margin:0;letter-spacing:-.01em}
+h2{font-size:1rem;margin:0}
+p{margin:0}
+.soft{color:var(--soft)}
+.bad{color:var(--bad)}
+.card{background:var(--card);border-radius:18px;box-shadow:var(--shade);padding:1.25rem;display:grid;gap:.75rem}
+.row{display:flex;justify-content:space-between;align-items:center;gap:1rem;border-top:1px solid var(--line);padding-top:.75rem}
+button{font:inherit;color:var(--ink);background:none;border:1px solid var(--line);border-radius:12px;padding:.7rem 1rem;cursor:pointer}
+button.main{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--run);outline-offset:3px}
+label{display:grid;gap:.35rem}
+input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--soft);border-radius:12px;padding:.7rem 1rem;width:100%}
+form{display:grid;gap:.75rem}
+img{width:12rem;height:12rem;border-radius:12px;background:#fff;image-rendering:pixelated}
+code{font:.95rem/1.8 ui-monospace,monospace;word-break:break-all;user-select:all}
+/* Only so that a screen reader starts there. */
+h1:focus{outline:none}

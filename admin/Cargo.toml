@@ -1,0 +1,44 @@
+# The admin page is a program of its own, with its own libraries. Nothing of it gets into the app's server.
+[workspace]
+
+[package]
+name = "tiptop-admin"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio"] }
+base64 = "0.23"
+getrandom = "0.4"
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+# Only fetches Google's and Apple's keys.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+# This and webauthn-rs exactly: a new version is read before it is taken.
+totp-rs = { version = "=6.0.0", features = ["otpauth", "qr"] }
+url = "2"
+uuid = "1"
+# Its "conditional-ui" is for signing in without saying a name first.
+webauthn-rs = { version = "=0.6.3", default-features = false, features = ["conditional-ui"] }
+webauthn-rs-proto = "=0.6.3"
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["query"] }
+aws-lc-rs = "1"
+http-body-util = "0.1"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+tower = { version = "0.5", features = ["util"] }
+
+[profile.dev]
+debug = "line-tables-only"
