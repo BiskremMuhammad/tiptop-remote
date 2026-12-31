@@ -97,6 +97,22 @@ CREATE TABLE IF NOT EXISTS invitations (
     user BLOB UNIQUE REFERENCES users ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS invitations_by_maker ON invitations (maker);
+-- Whoever gets new versions first. An address is here only until everything in `tests` is undone.
+CREATE TABLE IF NOT EXISTS testers (
+    mailbox TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    made INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS tests (
+    tester TEXT NOT NULL REFERENCES testers ON DELETE CASCADE,
+    platform TEXT NOT NULL CHECK (platform IN ('mac', 'iphone', 'android')),
+    -- 'done' and the end of 'leaving' are what a person noted after doing it at the store. For the Mac the website's list says it.
+    state TEXT NOT NULL CHECK (state IN ('wanted', 'done', 'leaving')),
+    -- What stands in the link for the Mac. It opens nothing: it only chooses which of our signed versions a Mac takes.
+    number TEXT UNIQUE,
+    PRIMARY KEY (tester, platform),
+    CHECK ((platform = 'mac') = (number IS NOT NULL))
+) STRICT;
 -- Our own look at the server every five minutes, for 90 days. No milliseconds: it gave no answer.
 CREATE TABLE IF NOT EXISTS looks (at INTEGER PRIMARY KEY, ms INTEGER) STRICT;
 -- What a run at GitHub shipped, so that each is asked for only once. Started again, it ends again.

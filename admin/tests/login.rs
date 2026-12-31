@@ -325,7 +325,7 @@ async fn a_newer_file_is_left_alone() {
     assert!(tiptop_admin::Store::open(&site.file).is_err());
 }
 
-/// Everything in the file but the later tables.
+/// Everything in the file that the first version knew.
 fn all(file: &std::path::Path) -> Vec<String> {
     let db = rusqlite::Connection::open(file).unwrap();
     let mut rows = vec![];
@@ -361,7 +361,7 @@ async fn a_file_from_before_the_later_tables_goes_on_and_back() {
     let (key, _) = sam.join("1", FIRST).await;
     eve.join("2", SECOND).await;
     // As the first version made it.
-    site.sql("DROP TABLE invitations; DROP TABLE looks; DROP TABLE ships; DROP TABLE downloads");
+    site.sql("DROP TABLE invitations; DROP TABLE tests; DROP TABLE testers; DROP TABLE looks; DROP TABLE ships; DROP TABLE downloads");
     let before = all(&site.file);
     assert!(before.len() > 25, "{}", before.len());
     let new = Site::with(|config| {
@@ -371,7 +371,14 @@ async fn a_file_from_before_the_later_tables_goes_on_and_back() {
     assert_eq!(all(&new.file), before);
     // The program from before looks at this number, and refuses a higher one than its own.
     assert_eq!(new.ask::<i64>("PRAGMA user_version"), 1);
-    for table in ["invitations", "looks", "ships", "downloads"] {
+    for table in [
+        "invitations",
+        "testers",
+        "tests",
+        "looks",
+        "ships",
+        "downloads",
+    ] {
         let count = new.ask::<i64>(&format!("SELECT count(*) FROM {table}"));
         assert_eq!(count, 0, "{table}");
     }
