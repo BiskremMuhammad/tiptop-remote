@@ -25,7 +25,7 @@ chip-guard:
 	@! grep -rn "SecureEnclave" packages/RemoteKit/Tests apps/mac/Tests --include='*.swift' --exclude=FreshKeysOnly.swift \
 		|| { echo "Tests only reach the real chip through FreshKeysOnly. Damaged key data in it has crashed a whole Mac."; exit 1; }
 
-test: chip-guard test-looks test-testers
+test: chip-guard test-looks
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
 	@$(MAKE) speed
 
@@ -41,7 +41,8 @@ speed:
 	@grep -q 'SHARP ' $(CACHE)/sharp.txt || { echo "The sharpness wasn't measured."; exit 1; }
 
 # Every device picture stands on the same line on a phone. Uses the app's own code, without a simulator.
-test-looks:
+# GitHub runs this one, and with it the test of the testers' link.
+test-looks: test-testers
 	mkdir -p $(CACHE)/looks && ln -sfn $(CURDIR)/apps/mac/Resources/Devices $(CACHE)/looks/Devices
 	swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos14 -o $(CACHE)/looks/looks apps/apple/DeviceLook.swift apps/apple/DeviceShape.swift apps/apple/Theme.swift apps/mac/Tests/looks.swift
 	$(CACHE)/looks/looks
