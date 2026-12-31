@@ -247,7 +247,7 @@ pub async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<
             return Ok(Json(json!({ "state": "out", "ways": ways })));
         };
         let has = |table| Ok::<_, Fail>(store::count(db, table, &user.id)? > 0);
-        let (passkey, code) = (has("passkeys")?, has("authenticators")?);
+        let (passkey, code) = (has("passkeys")?, has("authenticators")? && !user.is_super());
         Ok(Json(json!({ "state": "half", "email": user.email, "role": user.role, "passkey": passkey, "code": code,
             "recovery": has("recovery")?, "mustSetUp": is_recovered || !(passkey || code) })))
     })

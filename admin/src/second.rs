@@ -163,6 +163,8 @@ pub async fn second(
                 check_passkey(&app, db, &user, &answer, &state)?;
                 "passkey"
             }
+            // A page that only looks like ours could pass a code on. A passkey it can't.
+            Proof::Code(_) if user.is_super() => return Err(Fail::NO),
             Proof::Code(code) => {
                 app.guess(&user, check_code(db, &user, &code))?;
                 "code"
@@ -258,12 +260,23 @@ pub async fn set_up(
         may_set_up(db, &user, is_recovered)?;
         match what {
             What::AddPasskey => new_passkey(&app, db, &user, cookie),
-            What::AddCode if user.is_super() => Err(Fail::PASSKEY_FIRST),
-            What::AddCode => new_code(&app, &user, cookie),
+            What::AddCode => {
+                code_is_enough(db, &user)?;
+                new_code(&app, &user, cookie)
+            }
             _ => Err(Fail::NO),
         }
         .map(Json)
     })
+}
+
+/// Whoever still has a passkey, also a lost one, would be asked for it at every change. So they make a new one, and can then remove the lost one.
+fn code_is_enough(db: &Transaction, user: &User) -> Result<()> {
+    if user.is_super() || store::count(db, "passkeys", &user.id)? > 0 {
+        Err(Fail::PASSKEY_FIRST)
+    } else {
+        Ok(())
+    }
 }
 
 fn may_set_up(db: &Transaction, user: &User, is_recovered: bool) -> Result<()> {
@@ -335,6 +348,9 @@ pub async fn add_code(
 ) -> Result<Response> {
     app.store.with(|db| {
         let who = who(&app, db, &headers)?;
+        if !who.is_in {
+            code_is_enough(db, &who.user)?;
+        }
         let secret = app
             .new_codes
             .look(&who.cookie, |secret| *secret)
@@ -375,7 +391,7 @@ fn who(app: &App, db: &Transaction, headers: &HeaderMap) -> Result<Who> {
     })
 }
 
-/// A new second step is there. Whoever was still signing in is in now, with new recovery codes.
+/// A new second step is there. Whoever was still signing in is in now, with new recovery codes, and nobody else is: what was lost may still be signed in.
 fn settled(
     app: &App,
     db: &Transaction,
@@ -387,6 +403,7 @@ fn settled(
         return Ok(Json(json!({})).into_response());
     }
     app.halves.take(&who.cookie);
+    db.execute("DELETE FROM sessions WHERE user = ?1", [who.user.id])?;
     let codes = new_recovery(db, &who.user)?;
     begin(db, &who.user, how, headers, json!({ "recovery": codes }))
 }

@@ -9,14 +9,14 @@ const HAPPENED = {
 }
 const WHY = {
   no: 'That didn’t work.', out: 'You’re signed out. Sign in again.', tooMany: 'Too many tries. Wait a few minutes.', provider: 'Google or Apple can’t be reached. Try again later.',
-  last: 'This is the last one, so it stays.', full: 'You have too many passkeys. Remove one first.', passkeyFirst: 'A super admin needs a passkey.',
+  last: 'This is the last one, so it stays.', full: 'You have too many passkeys. Remove one first.', passkeyFirst: 'Here you need a passkey.',
 }
 
 // Every text goes in as text, never as HTML.
 function el(name, about, ...inside) {
   const one = document.createElement(name)
   for (const [key, value] of Object.entries(about || {})) key === 'class' ? (one.className = value) : key in one ? (one[key] = value) : one.setAttribute(key, value)
-  one.append(...inside.filter(part => part != null))
+  one.append(...inside.filter(part => part != null && part !== false))
   return one
 }
 const date = time => new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -111,8 +111,9 @@ function half(me) {
   const stop = button('Not now', async () => { await ask('out', {}); await show() })
   if (me.mustSetUp) {
     return door('One more step', el('p', {}, 'Signing in here always takes a second step. With a passkey, a fingerprint or a look is enough from now on.'),
+      me.passkey && el('p', {}, 'Then remove the passkey you lost, under “Your sign-in”.'),
       button('Make a passkey', async () => recovery((await makePasskey(await ask('setup', { what: 'addPasskey' }))).recovery), 'main'),
-      me.role !== 'super' && button('Use an authenticator app', async () => authenticator(await ask('setup', { what: 'addCode' }))), stop)
+      me.role !== 'super' && !me.passkey && button('Use an authenticator app', async () => authenticator(await ask('setup', { what: 'addCode' }))), stop)
   }
   door('Second step', me.passkey && button('Use your passkey', async () => { await ask('second', { passkey: await usePasskey(await ask('second/ask', {})) }); await show() }, 'main'),
     me.code && codeField(async code => { await ask('second', { code }); await show() }),
@@ -135,7 +136,8 @@ function yourSignIn(me) {
     el('section', { class: 'card' }, el('h2', {}, 'Passkeys'), ...me.passkeys.map(one => row(one.name, 'Since ' + date(one.made), act({ what: 'removePasskey', id: one.id }, show))),
       button('Add a passkey', act({ what: 'addPasskey' }, async question => { await makePasskey(question); await show() }))),
     el('section', { class: 'card' }, el('h2', {}, 'Other second steps'),
-      me.code ? row('Authenticator app', '', act({ what: 'removeCode' }, show)) : row('Authenticator app', 'Not set up', act({ what: 'addCode' }, authenticator), 'Set up'),
+      // It doesn't sign a super admin in, so there is none to set up.
+      me.code ? row('Authenticator app', '', act({ what: 'removeCode' }, show)) : me.role !== 'super' && row('Authenticator app', 'Not set up', act({ what: 'addCode' }, authenticator), 'Set up'),
       row('Recovery codes', me.recoveryLeft + ' left', act({ what: 'newRecovery' }, made => recovery(made.recovery)), 'Make new ones')),
     el('section', { class: 'card' }, el('h2', {}, 'Sign in with'), ...Object.keys(NAMES).map(provider => me.ways.includes(provider)
       ? row(NAMES[provider], '', act({ what: 'removeWay', provider }, show)) : row(NAMES[provider], 'Not added', act({ what: 'addWay', provider }, made => { location.href = made.to }), 'Add'))),

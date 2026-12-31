@@ -104,6 +104,12 @@ impl Config {
             .map(mailbox)
             .filter(|one| !one.is_empty())
             .collect();
+        if !config.first.iter().all(|one| one.ends_with("@gmail.com")) {
+            return Err(
+                "ADMIN_FIRST takes only addresses at gmail.com: Google can't vouch for others."
+                    .into(),
+            );
+        }
         config.build = get("ADMIN_BUILD").unwrap_or_default();
         Ok(config)
     }

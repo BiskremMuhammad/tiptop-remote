@@ -172,7 +172,7 @@ async fn a_super_admin_needs_a_passkey() {
     assert_eq!((status, &why["error"]), (409, &json!("passkeyFirst")));
     let (key, _) = sam.join("1", FIRST).await;
     let id = sam.me().await["passkeys"][0]["id"].clone();
-    // An authenticator besides is fine, but the last passkey stays.
+    // An authenticator besides is fine, but it doesn't sign in, and the last passkey stays.
     let (_, new) = sam.act(&key, json!({ "what": "addCode" })).await;
     assert_eq!(
         sam.post(
@@ -183,6 +183,15 @@ async fn a_super_admin_needs_a_passkey() {
         .0,
         200
     );
+    let mut thief = site.browser();
+    thief.first_step("google", "1", FIRST).await;
+    assert_eq!(thief.me().await["code"], false);
+    let next = json!({ "code": code(new["secret"].as_str().unwrap(), 1) });
+    assert_eq!(thief.post("/api/second", next.clone()).await.0, NO);
+    // The same code is right for somebody who isn't a super admin.
+    site.sql("UPDATE users SET role = 'admin'");
+    assert_eq!(thief.post("/api/second", next).await.0, 200);
+    site.sql("UPDATE users SET role = 'super'");
     let (status, why) = sam
         .act(&key, json!({ "what": "removePasskey", "id": id }))
         .await;
@@ -292,7 +301,9 @@ async fn a_recovery_code_leads_only_to_a_new_second_step() {
         .post("/api/passkey", json!({ "name": "New", "passkey": new }))
         .await;
     assert_eq!(answer["recovery"].as_array().unwrap().len(), 10);
-    // The lost one can be taken away now. Whoever is in with it is out.
+    // Whoever has the lost device is out at once.
+    assert_eq!(sam.me().await["state"], "out");
+    // The lost one can be taken away now, and doesn't sign in any more.
     let passkeys = anew.me().await["passkeys"].clone();
     let id = passkeys
         .as_array()
@@ -307,7 +318,6 @@ async fn a_recovery_code_leads_only_to_a_new_second_step() {
             .0,
         200
     );
-    assert_eq!(sam.me().await["state"], "out");
     assert_eq!(sign_in(&mut sam, &lost).await, NO);
     // Neither the used code nor the ones before.
     for code in [&codes[3], &codes[4]] {
@@ -321,6 +331,22 @@ async fn a_recovery_code_leads_only_to_a_new_second_step() {
             NO
         );
     }
+}
+
+#[tokio::test]
+async fn whoever_lost_a_passkey_makes_a_new_one() {
+    let site = Site::new().await;
+    let mut eve = site.browser();
+    let (_, codes) = eve.join("2", SECOND).await;
+    let mut anew = admin(&site).await;
+    let recovery = json!({ "recovery": codes[0] });
+    assert_eq!(anew.post("/api/second", recovery).await.0, 200);
+    let set_up = async |anew: &mut Browser, what: &str| {
+        anew.post("/api/setup", json!({ "what": what })).await
+    };
+    let (status, why) = set_up(&mut anew, "addCode").await;
+    assert_eq!((status, &why["error"]), (409, &json!("passkeyFirst")));
+    assert_eq!(set_up(&mut anew, "addPasskey").await.0, 200);
 }
 
 #[tokio::test]

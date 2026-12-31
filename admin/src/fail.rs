@@ -20,7 +20,7 @@ impl Fail {
     /// The last way in or the last second step stays.
     pub const LAST: Fail = Fail(StatusCode::CONFLICT, "last");
     pub const FULL: Fail = Fail(StatusCode::CONFLICT, "full");
-    /// A super admin's second step is a passkey.
+    /// An authenticator is too little for a super admin, and for whoever still has a passkey.
     pub const PASSKEY_FIRST: Fail = Fail(StatusCode::CONFLICT, "passkeyFirst");
     pub const BUSY: Fail = Fail(StatusCode::TOO_MANY_REQUESTS, "tooMany");
     /// Google's or Apple's keys can't be had right now.

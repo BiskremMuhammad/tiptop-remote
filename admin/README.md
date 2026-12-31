@@ -1,12 +1,12 @@
 # The admin page
 
-A small program for the few people who run Tiptop. It has its own data file and its own libraries. It can't reach the app's server, open a device, or add one to somebody's account. Not online yet, and not tested at GitHub yet.
+A small program for the few people who run Tiptop. It has its own data file and its own libraries. It can't reach the app's server, open a device, or add one to somebody's account. Not online yet.
 
 ## Signing in
 
 - **A passkey** is enough alone: it always demands the finger, the face or the device's password.
-- **Google or Apple** is only the first step. The second is a passkey or a code from an authenticator app. Who has none sets it up before seeing anything else. A super admin's second step is a passkey.
-- **Recovery codes** lead only to a new second step.
+- **Google or Apple** is only the first step. The second is a passkey or a code from an authenticator app. Who has none sets it up before seeing anything else. A super admin's second step is always a passkey: an authenticator besides doesn't sign them in.
+- **Recovery codes** lead only to a new second step. It ends all other sessions, and whoever still has a passkey makes a new one, so that the lost one can be removed.
 - A person is the provider's own number for them, never their address. The addresses in `ADMIN_FIRST` make the first super admins: each once, and only when Google says it.
 - A session ends after 15 minutes without use and after 8 hours at the latest.
 - Passkeys, authenticators, recovery codes and ways to sign in change only with a fresh proof for exactly that change. Who has a passkey can't use a code for it.
@@ -29,7 +29,7 @@ The two sign-in buttons follow Google's and Apple's own rules: their mark, only 
 | `ADMIN_FIRST` | Gmail addresses of the first super admins, with commas between. Never in this repository |
 | `ADMIN_DATABASE`, `ADMIN_LISTEN`, `ADMIN_BUILD` | The data file (`admin.db`), where it listens (`127.0.0.1:8080`), which build it is |
 
-It speaks plain HTTP and believes the last address in `X-Forwarded-For`, so it needs nginx in front.
+It speaks plain HTTP and believes the last address in `X-Forwarded-For`, so it needs nginx in front, with `proxy_set_header X-Forwarded-For $remote_addr;`.
 
 ## Commands
 

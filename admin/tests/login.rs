@@ -284,6 +284,14 @@ async fn the_log_cant_be_changed() {
     assert_eq!(site.ask::<String>("SELECT what FROM log"), "firstSignIn");
     assert!(db.execute("UPDATE log SET email = ''", []).is_err());
     assert!(db.execute("DELETE FROM log", []).is_err());
+    // What is 90 days old goes with the next entry, and doesn't stop it.
+    let just = "INSERT INTO log (at, user, email, what, about) SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER) - 7776000000 - 1, user, email, 'old', '' FROM log";
+    db.execute(just, []).unwrap();
+    assert_eq!(site.browser().first_step("google", "2", SECOND).await, "/");
+    assert_eq!(
+        site.ask::<i64>("SELECT count(*) FROM log WHERE what = 'old'"),
+        0
+    );
 }
 
 #[tokio::test]

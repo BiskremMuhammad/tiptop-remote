@@ -74,7 +74,8 @@ CREATE TABLE log (
     about TEXT NOT NULL
 ) STRICT;
 CREATE TRIGGER log_stays BEFORE UPDATE ON log BEGIN SELECT RAISE(ABORT, 'the log stays as it is'); END;
-CREATE TRIGGER log_is_kept BEFORE DELETE ON log WHEN OLD.at > unixepoch() * 1000 - 7776000000
+-- For 90 days. This counts in whole seconds and we don't, so it gives one second more: else it would refuse what we rightly delete.
+CREATE TRIGGER log_is_kept BEFORE DELETE ON log WHEN OLD.at > unixepoch() * 1000 + 1000 - 7776000000
     BEGIN SELECT RAISE(ABORT, 'the log is kept'); END;
 "];
 
