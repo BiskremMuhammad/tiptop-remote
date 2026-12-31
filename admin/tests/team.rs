@@ -311,7 +311,7 @@ async fn each_change_needs_a_passkey_for_exactly_this() {
     let (_, answer) = sam.act(&key, json!({ "what": "newRecovery" })).await;
     let what = invite(NEW, "viewer");
     let recovery = json!({ "do": what, "proof": { "recovery": answer["recovery"][0] } });
-    assert_eq!(sam.post("/api/do", recovery).await.0, 403);
+    assert_eq!(sam.post("/api/do", recovery).await.0, 409);
     let (_, question) = sam.post("/api/ask", what).await;
     let other = json!({ "do": invite(NEW, "super"), "proof": { "passkey": key.sign(&question) } });
     assert_eq!(sam.post("/api/do", other).await.0, 401);

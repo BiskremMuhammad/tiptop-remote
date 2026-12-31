@@ -88,6 +88,8 @@ impl Site {
             .iter_mut()
             .for_each(|one| one.keys_url = keys_url.clone());
         config.first = vec![FIRST.into(), SECOND.into()];
+        // Never the real website.
+        config.places.list = format!("{keys_url}nothing");
         change(&mut config);
         Site {
             router: router(config).unwrap(),

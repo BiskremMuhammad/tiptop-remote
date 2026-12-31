@@ -83,8 +83,12 @@ async fn world() -> (Places, Arc<AtomicU32>, Arc<AtomicU32>) {
         commit: at("commits?per_page=1&sha="),
         text: there.clone(),
         signer: at("signer"),
+        ships: at("releases"),
+        macs: at("macs"),
+        downloads: at("downloads"),
         server: at("server"),
         website: at("website"),
+        list: at("nothing"),
     };
     (places, count, released)
 }

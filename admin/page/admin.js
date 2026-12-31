@@ -13,7 +13,8 @@ const ROLES = { super: 'Super admin', admin: 'Admin', support: 'Support', viewer
 const WHY = {
   no: 'That didn’t work.', out: 'You’re signed out. Sign in again.', tooMany: 'Too many tries. Wait a few minutes.', provider: 'Google or Apple can’t be reached. Try again later.',
   last: 'This is the last one, so it stays.', full: 'You have too many passkeys. Remove one first.', passkeyFirst: 'Here you need a passkey.',
-  notYours: 'Only super admins can do that.', yourself: 'Another super admin has to do that.', theirPasskeyFirst: 'They need a passkey first.', already: 'They’re in the team already.',
+  notYours: 'Your role can’t do that.', yourself: 'Another super admin has to do that.', theirPasskeyFirst: 'They need a passkey first.', already: 'They’re in the team already.',
+  alreadyTests: 'They’re a tester already.', tooManyTesters: 'There are too many testers.', noPlatform: 'Choose what they test.', notYet: 'Not yet. First our privacy page has to say that we keep testers’ addresses.',
   noAddress: 'That isn’t an email address.', notHere: 'That isn’t there any more.',
 }
 
@@ -253,11 +254,16 @@ function stage(at, now, choose) {
     side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote))]
 }
 
-const PAGES = { home: 'Home', releases: 'Releases', team: 'Team', server: 'Server', you: 'Your sign-in' }
-const maySee = name => name !== 'team' || who?.role === 'super'
+const PAGES = { home: 'Home', releases: 'Releases', testers: 'Testers', insights: 'Insights', team: 'Team', server: 'Server', you: 'Your sign-in' }
+/** The pages with data of their own, which the server gives at /api/<name>, and who sees them. It asks once, when the page comes up. */
+const DATA = { testers: ['super', 'admin'], team: ['super'] }
+const maySee = name => !DATA[name] || DATA[name].includes(who?.role)
 const hero = (title, note, ...more) => el('section', { class: 'hero' }, el('h1', { tabIndex: -1 }, title), el('p', {}, note), ...more)
 
+const noAnswer = () => [el('div', { class: 'middle' }, hero('No answer', silence, button('Try again', show, 'main')))]
+
 const DRAW = {
+  testers: () => drawTesters(),
   home(me) {
     const [silent, newest] = [isSilent(), board.new[0] && plain(board.new[0].version)]
     const now = Object.fromEntries(IDS.map(id => [id, known(id)]))
@@ -279,9 +285,10 @@ const DRAW = {
       return one
     }
     const needs = !newest ? [] : ['mac', 'iphone', 'android'].filter(id => (id === 'mac' ? board.testers && board.everybody : board.stores) && !now[id].hasNewest).map(id =>
-      (id === 'mac' ? waits : go.bind(null, 'releases/' + id))(`${PLATFORMS[id].name} testers don’t have ${newest}`, id !== 'mac' ? (isShipping ? 'It’s on its way' : 'It wasn’t sent') : { stopped: 'The signer has stopped', awake: 'It waits on your Mac', silent: 'No sign of life from the signer', unknown: 'We can’t see the signer right now' }[signer]))
+      (id === 'mac' ? waits : go.bind(null, 'releases/' + id))(`${PLATFORMS[id].name} testers don’t have ${newest}`, id !== 'mac' ? (isShipping ? 'It’s on its way' : 'It wasn’t sent') : { stopped: 'The signer has stopped', awake: 'It waits for the signer', silent: 'No sign of life from the signer', unknown: 'We can’t see the signer right now' }[signer]))
     if (newest && some.length && !now.mac.isOut) needs.unshift(go('releases/' + some[0], `Try ${newest} on your devices`, list(some.flatMap(id => names[id].split(', ')))))
     if (signer === 'silent' || signer === 'stopped' && now.mac.hasNewest) needs.push(go('server', signer === 'silent' ? 'No sign of life from the signer' : 'The signer has stopped', 'New Mac versions wait'))
+    if (me.testersToDo?.people) needs.push(go('testers', (me.testersToDo.people === 1 ? '1 tester' : me.testersToDo.people + ' testers') + ' to add or take off', 'At ' + list(me.testersToDo.at.map(id => STORES[id].whose))))
     const tests = changes()[0]
     const running = [['server', board.server?.works], ['website', board.website]].filter(([, works]) => !works).map(([name]) => name)
     return [hero(title, note), el('nav', { class: 'line', 'aria-label': 'Versions' }, ...devices), el('div', { class: 'two' },
@@ -302,8 +309,9 @@ const DRAW = {
     news && el('section', { class: 'group news' }, el('h2', {}, 'What’s new in ' + plain(news.version)),
       el('div', { class: 'cols' }, ...news.groups.map(group => el('div', {}, el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point))))))) ]
   },
+  insights: () => drawInsights(),
   team() {
-    if (!team) return [el('div', { class: 'middle' }, hero('No answer', silence, button('Try again', show, 'main')))]
+    if (!own) return noAnswer()
     const invite = el('button', { type: 'button', class: 'main' }, 'Invite')
     invite.onclick = askInvite
     const member = (one, note, card) => {
@@ -314,11 +322,11 @@ const DRAW = {
     const last = one => one.isYou ? 'Here now' : one.last ? 'Last here ' + when(one.last) : 'Not here for 90 days'
     const cell = is => el('td', {}, el('span', { role: 'img', 'aria-label': is ? 'Yes' : 'No' }, icon(is ? 'check' : 'none', is ? '' : 'soft')))
     return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Team'), el('p', {}, 'Who can use this dashboard.')), invite), el('div', { class: 'stack' },
-      el('div', { class: 'group' }, ...team.people.map(one => member(one, one.passkey || one.code ? [one.isYou && el('span', { class: 'narrow' }, 'You. '), el('span', { class: 'wide' }, one.passkey ? 'Passkey. ' : 'Authenticator app. '), last(one)] : [one.ends ? 'Not set up yet, ends ' + day(one.ends) : 'Not set up yet'], memberCard)),
-        ...team.invitations.map(one => member(one, ['Invited, ends ' + day(one.ends)], invitationCard))),
+      el('div', { class: 'group' }, ...own.people.map(one => member(one, one.passkey || one.code ? [one.isYou && el('span', { class: 'narrow' }, 'You. '), el('span', { class: 'wide' }, one.passkey ? 'Passkey. ' : 'Authenticator app. '), last(one)] : [one.ends ? 'Not set up yet, ends ' + day(one.ends) : 'Not set up yet'], memberCard)),
+        ...own.invitations.map(one => member(one, ['Invited, ends ' + day(one.ends)], invitationCard))),
       part('Who sees what', null, el('table', {}, el('thead', {}, el('tr', {}, el('td', {}), ...OFFERED.map(role => el('th', { scope: 'col' }, ROLES[role])))),
         el('tbody', {}, ...RIGHTS.map(([words, roles]) => el('tr', {}, el('th', { scope: 'row' }, words), ...OFFERED.map(role => cell(roles.includes(role)))))))),
-      part('What happened', null, ...team.log.map(one => row(happened(one, one.email), When(one.at)))))]
+      part('What happened', null, ...own.log.map(one => row(happened(one, one.email), When(one.at)))))]
   },
   server() {
     const { server, website, signer } = board, is = signerIs()
@@ -367,17 +375,17 @@ const DRAW = {
 
 /* ---------- The team ---------- */
 
-// "Admin" and "Support" can do nothing yet that a viewer can't. Each is offered once there is a page for it.
-const OFFERED = ['super', 'viewer']
-const NOTES = { super: 'Everything. Releases and gives roles', viewer: 'Sees versions, server and tests' }
-const RIGHTS = [['See versions, server and tests', ['super', 'viewer']], ['Release for the Mac', ['super']], ['Invite and give roles', ['super']]]
+// "Support" can do nothing yet that a viewer can't. It is offered once there is a page for it.
+const OFFERED = ['super', 'admin', 'viewer']
+const NOTES = { super: 'Everything. Releases and gives roles', admin: 'Adds and removes testers', viewer: 'Sees versions, server and tests' }
+const RIGHTS = [['See versions, server and tests', ['super', 'admin', 'viewer']], ['Add and remove testers', ['super', 'admin']], ['Release for the Mac', ['super']], ['Invite and give roles', ['super']]]
 const face = email => el('span', { class: 'face', 'aria-hidden': true }, email[0].toUpperCase())
 const day = time => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 /** What $who did, as a sentence. */
 function happened({ what, about }, who) {
   const [role, email] = [ROLES[about.split(' ')[0]], about.split(' ')[1]]
   return who + ' ' + ({ invited: `invited ${email} as ${role}`, invitationTakenBack: `took back the invitation for ${email}`, joined: 'joined', roleGiven: `made ${email} ${role === 'Admin' ? 'an' : 'a'} ${role}`,
-    memberRemoved: `removed ${email}`, firstSignIn: 'signed in for the first time', secondStepForgotten: 'got a new start with the second step' }[what] || what)
+    memberRemoved: `removed ${email}`, firstSignIn: 'signed in for the first time', testerAdded: 'added a tester', testerChanged: 'changed what a tester tests', testerRemoved: 'removed a tester', testerAtStore: `noted a tester as done at ${{ iphone: 'Apple', android: 'Google' }[about]}`, secondStepForgotten: 'got a new start with the second step' }[what] || what)
 }
 
 /** A button in a card. What goes wrong stands there too, so nothing that was typed is lost. */
@@ -396,6 +404,15 @@ function doing(words, work, kind = 'main') {
     one.disabled = false
   }
   return one
+}
+function copying(link, kind) {
+  const copy = doing('Copy link', async () => {
+    try {
+      await navigator.clipboard.writeText(link)
+      copy.textContent = 'Copied'
+    } catch { copy.replaceWith(el('code', {}, link)) }
+  }, kind)
+  return copy
 }
 const asking = (...parts) => openCard(el('div', { class: 'ask' }, ...parts))
 /** Gives back the choice, and a way to ask which one is pressed. */
@@ -426,24 +443,18 @@ function askInvite() {
 const sendInvitation = (email, role) => act({ what: 'invite', email, role }, async made => {
   await show()
   const link = `${location.origin}/#/join/${made.invitation}`
-  const copy = doing('Copy link', async () => {
-    try {
-      await navigator.clipboard.writeText(link)
-      copy.textContent = 'Copied'
-    } catch { copy.replaceWith(el('code', {}, link)) }
-  })
-  asking(el('h2', {}, 'Send them the link'), el('p', {}, `It works once, for 7 days, only for ${made.email}. You see it only now.`), !made.email.endsWith('@gmail.com') && el('p', { class: 'small' }, team?.hasApple ? 'Google works only if it’s a company account. Otherwise they use Apple.' : 'It has to be a company’s Google account.'),
-    el('div', { class: 'end' }, said(), copy, closer('Done')))
+  asking(el('h2', {}, 'Send them the link'), el('p', {}, `It works once, for 7 days, only for ${made.email}. You see it only now.`), !made.email.endsWith('@gmail.com') && el('p', { class: 'small' }, own?.hasApple ? 'Google works only if it’s a company account. Otherwise they use Apple.' : 'It has to be a company’s Google account.'),
+    el('div', { class: 'end' }, said(), copying(link), closer('Done')))
 })()
 
 function memberCard(one) {
   const title = [face(one.email), el('h2', {}, one.email)]
-  if (one.isYou) return asking(...title, el('p', {}, team.people.some(other => !other.isYou && other.role === 'super' && other.passkey) ? ROLES[one.role] + '. Another super admin can change your role.' : 'You’re the only super admin.'), el('div', { class: 'end' }, closer('Done', 'main')))
+  if (one.isYou) return asking(...title, el('p', {}, own.people.some(other => !other.isYou && other.role === 'super' && other.passkey) ? ROLES[one.role] + '. Another super admin can change your role.' : 'You’re the only super admin.'), el('div', { class: 'end' }, closer('Done', 'main')))
   const [roles, role] = pick(one.role, () => { save.disabled = again.hidden = role() === one.role })
   const again = el('p', { class: 'small', hidden: true }, 'They have to sign in again.')
   const save = doing('Save', () => act({ what: 'setRole', id: one.id, role: role() }, done)())
   save.disabled = true
-  const remove = button('Remove from the team', () => sure(`Remove ${one.email}?`, [['They are signed out at once', ''], ['Their own Tiptop stays as it is', ''], ...(team.invitations.some(other => other.by === one.email) ? [['Links they sent stop working', '']] : [])], 'Remove', { what: 'removeMember', id: one.id }))
+  const remove = button('Remove from the team', () => sure(`Remove ${one.email}?`, [['They are signed out at once', ''], ['Their own Tiptop stays as it is', ''], ...(own.invitations.some(other => other.by === one.email) ? [['Links they sent stop working', '']] : [])], 'Remove', { what: 'removeMember', id: one.id }))
   asking(...title, roles, el('div', { class: 'end' }, again, said(), save, remove, closer('Cancel')))
 }
 function invitationCard(one) {
@@ -498,15 +509,15 @@ function closer(words, kind = 'link') {
   one.onclick = closeCard
   return one
 }
-card.onclick = event => { if (event.target === card || event.target.closest('a')) closeCard() }
+card.onclick = event => { if (event.target === card || event.target.closest('a:not([target])')) closeCard() }
 
 /* ---------- Showing ---------- */
 
 const wanted = () => { const [name, id] = location.hash.replace(/^#\/?/, '').split('/'); return [Object.hasOwn(PAGES, name) && maySee(name) ? name : 'home', id] }
-/** Which page stands there, or null while the door does. Who looks, what it was drawn from, what the server last said and why it says nothing. */
-let shown = null, who = null, team = null, drawn = '', board = null, silence = ''
-/** These two don't show the board. */
-const OWN = { you: () => who, team: () => [team, silence] }
+/** Which page stands there, or null while the door does. Who looks, what it was drawn from, what the server last said and why it says nothing. `own` is the page's own data. */
+let shown = null, who = null, own = null, drawn = '', board = null, silence = ''
+/** What a page shows that doesn't show the board. */
+const OWN = { insights: () => [numbers, silence], you: () => who, ...Object.fromEntries(Object.keys(DATA).map(name => [name, () => [own, silence]])) }
 
 function frame() {
   const tabs = Object.entries(PAGES).filter(([name]) => name !== 'you' && maySee(name))
@@ -537,6 +548,7 @@ function inside(me) {
 const SOURCES = { everybody: 'Mac versions', testers: 'Mac versions', stores: 'iPhone and Android testers', new: 'What’s new', runs: 'Tests', signer: 'Signer' }
 /** When it last looked, and what gave no answer then. */
 function looked() {
+  if (shown === 'insights') return lookedInsights()
   if (OWN[shown] || !board?.at) return ''
   const missing = [...new Set(board.missing.map(name => SOURCES[name]))]
   const says = board.missing.length === Object.keys(SOURCES).length ? 'Nothing answered.' : missing.length ? 'No answer: ' + missing.join(', ') + '.' : ''
@@ -572,7 +584,8 @@ async function look() {
   if (!shown) return
   if (!document.hidden) {
     try {
-      board = await ask('board')
+      if (shown === 'insights') await askInsights()
+      else board = await ask('board')
       silence = ''
     } catch (error) {
       if (error.message === 'out' && shown) return show()
@@ -581,7 +594,7 @@ async function look() {
     draw()
   }
   clearTimeout(next)
-  next = setTimeout(look, board?.at ? 30000 : 2000)
+  next = setTimeout(look, (shown === 'insights' ? numbers?.github.at : board?.at) ? 30000 : 2000)
 }
 // Also at the front door, where somebody may paste the link from an invitation.
 addEventListener('hashchange', () => { if (shown || main.querySelector('.logo')) show().then(() => scrollTo(0, 0)) })
@@ -592,7 +605,8 @@ async function show() {
   const me = await ask('me').catch(error => ({ state: 'broken', why: error.why }))
   if (me.state === 'in') {
     who = me
-    if (wanted()[0] === 'team') team = await ask('team').catch(error => { silence = error.why; return null })
+    const name = wanted()[0]
+    own = DATA[name] ? await ask(name).catch(error => { silence = error.why; return null }) : null
     return inside(me)
   }
   if (me.state === 'half') return half(me)

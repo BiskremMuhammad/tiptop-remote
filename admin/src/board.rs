@@ -19,8 +19,8 @@ use std::{
 const LOOK_AGAIN: Duration = Duration::from_secs(5 * 60);
 const ASK_STORES_AGAIN: Duration = Duration::from_secs(60 * 60);
 const LARGEST_ANSWER: u64 = 4 * 1024 * 1024;
-const REPO: &str = "BiskremMuhammad/tiptop-remote";
-const SIGNER: &str = "tiptop-signer-biskremer[bot]";
+pub const REPO: &str = "BiskremMuhammad/tiptop-remote";
+pub const SIGNER: &str = "tiptop-signer-biskremer[bot]";
 
 /// Where it looks. Fixed: only a test has others.
 #[derive(Clone)]
@@ -36,8 +36,14 @@ pub struct Places {
     pub commit: String,
     pub text: String,
     pub signer: String,
+    /// For `insights`: more of the runs that shipped, what the signer published, and the releases that everybody loads.
+    pub ships: String,
+    pub macs: String,
+    pub downloads: String,
     pub server: String,
     pub website: String,
+    /// The hashes that decide which Macs get test versions.
+    pub list: String,
 }
 
 impl Default for Places {
@@ -55,8 +61,14 @@ impl Default for Places {
             commit: format!("{github}/tiptop-remote/commits?per_page=1&sha="),
             text: format!("https://raw.githubusercontent.com/{REPO}"),
             signer: format!("{github}/tiptop-updates/issues/1"),
+            ships: format!(
+                "{github}/tiptop-remote/actions/workflows/release.yml/runs?branch=main&event=push&status=completed&per_page=10"
+            ),
+            macs: format!("{github}/tiptop-updates/releases?per_page=30"),
+            downloads: format!("{github}/tiptop-remote/releases?per_page=30"),
             server: "https://api.tiptop.biskremer.com/v1/health".into(),
             website: "https://tiptop.biskremer.com/".into(),
+            list: "https://tiptop.biskremer.com/testers.json".into(),
         }
     }
 }
@@ -107,8 +119,8 @@ struct Sent {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-struct News {
-    version: String,
+pub struct News {
+    pub version: String,
     groups: Vec<Group>,
 }
 
@@ -165,7 +177,11 @@ fn open<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Board {
     pub fn new(places: Places) -> Self {
         let http = ureq::Agent::config_builder()
-            .https_only(places.runs.starts_with("https://"))
+            .https_only(
+                [&places.runs, &places.list]
+                    .iter()
+                    .all(|one| one.starts_with("https://")),
+            )
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(10)))
             .user_agent("status-page")
@@ -191,12 +207,16 @@ impl Board {
         is_due
     }
 
-    async fn get(&self, address: &str) -> Result<String, String> {
+    pub async fn get(&self, address: &str) -> Result<String, String> {
         Ok(self.get_all(address).await?.0)
     }
 
+    pub async fn testers_online(&self) -> Result<String, String> {
+        self.get(&self.places.list).await
+    }
+
     /// The answer, and the header that says where more of it is.
-    async fn get_all(&self, address: &str) -> Result<(String, String), String> {
+    pub async fn get_all(&self, address: &str) -> Result<(String, String), String> {
         let (http, address) = (self.http.clone(), address.to_owned());
         let get = move || {
             let mut answer = http
@@ -343,7 +363,7 @@ pub async fn board(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Js
     Ok(Json(json!(*open(&app.board.seen))))
 }
 
-fn short(text: &str, most: usize) -> String {
+pub fn short(text: &str, most: usize) -> String {
     text.trim().chars().take(most).collect()
 }
 
@@ -361,7 +381,7 @@ fn version(list: &str) -> Option<Version> {
     })
 }
 
-fn news(text: &str) -> Option<Vec<News>> {
+pub fn news(text: &str) -> Option<Vec<News>> {
     let first_line = |part: &str| short(part.lines().next().unwrap_or_default(), 60);
     let group = |part: &str| Group {
         name: first_line(part),
@@ -490,7 +510,7 @@ fn went(text: &str) -> Option<(Vec<&'static str>, Vec<&'static str>)> {
 }
 
 /// The number of the last page: `<https://…&page=1723>; rel="last"`.
-fn last_page(link: &str) -> Option<u32> {
+pub fn last_page(link: &str) -> Option<u32> {
     let last = link.split(',').find(|one| one.contains("rel=\"last\""))?;
     let (_, number) = last.split_once("&page=")?;
     let end = number.find(|sign: char| !sign.is_ascii_digit())?;
@@ -522,7 +542,7 @@ fn signer(text: &str) -> Option<Signer> {
     })
 }
 
-fn build(text: &str) -> Option<String> {
+pub fn build(text: &str) -> Option<String> {
     let health: Value = serde_json::from_str(text).ok()?;
     let build = health["build"].as_str()?;
     build

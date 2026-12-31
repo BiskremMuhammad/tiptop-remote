@@ -23,7 +23,16 @@ Only a super admin sees or changes it, and each change needs a fresh passkey for
 - **A super admin has a passkey first.** After a new role people sign in again.
 - **Nobody changes or removes themselves,** so one super admin always stays. With one who goes, or gets another role, the invitations they sent go too.
 - **The log** says who did what, for 90 days. The page can't change it.
-- "Admin" and "Support" exist, but the page offers each only once there is something for it to do.
+- "Support" exists, but the page offers it only once there is something for it to do.
+
+## The testers
+
+Who gets new versions first, for super admins and admins (`src/testers.rs`). Each change needs a fresh passkey. The page writes to nobody and holds no key of a store, so it says what a person has to do.
+
+- **Mac:** a random number for each tester stands in their link. `/testers.json` gives anybody the SHA-256 of each, and nothing else. The owner's Mac takes that list and puts it on our website, because this page has no right to. The link shows only when the website has it: before, the app would forget it again.
+- **iPhone and Android:** a person adds and removes them at the store, and notes it here. After that our releases reach them by themselves.
+- **Not open yet:** only the addresses in `ADMIN_FIRST` can become testers, and the server refuses all others, until the privacy page says that we keep testers' addresses (`takes_testers` in `src/config.rs`).
+- **Gone is gone:** the address goes when nothing is left to undo, and it is never in the log. A copy that is put back also brings back testers who were removed since: remove them again.
 
 ## What it shows
 
@@ -32,6 +41,15 @@ Versions, tests, and whether the server, the website and the signer answer. All 
 - **What nobody told it, it says so.** iPhone and Android testers have what our own release run handed to the stores, whatever GitHub calls the whole run (`stores` in `src/board.rs`). The stores' public versions need a key, so they are "Not known here yet".
 - **It can't release or stop anything.** "Release" for the Mac only opens the signer's own window on the owner's Mac, at one fixed address, and tells it nothing. The signer says what goes out, asks for the finger and decides.
 - **Pictures** in `page/img/` are twice as large as they are shown. Only they may stay in the browser, for an hour. "Appearance" is kept in the browser too, and nothing else.
+
+## Insights
+
+Every number says what it means, where it is from and how old it is (`src/insights.rs`, `page/insights.js`). What we don't know is said, never drawn as 0.
+
+- **Our own look at the server, every five minutes,** also when nobody watches, kept for 90 days. Without an answer it asks once more after 15 seconds. When the website doesn't answer either, it may be our own line, so the look isn't kept. We look from the same machine: when all of it is away, there is a hole, and a hole counts neither as up nor as down.
+- **Releases and downloads** come from GitHub once an hour, in 3 questions and 2 for each new release. The time runs from the merge until a version was handed to the store, or until the signer published it.
+- **A download isn't a person.** Our own tests and robots count too.
+- No account and no device is in it.
 
 The two sign-in buttons follow Google's and Apple's own rules: their mark, only their colours, the same size.
 
