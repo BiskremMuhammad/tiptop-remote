@@ -12,6 +12,8 @@ public struct OwnKey: Sendable {
         case send(UInt16, down: Bool)
         case press(Character)
         case list(Bool)
+        /// Something in the list was chosen by this letter, so the list goes. `press` follows.
+        case light(Character)
         /// Say `waited` after `patience`, or don't any more.
         case clock(Bool)
     }
@@ -43,6 +45,8 @@ public struct OwnKey: Sendable {
         /// The same, and the list doesn't come any more.
         case used
         case listed
+        /// The list goes, and one still sees it. Until `gone` only our letters do something.
+        case leaving
         /// The other computer has it.
         case through
     }
@@ -60,17 +64,19 @@ public struct OwnKey: Sendable {
 
     /// Our key while it is down and the other computer doesn't know. Nothing that goes there may say that it is held.
     public var hidden: UInt16? { phase == .up || phase == .through ? nil : held }
+    /// Whether other keys still do nothing, because the list isn't gone yet.
+    public var isLeaving: Bool { phase == .leaving }
     /// Our key while it is down at all. It stays this one also when another one was chosen meanwhile, or another keyboard.
     public var down: UInt16? { phase == .up ? nil : held }
 
     /// `can`: whether a letter has something to do now.
     public mutating func down(_ key: UInt16, letter: Character?, isRepeat: Bool = false, _ now: Now, can: (Character) -> Bool) -> Answer {
         var acts = endIfLost(key, now)
-        if isRepeat { return Answer(isOurs: phase == .listed || kept.contains(key) || key == held && phase != .up, acts: acts) }
+        if isRepeat { return Answer(isOurs: phase == .listed || phase == .leaving || kept.contains(key) || key == held && phase != .up, acts: acts) }
         kept.remove(key)
         if phase != .up, key == held || key == now.own {
             // A system that holds keys for people never says that it was let go.
-            if key == held, phase == .listed, now.cover != .question { phase = .used; return Answer(isOurs: true, acts: acts + [.list(false)]) }
+            if key == held, phase == .listed, now.cover != .question { phase = .leaving; return Answer(isOurs: true, acts: acts + [.list(false)]) }
             if key != held { kept.insert(held) }
             acts += end()
         }
@@ -86,10 +92,10 @@ public struct OwnKey: Sendable {
             kept.insert(key)
             if phase == .waiting { phase = .used; acts.append(.clock(false)) }
             guard can(letter), phase == .listed || !onlyInList.contains(letter) else { return Answer(isOurs: true, acts: acts) }
-            if phase == .listed { phase = .used; acts.append(.list(false)) }
+            if phase == .listed { phase = .leaving; acts.append(.light(letter)) }
             return Answer(isOurs: true, acts: acts + [.press(letter)])
         }
-        if phase == .listed { kept.insert(key); return Answer(isOurs: true, acts: acts) }
+        if phase == .listed || phase == .leaving { kept.insert(key); return Answer(isOurs: true, acts: acts) }
         return Answer(isOurs: false, acts: acts + goThrough(now))
     }
 
@@ -115,17 +121,15 @@ public struct OwnKey: Sendable {
     /// Something came over the picture, and the other computer was told to let go of everything.
     public mutating func covered(byQuestion: Bool) -> [Act] {
         if phase == .through { phase = .used }
-        guard byQuestion else { return [] }
-        if phase == .waiting { phase = .used; return [.clock(false)] }
-        return closed()
+        guard byQuestion, phase != .up else { return [] }
+        defer { phase = .used }
+        return switch phase { case .waiting: [.clock(false)]; case .listed: [.list(false)]; default: [] }
     }
 
     /// The list was closed, or something in it was pressed. It doesn't come again before our key was let go.
-    public mutating func closed() -> [Act] {
-        guard phase == .listed else { return [] }
-        phase = .used
-        return [.list(false)]
-    }
+    public mutating func closed() { if phase == .listed { phase = .leaving } }
+    /// Nobody sees the list any more.
+    public mutating func gone() { if phase == .leaving { phase = .used } }
 
     /// Nobody says any more what is let go. The other computer has to be told to let go of everything.
     public mutating func forget() -> [Act] {
@@ -145,7 +149,7 @@ public struct OwnKey: Sendable {
     private mutating func endIfLost(_ key: UInt16?, _ now: Now) -> [Act] { phase != .up && now.isHeld == false && key != held ? end() : [] }
     private mutating func end() -> [Act] {
         defer { phase = .up }
-        return switch phase { case .up, .used: []; case .waiting: [.clock(false)]; case .listed: [.list(false)]; case .through: [.send(held, down: false)] }
+        return switch phase { case .up, .used, .leaving: []; case .waiting: [.clock(false)]; case .listed: [.list(false)]; case .through: [.send(held, down: false)] }
     }
 
     /// Which letter or digit a key is. `written`: what it writes by itself on the keyboard in use. Digits always count by their place, also on the number pad.

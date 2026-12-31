@@ -14,11 +14,41 @@ public enum ZoomSteps {
 
     /// With a mouse: hardly closer than all of it is all of it. For what one pinched or scrolled to, which itself goes on from where it was.
     public static func snapped(_ zoom: Double) -> Double { zoom < 1.05 ? 1 : min(5, zoom) }
-    /// ⌃ ⌥ and scrolling. `scrolled` is positive away from the person. A wheel turns in notches, however far each says it went; a trackpad says points.
+    /// Scrolling with the key for it held. `scrolled` is positive away from the person. A wheel turns in notches, however far each says it went; a trackpad says points.
     public static func factor(scrolled: Double, isPrecise: Bool) -> Double {
         guard scrolled.isFinite, scrolled != 0 else { return 1 }
         return pow(1.1, isPrecise ? max(-5, min(5, scrolled / 20)) : scrolled > 0 ? 1 : -1)
     }
+}
+
+/// The pressed wheel of a mouse moves a zoomed picture. Until it moved, it may be a click for the other computer.
+public struct WheelDrag: Sendable {
+    /// In points. More than that is no click.
+    public static let slack = 4.0
+    public enum End: Sendable, Equatable { case moved
+        /// Where on the other screen it was pressed.
+        case click(CGPoint)
+    }
+    private var last: CGPoint?, there = CGPoint.zero, isMoving = false
+
+    public init() {}
+
+    /// `there`: the same place on the other screen.
+    public mutating func press(at place: CGPoint, there: CGPoint) { (last, self.there, isMoving) = (place, there, false) }
+    /// How far the picture goes, nothing while it may be a click. Nil: the wheel isn't pressed for us.
+    public mutating func move(to place: CGPoint) -> CGVector? {
+        guard let last else { return nil }
+        let way = CGVector(dx: place.x - last.x, dy: place.y - last.y)
+        guard isMoving || hypot(way.dx, way.dy) > Self.slack else { return .zero }
+        (self.last, isMoving) = (place, true)
+        return way
+    }
+    /// Let go. Nil: it wasn't pressed for us.
+    public mutating func end() -> End? {
+        defer { forget() }
+        return last == nil ? nil : isMoving ? .moved : .click(there)
+    }
+    public mutating func forget() { self = WheelDrag() }
 }
 
 /// The pointer pushes a picture that is larger than its room. The same on every platform with a mouse.

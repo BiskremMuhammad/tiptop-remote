@@ -121,6 +121,24 @@ import Testing
         #expect(gate.passes(1, down: false, isCovered: true) == false, "It was let go over there when they opened")
     }
 
+    @Test func theWheelMovesOrClicks() {
+        var wheel = WheelDrag()
+        let there = CGPoint(x: 0.25, y: 0.5)
+        #expect(wheel.move(to: .zero) == nil && wheel.end() == nil, "Not pressed for us")
+        wheel.press(at: CGPoint(x: 100, y: 100), there: there)
+        #expect(wheel.move(to: CGPoint(x: 104, y: 100)) == .zero && wheel.move(to: CGPoint(x: 98, y: 102)) == .zero)
+        #expect(wheel.end() == .click(there), "Where it was pressed")
+        wheel.press(at: CGPoint(x: 100, y: 100), there: there)
+        #expect(wheel.move(to: CGPoint(x: 105, y: 100)) == CGVector(dx: 5, dy: 0), "The picture stays under the pointer")
+        #expect(wheel.move(to: CGPoint(x: 104, y: 98)) == CGVector(dx: -1, dy: -2))
+        #expect(wheel.move(to: CGPoint(x: 100, y: 100)) == CGVector(dx: -4, dy: 2))
+        #expect(wheel.end() == .moved, "Back where it began is no click")
+        #expect(wheel.end() == nil)
+        wheel.press(at: .zero, there: there)
+        wheel.forget()
+        #expect(wheel.move(to: CGPoint(x: 50, y: 0)) == nil && wheel.end() == nil, "Something came over the picture")
+    }
+
     @Test func zoomGoesInSteps() {
         var zoom = 1.0, seen: [Int] = []
         while let next = ZoomSteps.closer(than: zoom) { zoom = next; seen.append(ZoomSteps.percent(zoom)) }

@@ -9,6 +9,8 @@ final class SessionDisplays {
     private(set) var choice: [Display] = []
     /// In the picture on the screen.
     private(set) var shown: DisplayID?
+    /// The one that is shown, or is about to be.
+    private(set) var target: DisplayID?
     /// The one that is waited for, once that takes longer.
     private(set) var slowNumber: Int?
     private(set) var note: SeenDisplays.Note?
@@ -33,6 +35,7 @@ final class SessionDisplays {
         let isOther = choice != seen.choice || shown != seen.shown
         if choice != seen.choice { choice = seen.choice }
         if shown != seen.shown { shown = seen.shown }
+        if target != seen.target { target = seen.target }
         if isOther { choiceChanged(isNew: true) }
         if slowNumber != slow { slowNumber = slow }
         if note != seen.note { note = seen.note }
@@ -76,7 +79,7 @@ final class SessionDisplays {
 
     // MARK: Small pictures
 
-    /// The controls or the list of shortcuts are open.
+    /// The controls or the shortcuts are open.
     @ObservationIgnored var isChoiceOpen = false { didSet { choiceChanged() } }
     /// This app is in front, and its lock is open.
     @ObservationIgnored var isInUse = false { didSet { choiceChanged() } }
@@ -157,8 +160,8 @@ extension RemoteSession {
     /// D and the digits.
     var displayShortcuts: [Shortcut] {
         guard !displays.choice.isEmpty else { return [] }
-        return [Shortcut(letter: "D", words: "Next display") { self.showNextDisplay() }]
-            + zip("123456789", displays.choice).map { number, display in Shortcut(letter: number, words: "Display \(number)") { self.show(display.id) } }
+        return [Shortcut(letter: "D", name: "Switch display", icon: NextDisplaySign.icon) { self.showNextDisplay() }]
+            + zip("123456789", displays.choice).map { number, display in Shortcut(letter: number) { self.show(display.id) } }
     }
 }
 
@@ -167,7 +170,6 @@ extension RemoteSession {
 /// Which display one sees: the label, and one shape for each as they stand on the desk. Nothing with only one.
 struct DisplayShapes: View {
     let session: RemoteSession
-    var high: CGFloat = 96
     /// All equally big, for the column on a phone on its side.
     var isInRow = false
     /// The one with the ring, by its place in the list.
@@ -185,7 +187,7 @@ struct DisplayShapes: View {
         if !all.isEmpty {
             VStack(alignment: .leading, spacing: isInRow ? 4 : 8) {
                 Text("Displays").font(.system(size: Theme.small, weight: .medium)).foregroundStyle(Theme.soft).lineLimit(1).frame(minHeight: 20).accessibilityHidden(true)
-                Desk(displays: all, high: high, isInRow: isInRow) {
+                Desk(displays: all, isInRow: isInRow) {
                     ForEach(Array(all.enumerated()), id: \.element.id) { place, display in
                         DisplayShape(number: place + 1, picture: session.displays.pictures[display.id], isShown: display.id == session.displays.shown) { session.show(display.id) }
                             .ring(focus == place, Theme.corner.inner).zIndex(focus == place ? 1 : 0).accessibilitySortPriority(Double(-place))
@@ -201,9 +203,9 @@ struct DisplayShapes: View {
 }
 
 private struct Desk: Layout {
-    let displays: [Display], high: CGFloat, isInRow: Bool
+    let displays: [Display], isInRow: Bool
     private func places(_ width: CGFloat?) -> [CGRect] {
-        isInRow ? DeskShapes.rows(displays, width: DeskShapes.rowWidth(displays.count)) : DeskShapes.places(displays, width: width ?? 268, height: high, least: DisplayShapes.least)
+        isInRow ? DeskShapes.rows(displays, width: DeskShapes.rowWidth(displays.count)) : DeskShapes.places(displays, width: width ?? 268, height: 96, least: DisplayShapes.least)
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let places = places(proposal.width)

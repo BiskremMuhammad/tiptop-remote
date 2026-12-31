@@ -22,8 +22,8 @@ import Testing
         private static let bits: [UInt16: UInt] = [0xE1: 0x2_0002, 0xE5: 0x2_0004, 0xE0: 0x4_0001, 0xE4: 0x4_2000, 0xE2: 0x8_0020, 0xE6: 0x8_0040, 0xE3: 0x10_0008, 0xE7: 0x10_0010]
         static func isModifier(_ key: UInt16) -> Bool { bits[key] != nil }
         var flags: UInt { held.reduce(0) { $0 | (Self.bits[$1] ?? 0) } }
-        var now: OwnKey.Now { .init(own: key, down: own.down, macFlags: flags, cover: question ? .question : lists || controls ? .ours : .none) }
-        var isCovered: Bool { question || lists || controls }
+        var now: OwnKey.Now { .init(own: key, down: own.down, macFlags: flags, cover: question ? .question : isCovered ? .ours : .none) }
+        var isCovered: Bool { question || lists || controls || own.isLeaving }
 
         mutating func send(_ usage: UInt16, _ down: Bool) {
             let usage = swaps ? [0xE2: 0xE3, 0xE3: 0xE2, 0xE6: 0xE7, 0xE7: 0xE6][usage] ?? usage : usage
@@ -37,7 +37,7 @@ import Testing
             change(&self)
             if !was, isCovered { there = [] }
             if isCovered, !was || question != asked { act(own.covered(byQuestion: question)) }
-            if !lists { act(own.closed()) }
+            if !lists { own.closed() }
         }
         mutating func act(_ acts: [OwnKey.Act]) {
             for act in acts {
@@ -45,6 +45,7 @@ import Testing
                 case .send(let key, let down): send(key, down)
                 case .press(let letter): did.append(String(letter)); if letter == "C" { cover { $0.controls = true } }
                 case .list(let shows): if lists != shows { did.append(shows ? "list" : "gone"); cover { $0.lists = shows; if shows { $0.controls = false } } }
+                case .light(let letter): did.append("light \(letter)"); cover { $0.lists = false }
                 case .clock(let runs): clock = runs
                 }
             }
@@ -67,6 +68,8 @@ import Testing
         }
         mutating func wait() { if clock { clock = false; act(own.waited(now)) } }
         mutating func click() { act(own.clicked(now)) }
+        /// The list faded away.
+        mutating func fade() { own.gone() }
         /// Another app comes to the front.
         mutating func leave() { act(own.forget()); gate.forget(); there = [] }
         mutating func said() -> [String] { defer { did = [] }; return did }
@@ -89,7 +92,7 @@ import Testing
         pad.down(right); pad.down(Self.x); pad.up(Self.x); pad.down(l); pad.up(l); pad.up(right); #expect(pad.said() == ["e6+", "1b+", "1b-", "e6-"])
         pad.down(right); pad.down(Self.c); pad.up(Self.c); pad.down(l); pad.up(l); pad.up(right); #expect(pad.said() == ["C"], "Over the controls too")
         pad.cover { $0.controls = false }
-        pad.down(right); pad.wait(); pad.down(l); pad.up(l); pad.up(right); #expect(pad.said() == ["list", "gone", "L"])
+        pad.down(right); pad.wait(); pad.down(l); pad.up(l); pad.up(right); #expect(pad.said() == ["list", "light L", "L"])
         pad.down(Self.left); pad.down(l); pad.up(l); pad.up(Self.left); #expect(pad.said() == ["e2+", "f+", "f-", "e2-"], "With the left one it writes")
         var mac = Mac()
         mac.down(right); mac.down(l); mac.up(l); mac.up(right); #expect(mac.said() == ["L"])
@@ -106,7 +109,7 @@ import Testing
             #expect(pad.said() == [] && pad.there.isEmpty, "Quick")
             pad.writes = first
             pad.down(right); pad.wait(); pad.writes = second; pad.down(two); pad.writes = first; pad.up(two); pad.up(right)
-            #expect(pad.said() == ["list", "gone", "L"] && pad.there.isEmpty && pad.own.down == nil, "In the list")
+            #expect(pad.said() == ["list", "light L", "L"] && pad.there.isEmpty && pad.own.down == nil, "In the list")
         } }
     }
 
@@ -116,9 +119,35 @@ import Testing
         mac.wait(); #expect(mac.said() == ["list"])
         mac.up(right); #expect(mac.said() == ["gone"] && mac.own.hidden == nil)
         mac.down(right); mac.wait(); mac.down(Self.s); mac.up(Self.s); mac.wait()
-        #expect(mac.said() == ["list", "gone", "S"], "It doesn't come back before the key was let go")
+        #expect(mac.said() == ["list", "light S", "S"], "It doesn't come back before the key was let go")
         mac.down(Self.d); mac.up(right); mac.up(Self.d)
         #expect(mac.said() == ["D"])
+    }
+
+    /// After a choice, or a press beside it, one still sees it for a moment.
+    @Test func whileTheListGoesOnlyOurKeysWork() {
+        for leave in [{ $0.down(Self.s); $0.up(Self.s) }, { $0.cover { $0.lists = false } }] as [(inout Mac) -> Void] {
+            var mac = Mac()
+            mac.down(right); mac.wait(); leave(&mac); mac.did = []
+            #expect(mac.own.isLeaving && mac.own.hidden == right)
+            mac.down(Self.x); mac.down(Self.x, isRepeat: true); mac.down(Self.shift); mac.up(Self.shift); mac.click()
+            #expect(mac.said() == [], "Nothing slips through")
+            mac.down(Self.d); mac.up(Self.d); mac.wait(); #expect(mac.said() == ["D"], "At once, without a light, and it doesn't come back")
+            mac.fade(); mac.up(Self.x); #expect(mac.said() == [])
+            mac.down(Self.x); mac.up(Self.x); mac.up(right); #expect(mac.said() == ["e6+", "1b+", "1b-", "e6-"], "It is gone, and the key still held")
+        }
+    }
+
+    @Test func onceLetGoTheKeysGoThereAtOnce() {
+        var mac = Mac()
+        mac.down(right); mac.wait(); mac.down(Self.s); mac.up(right); mac.did = []
+        #expect(!mac.own.isLeaving && !mac.isCovered)
+        mac.down(Self.x); mac.up(Self.x); mac.up(Self.s); #expect(mac.said() == ["1b+", "1b-"], "Also while it still fades")
+        mac.down(right); mac.fade(); mac.down(Self.d); mac.up(Self.d); mac.up(right); #expect(mac.said() == ["D"], "The next time doesn't wait for the last")
+        // A question comes while it goes.
+        mac.down(right); mac.wait(); mac.down(Self.s); mac.cover { $0.question = true }; #expect(!mac.own.isLeaving)
+        mac.up(Self.s); mac.up(right); mac.cover { $0.question = false }
+        #expect(mac.there.isEmpty && mac.own.down == nil)
     }
 
     @Test func underTheListNothingGetsThroughAlsoNotLater() {
@@ -272,12 +301,13 @@ import Testing
             mac.swaps = swaps
             if isArabic { mac.writes = { _ in "س" } }
             for _ in 0..<40 {
-                switch Int.random(in: 0..<14, using: &random) {
+                switch Int.random(in: 0..<15, using: &random) {
                 case 0...4: let key = keys.randomElement(using: &random)!; if !pressed.contains(key) { pressed.append(key); mac.down(key) }
                 case 5...7: if let key = pressed.randomElement(using: &random) { pressed.removeAll { $0 == key }; mac.up(key) }
                 case 8: mac.wait()
                 case 9: if let key = pressed.last, !Mac.isModifier(key) { mac.down(key, isRepeat: true) }
                 case 10: mac.click()
+                case 13: mac.fade()
                 case 11: mac.cover { $0.controls = Bool.random(using: &random); if $0.controls { $0.lists = false } }
                 case 12: mac.cover { $0.question.toggle(); if $0.question { $0.controls = false } }
                 default:

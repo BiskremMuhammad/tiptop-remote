@@ -10,9 +10,9 @@ final class RemoteScreenView: NSView {
     private var turning: PictureTurn?
     private let displays: SessionDisplays
     private var viewport = Viewport()
-    /// Where a pinch or ⌃ ⌥ scrolling is. It can be a little closer than Fit while the picture still shows all.
+    /// Where a pinch or ⌘ scrolling is. It can be a little closer than Fit while the picture still shows all.
     private var reached = 1.0
-    /// What began as zooming goes on as that, also when the keys are let go first.
+    /// What began as zooming goes on as that, also when the key is let go first.
     private var scrollZooms = false
     /// The fingers let go over another display.
     private var runsOnFromBefore = false
@@ -20,10 +20,12 @@ final class RemoteScreenView: NSView {
     private var pointer: CGPoint?
     private var pushing: CADisplayLink?
     private var gate = KeyGate()
+    private var command = CommandHold()
     private var buttons = ButtonGate()
+    private var wheel = WheelDrag()
     private let controls: SessionControls
     private let shortcuts: Shortcuts
-    /// With the last key.
+    /// With the last key, click or scroll.
     private var flags: NSEvent.ModifierFlags = []
     private var keys: Any?
     private var lookedAway: Any?
@@ -45,7 +47,7 @@ final class RemoteScreenView: NSView {
         if cover != .none { stopPushing() }
         if was == .none, cover != .none {
             // Not the gate: what is down here is let go sometime.
-            buttons.forget()
+            forgetHeld()
             try? channel.send(.releaseAll)
         }
         if cover != .none { shortcuts.covered(byQuestion: isAsked) }
@@ -95,12 +97,13 @@ final class RemoteScreenView: NSView {
         let isShortcut = event.type == .keyDown && KeyGate.isShortcut(flags: event.modifierFlags.rawValue, key: key, letter: event.characters(byApplyingModifiers: []))
         switch gate.take(kind, cover: cover, isShortcut: isShortcut) {
         case .send(let isDown, let isRepeat):
+            if waits(event, down: isDown) { break }
             // Shift and the like alone are no typing, and what is let go always counts.
             if event.type == .keyDown, !displays.types(isRepeat: isRepeat) { break }
             // So copy here, then paste there, works however fast you are.
             if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
             sendKey(event, down: isDown, isRepeat: isRepeat)
-        case .sendCapsLock: sendKey(event, down: true); sendKey(event, down: false)
+        case .sendCapsLock: passCommand(); sendKey(event, down: true); sendKey(event, down: false)
         case .openControls: controls.openByKeyboard()
         case .closeTips: controls.closeTips()
         case .nothing: break
@@ -214,7 +217,7 @@ final class RemoteScreenView: NSView {
     private func letGo() {
         stopPushing()
         runsOnFromBefore = true
-        buttons.forget()
+        forgetHeld()
         try? channel.send(.releaseAll)
         shortcuts.covered(byQuestion: false)
     }
@@ -254,10 +257,6 @@ final class RemoteScreenView: NSView {
 
     // MARK: Mouse
 
-    private func position(_ event: NSEvent) -> (x: Double, y: Double) {
-        let at = viewport.fraction(convert(event.locationInWindow, from: nil))
-        return (at.x, at.y)
-    }
     private func move(_ event: NSEvent) {
         guard cover == .none else { return }
         let at = convert(event.locationInWindow, from: nil)
@@ -270,7 +269,9 @@ final class RemoteScreenView: NSView {
         let to = viewport.fraction(place)
         try? channel.send(.pointer, json: Pointer(x: to.x, y: to.y, display: displays.said))
     }
-    private func press(_ event: NSEvent, down: Bool) {
+    /// `there`: the place on the other screen, if it isn't the one under the mouse.
+    private func press(_ event: NSEvent, down: Bool, there: CGPoint? = nil) {
+        if there == nil, event.buttonNumber == 2, isForWheel(event, down: down) { return }
         // Until the new picture is there nobody knows what is under the mouse.
         if down, cover == .none, !displays.acceptsPointer { return }
         guard buttons.passes(event.buttonNumber, down: down, isCovered: cover != .none) else {
@@ -280,10 +281,36 @@ final class RemoteScreenView: NSView {
         }
         // A drag that ended beyond the edge pushes no longer.
         if !down, !isOver(event) { pointer = nil; stopPushing() }
-        if down { shortcuts.clicked() }
-        let p = position(event)
+        if down { goesThere(event) }
+        let p = there ?? viewport.fraction(convert(event.locationInWindow, from: nil))
         try? channel.send(.button, json: Button(x: p.x, y: p.y, button: event.buttonNumber, down: down, clicks: event.clickCount, modifiers: modifiers(event), display: displays.said))
         if down { displays.clicked(event.buttonNumber) }
+    }
+
+    /// Zoomed in, the wheel waits until it is clear whether it moves the picture or clicks there. Decided when it is pressed.
+    private func isForWheel(_ event: NSEvent, down: Bool) -> Bool {
+        let at = convert(event.locationInWindow, from: nil)
+        if down {
+            wheel.forget()
+            guard cover == .none, displays.acceptsPointer, !ZoomSteps.isFit(viewport.zoom), !buttons.isPressing else { return false }
+            stopPushing()
+            wheel.press(at: at, there: viewport.fraction(at))
+            return true
+        }
+        guard let end = wheel.end() else { return false }
+        pointer = isOver(event) ? at : nil
+        if case .click(let there) = end { press(event, down: true, there: there); press(event, down: false, there: there) }
+        return true
+    }
+    private func drag(_ event: NSEvent) {
+        let at = convert(event.locationInWindow, from: nil)
+        guard let way = wheel.move(to: at) else { return move(event) }
+        // No pushing at the edges meanwhile.
+        pointer = at
+        guard way != .zero else { return }
+        command.used()
+        viewport.move(by: way)
+        place()
     }
 
     /// The very edges belong to it: the pointer stops there in full screen.
@@ -296,9 +323,9 @@ final class RemoteScreenView: NSView {
         // Having the keys, it hears of the pointer everywhere in the window. Only a drag pushes from outside.
         if !isOver(event) { pointer = nil; stopPushing() }
     }
-    override func mouseDragged(with event: NSEvent) { move(event) }
-    override func rightMouseDragged(with event: NSEvent) { move(event) }
-    override func otherMouseDragged(with event: NSEvent) { move(event) }
+    override func mouseDragged(with event: NSEvent) { drag(event) }
+    override func rightMouseDragged(with event: NSEvent) { drag(event) }
+    override func otherMouseDragged(with event: NSEvent) { drag(event) }
     override func mouseDown(with event: NSEvent) { press(event, down: true) }
     override func mouseUp(with event: NSEvent) { press(event, down: false) }
     override func rightMouseDown(with event: NSEvent) { press(event, down: true) }
@@ -308,7 +335,7 @@ final class RemoteScreenView: NSView {
     override func scrollWheel(with event: NSEvent) {
         // One of a trackpad has a beginning. A wheel just turns. Also under the controls: they may close before it ends.
         if event.phase.isEmpty && event.momentumPhase.isEmpty || !event.phase.isDisjoint(with: [.mayBegin, .began]) {
-            scrollZooms = event.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option]
+            scrollZooms = CommandHold.zooms(flags: event.modifierFlags.rawValue, own: ShortcutKey.now.usage)
         }
         if event.momentumPhase.isEmpty { runsOnFromBefore = false }
         guard cover == .none else { return }
@@ -319,7 +346,7 @@ final class RemoteScreenView: NSView {
             return zoom(by: ZoomSteps.factor(scrolled: away, isPrecise: event.hasPreciseScrollingDeltas), around: event)
         }
         guard displays.acceptsPointer, !runsOnFromBefore else { return }
-        if event.momentumPhase.isEmpty { shortcuts.clicked() }
+        if event.momentumPhase.isEmpty { goesThere(event) }
         try? channel.send(.scroll, json: Scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, modifiers: modifiers(event), display: displays.said))
     }
 
@@ -342,6 +369,7 @@ final class RemoteScreenView: NSView {
 
     private func zoom(by factor: Double, around event: NSEvent) {
         guard cover == .none, factor.isFinite, factor > 0 else { return }
+        if factor != 1 { command.used() }
         let next = max(1, min(Double(Viewport.furthest), reached * factor))
         zoom(to: ZoomSteps.snapped(next), around: convert(event.locationInWindow, from: nil))
         reached = next
@@ -388,19 +416,38 @@ final class RemoteScreenView: NSView {
         try? channel.send(.key, json: Key(usage: usage, down: down, isRepeat: isRepeat, modifiers: modifiers(event)))
     }
 
-    /// The key of the shortcuts, when it wasn't for them.
+    /// Whether ⌘ waits for what comes next, or ended here. Any other key goes on its way, behind it.
+    private func waits(_ event: NSEvent, down: Bool) -> Bool {
+        let usage = MacKeyCodes.usage(forKeyCode: event.keyCode) ?? 0
+        if down {
+            if command.waits(usage, flags: event.modifierFlags.rawValue, isDragging: buttons.isPressing) { return true }
+            passCommand()
+            return false
+        }
+        guard let isTap = command.up(usage) else { return false }
+        if isTap { sendOwn(usage, down: true); sendOwn(usage, down: false) }
+        return true
+    }
+    private func passCommand() { if let key = command.goThrough(flags: flags.rawValue) { sendOwn(key, down: true) } }
+    /// A click or a scroll is on its way. The keys that wait go ahead of it.
+    private func goesThere(_ event: NSEvent) { flags = event.modifierFlags; shortcuts.clicked(); passCommand() }
+    /// The other computer lets go of everything.
+    private func forgetHeld() { command.forget(); buttons.forget(); wheel.forget() }
+
+    /// A key that waited: ⌘, or the one of the shortcuts when it wasn't for them.
     private func sendOwn(_ usage: UInt16, down: Bool) {
+        if down { passCommand() }
         let swap = KeySwap.isOn, others = modifiers(MacKeyCodes.flags(flags.rawValue, without: usage)), own: Modifiers = (usage == OwnKey.rightOption) != swap ? .option : .command
         try? channel.send(.key, json: Key(usage: swap ? KeySwap.swap(usage) : usage, down: down, isRepeat: false, modifiers: down ? others.union(own) : others))
     }
 
     private func releaseAll() {
-        shortcuts.forget(); gate.forget(); buttons.forget()
+        shortcuts.forget(); gate.forget(); forgetHeld()
         try? channel.send(.releaseAll)
     }
 
-    /// Nothing says that our key is held while the other computer doesn't know, or it would write with it.
-    private func modifiers(_ event: NSEvent) -> Modifiers { modifiers(MacKeyCodes.flags(event.modifierFlags.rawValue, without: shortcuts.hidden)) }
+    /// Nothing says that a key is held while the other computer doesn't know, or it would write with it.
+    private func modifiers(_ event: NSEvent) -> Modifiers { modifiers(MacKeyCodes.flags(MacKeyCodes.flags(event.modifierFlags.rawValue, without: shortcuts.hidden), without: command.hidden)) }
     private func modifiers(_ flags: UInt) -> Modifiers {
         var result: Modifiers = []
         let flags = NSEvent.ModifierFlags(rawValue: flags)

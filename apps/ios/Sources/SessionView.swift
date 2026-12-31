@@ -27,11 +27,10 @@ struct SessionView: View {
             let isWide = space.size.width > 600, edges: Edge.Set = isSmall && isWide && !onSide ? [.top, .bottom] : .bottom
             ZStack {
                 Color.black.ignoresSafeArea()
-                RemoteScreen(session: session, isCovered: isCovered, isMouse: isMouse).environment(\.isEnabled, true).ignoresSafeArea().blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
+                RemoteScreen(session: session, isCovered: isCovered, isMouse: isMouse).environment(\.isEnabled, true).ignoresSafeArea()
                 VStack(spacing: 0) {
                     if !onSide, !isSmall { bar(wide: isWide) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
-                        .overlay { ShortcutLayer(session: session, isLow: onSide) }
                         .overlay { if let tips { Tips(kind: tips, columns: onSide ? 3 : isWide ? 2 : 1, top: isSmall ? max(below, icon.maxY) - full.minY : 0) { controls.closeTips() }.transition(.opacity) } }
                 }
                 .ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: edges)
@@ -67,6 +66,7 @@ struct SessionView: View {
                     }
                     .padding(.horizontal, 16).padding(.top, onSide ? 8 : 56).frame(maxHeight: .infinity, alignment: .top)
                 }
+                ShortcutLayer(session: session, top: isSmall ? icon.maxY : full.minY, bottom: isTyping ? free.maxY : .infinity, isPhone: UIDevice.current.userInterfaceIdiom == .phone)
                 if !isCovered {
                     ControlsLayer(session: session, icon: icon, bar: isSmall ? icon.maxY : full.minY, name: isSmall && !onSide ? session.name : nil, isOnSide: onSide, setZoom: { session.screen.setZoom($0) }, showsAlt: hasKeyboard,
                                   tiles: Tile.files(session) { sends = true } + [
@@ -81,19 +81,19 @@ struct SessionView: View {
         .onChange(of: TypingPause.now.isOn) { _, isOn in if isOn, isTyping { setTyping(false) } }
         // What lies over the picture takes the room, and the keys.
         // Not the list of shortcuts: it goes with its key, and nothing may take the keys away from the screen meanwhile.
-        .onChange(of: controls.cover != .none && !controls.isListing) { if $1, isTyping { setTyping(false) } }
+        .onChange(of: controls.cover != .none && !controls.isOnlyListing) { if $1, isTyping { setTyping(false) } }
         .onChange(of: isCovered) { if isCovered { controls.close(); controls.closeList() } }
         // Of the mouse as soon as it was chosen and the controls are closed. Closing also belongs to leaving, and then nothing comes any more.
         // Not over the keyboard or the question what to send, which may be what closed the controls.
-        .task(id: [isThere && !isCovered, isMouse, controls.isOpen, isTyping, sends]) { if isThere, !isCovered, !isTyping, !sends, !session.isOver { controls.showOnce(isMouse ? .mouse : .touch) } }
+        .task(id: [isThere && !isCovered, isMouse, controls.isOpen, controls.isOnlyListing, isTyping, sends]) { if isThere, !isCovered, !isTyping, !sends, !session.isOver { controls.showOnce(isMouse ? .mouse : .touch) } }
         .onAppear {
             hasKeyboard = GCKeyboard.coalesced != nil
             session.screen.keyboardWent = { setTyping(false) }
             controls.shortcuts = { [session, controls, sends = $sends, isMouse = $isMouse] in
                 session.displayShortcuts + Tile.shortcuts(session) { sends.wrappedValue = true } + [
-                    Shortcut(letter: "M", words: "Touch or mouse") { isMouse.wrappedValue.toggle() },
-                    Shortcut(letter: "C", words: "Controls") { controls.toggle() },
-                    Shortcut(letter: "L", words: "Leave") { session.leave() }]
+                    Shortcut(letter: "M", name: isMouse.wrappedValue ? "Use touch" : "Use mouse", icon: isMouse.wrappedValue ? "hand.tap" : "cursorarrow") { isMouse.wrappedValue.toggle() },
+                    Shortcut(letter: "C", name: "Controls", icon: "slider.horizontal.3", leadsAway: true) { controls.toggle() },
+                    Shortcut(letter: "L", name: "Leave", icon: "xmark", leadsAway: true) { session.leave() }]
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in hasKeyboard = true }
