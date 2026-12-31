@@ -195,6 +195,8 @@ try:
                         "a second one of the same day": store(("1.26.1231", "READY_FOR_DISTRIBUTION", "z")), "an open question about encryption": {"GET /v1/builds?": [build("VALID", usesNonExemptEncryption=None)]}}.items():
         code, said, _, asked = send(name, there | world, **apple)
         ok(f"Apple: {what} stops it before the store is changed", code != 0 and short(asked) == in_test, said)
+    unanswered = {"GET /v1/builds?": [build("VALID", usesNonExemptEncryption=None)]}
+    ok("Apple: the open question about encryption is told plainly, also while the store isn't open", all("asks about encryption" in send(name, there | world | unanswered, **apple)[2] for world in ({}, store(("1.26.1229", "IN_REVIEW", "old")))))
     ok("Apple: a version without texts isn't sent to the review", (lambda all: all[0] != 0 and "reviewSubmission" not in str(all[3]))(send(name, there | {"GET /appStoreVersionLocalizations": [none]}, **apple)))
     ok("Apple: a key that may not send to the review is red", send(name, there | {"POST /v1/reviewSubmissions": [403]}, **apple)[0] != 0)
     for what, world in {"a key that Apple doesn't know": {"GET /v1/apps?": [401]}, "a key that doesn't see Tiptop": {"GET /v1/apps?": [none]}}.items():

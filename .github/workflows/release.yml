@@ -300,7 +300,8 @@ jobs:
   # They change the version and "What is new", and never a country, a price or another text of the stores. As long as a store has no public version of
   # Tiptop, they leave the new one in the test group and say so, and nothing is red.
   #
-  # The App Store, and TestFlight's internal group on the way. It needs one of GitHub's few Macs, so there are three tries, as above. The signer doesn't wait for this.
+  # The App Store, and TestFlight's internal group on the way. It needs one of GitHub's few Macs, so there are three tries, as above.
+  # The Mac's signer takes a run only when all of it is through, so the Mac waits for this: up to about two hours, when GitHub has no Mac and Apple is slow.
   app-store:
     needs: [number, apple, apple-2, apple-3, proof]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.proof.result == 'success' && vars.IPHONE == 'on' }}
@@ -438,6 +439,7 @@ jobs:
               for group in ask("betaGroups", app=app, isInternalGroup="true"):
                   if not group["attributes"].get("hasAccessToAllBuilds"): ask(f"betaGroups/{group['id']}/relationships/builds", "POST", {"data": [{"type": "builds", "id": is_there["id"]}]})
               tell(f"{version} ({build}) is in TestFlight's internal group.")
+              if is_there["attributes"].get("usesNonExemptEncryption") is None: tell("Apple asks about encryption, for each version anew. Until that is answered in App Store Connect, nobody can install it and it can't go to the review.")
 
               # The App Store. All that is looked at comes before anything is changed. The old versions aren't asked for, because there will be many.
               name, state = (lambda one: one["attributes"]["versionString"]), (lambda one: one["attributes"]["appVersionState"])
