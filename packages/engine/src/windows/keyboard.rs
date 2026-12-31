@@ -67,6 +67,8 @@ struct Target {
     windows_key: Option<u16>,
     /// It was. Let go now, it says nothing there, or the Start menu would open.
     is_spent: bool,
+    /// While the tips show, which say to hold it: it does nothing here either, or the Start menu would open.
+    keeps_windows_key: bool,
     send: Box<dyn Fn(Pressed) + Send>,
 }
 
@@ -97,6 +99,7 @@ impl KeyboardHook {
             own: Own::new(),
             windows_key: None,
             is_spent: false,
+            keeps_windows_key: false,
             send: Box::new(send),
         });
         let (tell, started) = mpsc::channel();
@@ -146,6 +149,18 @@ impl KeyboardHook {
     /// Whether the Windows key is held and nothing else with it: what the mouse does now is ours then, and that press of the key too.
     pub fn take_zoom_key() -> bool {
         target().as_mut().is_some_and(Target::take_zoom_key)
+    }
+
+    /// Whether a Windows key is down that does nothing any more, neither here nor there.
+    pub fn has_idle_windows_key() -> bool {
+        target().as_ref().is_some_and(Target::has_idle_windows_key)
+    }
+
+    /// Whether the Windows key does nothing here while keys are Windows' own. One that is down already stays what it is.
+    pub fn keep_windows_key(on: bool) {
+        if let Some(target) = &mut *target() {
+            target.keeps_windows_key = on;
+        }
     }
 
     /// Since the last key that went to the other computer. Windows may not count those as use of this PC.
@@ -331,6 +346,15 @@ impl Target {
             }
             return usage != CAPS_LOCK;
         }
+        if down
+            && self.keeps_windows_key
+            && !self.is_on
+            && WINDOWS_KEYS.contains(&usage)
+            && !self.windows.contains(&usage)
+        {
+            self.dropped.insert(usage);
+            return true;
+        }
         if self.is_windows_own(usage, down) {
             return false;
         }
@@ -469,6 +493,10 @@ impl Target {
         is_alone
     }
 
+    fn has_idle_windows_key(&self) -> bool {
+        WINDOWS_KEYS.iter().any(|key| self.dropped.contains(key))
+    }
+
     /// A key that was held back is pressed there, or let go.
     fn tell(&mut self, usage: u16, down: bool, caps_lock: bool) {
         if down {
@@ -532,6 +560,7 @@ mod tests {
             own: Own::new(),
             windows_key: None,
             is_spent: false,
+            keeps_windows_key: false,
             send: Box::new(move |pressed| {
                 let _ = send.send(match pressed {
                     Pressed::Key(key) => Some((key.usage, key.down)),
@@ -734,6 +763,33 @@ mod tests {
     }
 
     #[test]
+    fn over_the_tips_a_windows_key_does_nothing_anywhere() {
+        let (mut target, sent) = listening();
+        target.switch(false);
+        assert_eq!(sent.try_iter().count(), 1);
+        // Over any other panel it is Windows' own, also if the tips come meanwhile.
+        assert!(!target.take(LEFT_WINDOWS, true, true, false));
+        target.keeps_windows_key = true;
+        assert!(!target.take(LEFT_WINDOWS, true, true, false));
+        assert!(!target.has_idle_windows_key());
+        assert!(!target.take(LEFT_WINDOWS, true, false, false));
+
+        assert!(target.take(LEFT_WINDOWS, true, true, false));
+        assert!(!target.take(A, false, true, false));
+        assert!(!target.take(A, false, false, false));
+        // The wheel closed them. Until the key is up, nothing changes for it.
+        target.keeps_windows_key = false;
+        target.switch(true);
+        assert!(target.take(LEFT_WINDOWS, true, true, false));
+        assert!(target.has_idle_windows_key() && !target.take_zoom_key());
+        assert!(target.take(LEFT_WINDOWS, true, false, false));
+        assert!(!target.has_idle_windows_key());
+        assert_eq!(sent.try_iter().count(), 0);
+        assert!(target.take(LEFT_WINDOWS, true, true, false));
+        assert!(target.take_zoom_key());
+    }
+
+    #[test]
     fn whatever_comes_in_between_a_windows_key_has_to_be_pressed_anew() {
         let changes: [fn(&mut Target); 3] = [
             Target::release,
@@ -807,6 +863,7 @@ mod tests {
             own: Own::new(),
             windows_key: None,
             is_spent: false,
+            keeps_windows_key: false,
             send: Box::new(move |pressed| {
                 if let Pressed::Key(key) = pressed {
                     let _ = send.send((key.usage, key.down, key.is_repeat, key.modifiers));

@@ -742,6 +742,19 @@ impl RemoteScreen {
         KeyboardHook::take_zoom_key()
     }
 
+    /// Whether a Windows key is still down that does nothing any more, see `keep_windows_key`.
+    pub fn has_idle_windows_key(&self) -> bool {
+        KeyboardHook::has_idle_windows_key()
+    }
+
+    /// On while the app shows its tips: the Windows key opens no Start menu here then, although `take_keys` is off.
+    pub fn keep_windows_key(&self, on: bool) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::keep_windows_key(on);
+        }
+    }
+
     /// Since the last key that went to the other computer.
     pub fn quiet_seconds(&self) -> f64 {
         KeyboardHook::quiet().as_secs_f64()

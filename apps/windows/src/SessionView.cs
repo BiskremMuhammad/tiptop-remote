@@ -52,6 +52,8 @@ sealed partial class SessionView : Grid
     readonly HashSet<byte> inHand = [];
     readonly Zooming zooming = new();
     readonly WheelDrag wheelDrag = new();
+    /// It closed the tips, with the Windows key held.
+    bool hasIdleWheel;
     /// Where the mouse is over the picture. Close to an edge it pushes a zoomed picture that way.
     Windows.Foundation.Point? mouse;
     bool isGliding;
@@ -229,6 +231,14 @@ sealed partial class SessionView : Grid
         ForgetButtons();
         ForgetFingers();
         tips = new(kind, ActualWidth > 600 && Theme.TextScale <= 1.3, OwnKeyName, () => CloseTips(seen: true)) { Margin = new Thickness(0, IsSmall ? 0 : BarHeight, 0, 0) };
+        // As the card says. The wheel closes it, and until the key is up no turn does anything.
+        tips.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            e.Handled = true;
+            if (!session.HasIdleWindowsKey) return;
+            hasIdleWheel = true;
+            CloseTips(seen: true);
+        }), true);
         isPushed = false;
         Children.Add(tips);
         ShowBar();
@@ -433,6 +443,7 @@ sealed partial class SessionView : Grid
         panel.PointerCanceled += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) { FingerUp(e.GetCurrentPoint(panel), isCancelled: true); return; } LoseMouse(); };
         panel.PointerWheelChanged += (_, e) =>
         {
+            if (hasIdleWheel &= session.HasIdleWindowsKey) { e.Handled = true; return; }
             var point = e.GetCurrentPoint(panel);
             var wheel = point.Properties;
             // A wheel turns in whole notches of three lines; a touchpad moves by pixels.

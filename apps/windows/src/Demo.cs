@@ -930,6 +930,16 @@ static partial class Demo
         await Task.Delay(700);
         Must(!Shows() && Heard() == "", "and the button");
         await Again();
+        const byte windows = 0x5B;
+        var view = Find<SessionView>(window).Single();
+        await Strike(window, (windows, 0x5B, true));
+        await Mouse(window, view.ActualWidth / 2, view.ActualHeight / 2, (0x800, 120));
+        await Mouse(window, view.ActualWidth / 2, view.ActualHeight / 2, (0x800, 120));
+        await Task.Delay(700);
+        await Strike(window, (windows, 0x5B, false));
+        // It would have the front.
+        Must(!Shows() && Heard() == "" && model.Viewer.Session!.Zoom == 1 && Native.GetForegroundWindow() == window.Handle, "the Windows key with the wheel closes them and does nothing else, not even the Start menu");
+        await Again();
         Press(window, "Controls");
         await Task.Delay(700);
         Must(!Shows() && Find<SessionControls>(window).Any(), "the icon opens Controls instead");

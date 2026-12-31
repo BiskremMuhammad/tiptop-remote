@@ -59,7 +59,7 @@ sealed class RemoteSession : Observable, ScreenEvents
             AskZoom();
             return;
         }
-        try { screen = new(session, panel, window, width, height, scale, settings.AltIsCommand, this); screen.TakeKeys(takesKeys); screen.TakeShortcuts(TakesShortcuts); screen.ChooseShortcutKey(settings.ShortcutKey); }
+        try { screen = new(session, panel, window, width, height, scale, settings.AltIsCommand, this); screen.TakeKeys(takesKeys); screen.KeepWindowsKey(KeepsWindowsKey); screen.TakeShortcuts(TakesShortcuts); screen.ChooseShortcutKey(settings.ShortcutKey); }
         catch (EngineException) { End(OpeningProblem.Failed); }
     }
 
@@ -155,6 +155,8 @@ sealed class RemoteSession : Observable, ScreenEvents
     /// Whether the Windows key is held alone, as it is printed, whatever Alt works as. If so, that press of it is ours: letting it go opens no
     /// Start menu there. Windows itself doesn't know, because the keys go to the other computer.
     public bool TakeZoomKey() => screen?.TakeZoomKey() ?? false;
+    /// Pressed over the tips, and still down.
+    public bool HasIdleWindowsKey => screen?.HasIdleWindowsKey() ?? false;
     public bool HoldsControl => (Modifiers & 2) != 0;
 
     public void Pointer(double x, double y) { if (takesMouse) session.Pointer(x, y); }
@@ -184,8 +186,12 @@ sealed class RemoteSession : Observable, ScreenEvents
     public void CloseList() => screen?.CloseList();
     public OwnKey ShortcutKeyNow(nint window) => ShortcutKey.Now(settings, window);
 
+    /// The tips say to hold it, and the Start menu would come.
+    bool KeepsWindowsKey => hasTips && !isAsked && !hasMenu;
+
     void TakeKeys()
     {
+        screen?.KeepWindowsKey(KeepsWindowsKey);
         var on = !isAsked && !hasControls && !hasTips && !hasMenu;
         takesMouse = on && !hasList;
         if (takesKeys == on) return;
