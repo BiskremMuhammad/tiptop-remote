@@ -4,7 +4,8 @@
   whats_new.py text                      the newest version's text for TestFlight and Google Play
   whats_new.py markdown                  the same for GitHub
   whats_new.py name                      the newest version
-  whats_new.py ship <commit> <version>   whether this may ship: the newest one is <version>, and wasn't in the file at <commit>
+  whats_new.py ship <commit> <version>   whether this may ship: the newest one is <version>, wasn't in the file at <commit>,
+                                         and nothing else changed since. <commit> is main before the push or the merge
 
 Each one first checks the whole file, and stops when something isn't right.
 """
@@ -39,6 +40,7 @@ def read(text):
             if len(line) - 2 > 90: stop(f"this point has {len(line) - 2} letters, and 90 are the most.")
             # At GitHub these would call somebody or become something else.
             if re.search(r"[@<>\[\]`*_#]", line): stop("only words, without @ < > [ ] ` * _ #")
+            if "://" in line: stop("no addresses.")
             versions[-1][1][-1][1].append(line[2:])
         else: stop("only versions (##), groups (###) and points (-), each on one line.")
     if not versions: sys.exit(f"{FILE} has no version.")
@@ -62,7 +64,7 @@ def markdown(groups): return "\n\n".join(f"### {group}\n\n" + "\n".join(f"- {poi
 
 def git(*words):
     ran = subprocess.run(["git", *words], capture_output=True, text=True)
-    if ran.returncode: sys.exit(f"Git couldn't say what {FILE} was before: {ran.stderr.strip()}")
+    if ran.returncode: sys.exit(f"Git couldn't say what was before: {ran.stderr.strip()}")
     return ran.stdout
 
 
@@ -73,6 +75,9 @@ def ship(name, commit, version):
     if f"## {name}" in before.splitlines():
         sys.exit(f"Nothing ships: {name} was in {FILE} before. Only a new version on top ships. For another one on the same day write \"## {version} (2)\", then (3).")
     if name.split(" ")[0] != version: sys.exit(f"Nothing ships: the newest version in {FILE} is {name}, and today's is {version} (the day in UTC). Put that there.")
+    # Main before against main now. So what others merged since the branch began doesn't count.
+    others = [path for path in git("diff", "--name-only", "--no-renames", "-z", commit, "HEAD").split("\0") if path not in ("", FILE)]
+    if others: sys.exit(f"Nothing ships: a shipping changes only {FILE}, and this changes {len(others)} more, such as {ascii(others[0])}.")
     print(f"{name} ships.")
 
 

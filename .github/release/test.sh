@@ -78,8 +78,13 @@ write "${one/works/plays}"; commit '2026-12-31T11:00:00Z'
 says 'a corrected text ships nothing' 'was in WHATS_NEW.md before' "$new" ship "$(last)" 1.26.1231
 write "## 1.26.1231 (2)\n### Fixed\n- One more thing\n\n$one"; commit '2026-12-31T12:00:00Z'
 is 'a second one on the same day' "$("$new" ship "$(last)" 1.26.1231)" '1.26.1231 (2) ships.'
-echo x >other; commit '2026-12-31T12:30:00Z'
+write "## 1.26.1231 (2)\n### Fixed\n- One more word\n\n$one"; commit '2026-12-31T12:30:00Z'
 is 'it came in an earlier commit of the same push' "$("$new" ship "$(last 2)" 1.26.1231)" '1.26.1231 (2) ships.'
+echo x >other; commit '2026-12-31T12:40:00Z'
+says 'something else in the same push' "1 more, such as 'other'" "$new" ship "$(last 3)" 1.26.1231
+git checkout -q -b ships && write "## 1.26.1231 (3)\n### Fixed\n- a\n\n$one" && commit '2026-12-31T12:50:00Z'
+git checkout -q main && echo x >meanwhile && commit '2026-12-31T12:55:00Z' && git merge -q --no-ff -m x ships
+is 'what others merged since the branch began is no matter' "$("$new" ship "$(last)" 1.26.1231)" '1.26.1231 (3) ships.'
 says 'no such commit' "couldn't say" "$new" ship 1111111111111111111111111111111111111111 1.26.1231
 long=$(printf 'a%.0s' {1..90})
 write "## 1.26.1231\n### New\n- $long\n" && "$new" text >/dev/null && echo 'ok: a point of 90 letters'
@@ -93,6 +98,7 @@ wrong 'an empty group' 'is empty' '## 1.26.1231\n### New\n### Fixed\n- a\n'
 wrong 'a version that says nothing' 'says nothing' "## 1.27.101\n\n$one"
 wrong 'a long dash' 'hyphen' '## 1.26.1231\n### New\n- a \xe2\x80\x93 b\n'
 wrong 'a name that GitHub would call' 'only words' '## 1.26.1231\n### New\n- thanks @somebody\n'
+wrong 'an address' 'no addresses' '## 1.26.1231\n### New\n- see https://example.com\n'
 wrong 'the newest at the bottom' 'on top' "$one\n## 1.27.101\n### New\n- a\n"
 wrong 'a version twice' 'only once' "$one\n$one"
 wrong 'a point over two lines' 'each on one line' '## 1.26.1231\n### New\n- a\n  b\n'

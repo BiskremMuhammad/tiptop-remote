@@ -4,9 +4,9 @@
 
 ## How we ship
 
-A merge to `main` ships nothing. A version ships when a pull request puts it on top of `WHATS_NEW.md`, and that happens only on the owner's word: "now update the version and ship".
+A merge to `main` ships no app. A version ships when a pull request puts it on top of `WHATS_NEW.md`, and that happens only on the owner's word: "now update the version and ship". **The server is different:** a merge that changes it goes live by itself, so such a merge needs the owner's yes before it.
 
-1. **One small pull request with only `WHATS_NEW.md`.** Its name is today's date in UTC (`date -u`). Touch no `project.yml`: the build stamps the version itself.
+1. **One small pull request with only `WHATS_NEW.md`.** With any other file in it, nothing ships. The version's name is today's date in UTC (`date -u`). Touch no `project.yml`: the build stamps the version itself.
 
    ```
    # What's new
@@ -31,6 +31,7 @@ A merge to `main` ships nothing. A version ships when a pull request puts it on 
 
 - **A run failed or was stopped:** open it and press "Re-run failed jobs". It stays the same version, and needs no new pull request. If a newer merge stopped the tests, do that first in CI or Windows of the same commit.
 - **A second one on the same day:** `## 1.27.105 (2)` on top. People see the same name.
+- **After a stopped version:** ship a new entry, on the same day with `(2)`.
 - **Leave the file alone otherwise.** A corrected text ships nothing: the run stops before it builds. But that run is then the newest one, and a version that isn't signed yet would be passed over. Correct the text in the stores and on GitHub's page instead.
 - **A try without shipping:** start "Release" by hand under Actions. The Mac's signer never takes that one.
 
