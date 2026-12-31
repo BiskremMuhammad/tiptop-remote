@@ -31,6 +31,8 @@ The two sign-in buttons follow Google's and Apple's own rules: their mark, only 
 
 It speaks plain HTTP and believes the last address in `X-Forwarded-For`, so it needs nginx in front, with `proxy_set_header X-Forwarded-For $remote_addr;`.
 
+Where and how it runs: `deploy/README.md`.
+
 ## Commands
 
 ```bash
