@@ -1,3 +1,4 @@
+use crate::board::Places;
 use std::{env, path::PathBuf, time::Duration};
 
 /// Google or Apple, asked in the browser. Their answer is a signed token that the browser posts to us, so there is no secret to keep.
@@ -54,6 +55,8 @@ pub struct Config {
     pub first: Vec<String>,
     /// How long somebody may take at Google or Apple, and then for the second step.
     pub step_lives: Duration,
+    /// Where the public things are that the page shows.
+    pub places: Places,
     /// Which build this is.
     pub build: String,
 }
@@ -66,6 +69,7 @@ impl Config {
             providers: vec![],
             first: vec![],
             step_lives: Duration::from_secs(600),
+            places: Places::default(),
             build: String::new(),
         }
     }

@@ -23,7 +23,7 @@ sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
-# Only fetches Google's and Apple's keys.
+# Only fetches Google's and Apple's keys, and what is public about our versions.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 # This and webauthn-rs exactly: a new version is read before it is taken.
 totp-rs = { version = "=6.0.0", features = ["otpauth", "qr"] }

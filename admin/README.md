@@ -14,6 +14,12 @@ A small program for the few people who run Tiptop. It has its own data file and 
 
 Neither Google nor Apple gets or gives a secret: the browser brings us their signed token, with a one-time number that belongs to this browser.
 
+## What it shows
+
+Versions, tests, and whether the server, the website and the signer answer. All of it is public anyway, and each value is taken by name (`src/board.rs`), so nothing else gets onto the page. It looks every five minutes at most, and only while somebody who is signed in watches: GitHub allows 60 questions an hour without a login. Watching alone doesn't keep a session alive. It can't release or stop anything.
+
+The two sign-in buttons follow Google's and Apple's own rules: their mark, only their colours, their words, the same size.
+
 ## Settings
 
 | | |

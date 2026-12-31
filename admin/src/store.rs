@@ -230,6 +230,16 @@ pub fn session(db: &Transaction, hash: &Hash) -> Result<Option<User>> {
     id.map_or(Ok(None), |id| user(db, &id))
 }
 
+/// Whether this session is still good, without using it.
+pub fn is_session(db: &Transaction, hash: &Hash) -> Result<bool> {
+    let now = now();
+    let find = "SELECT count(*) FROM sessions WHERE hash = ?1 AND used > ?2 AND made > ?3";
+    let count: i64 = db.query_row(find, params![hash, now - IDLE, now - LONGEST], |row| {
+        row.get(0)
+    })?;
+    Ok(count > 0)
+}
+
 pub fn end_session(db: &Transaction, hash: &Hash) -> Result<()> {
     db.execute("DELETE FROM sessions WHERE hash = ?1", [hash])?;
     Ok(())

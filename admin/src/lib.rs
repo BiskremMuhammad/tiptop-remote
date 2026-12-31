@@ -1,5 +1,6 @@
 //! Tiptop's admin page. A program of its own: it can't reach the app's server, its data or its keys, and it can't open a device.
 
+mod board;
 mod config;
 mod fail;
 mod limits;
@@ -9,6 +10,7 @@ mod secret;
 mod store;
 mod token;
 
+pub use board::Places;
 pub use config::{Config, Provider, database};
 pub use store::{Store, forget_second_step};
 
@@ -39,6 +41,7 @@ const LARGEST_BODY: usize = 32 * 1024;
 const ASKED: Duration = Duration::from_secs(120);
 
 struct App {
+    board: board::Board,
     config: Config,
     store: Store,
     checkers: Vec<token::Checker>,
@@ -71,6 +74,7 @@ pub fn router(config: Config) -> Result<Router, String> {
     let passkeys = WebauthnBuilder::new(&config.host, &origin)
         .and_then(|one| one.rp_name("Tiptop Admin").timeout(ASKED).build());
     let app = Arc::new(App {
+        board: board::Board::new(config.places.clone()),
         passkeys: passkeys.map_err(|error| error.to_string())?,
         asked: secret::Waiting::new(ASKED),
         new_codes: secret::Waiting::new(config.step_lives),
@@ -86,38 +90,51 @@ pub fn router(config: Config) -> Result<Router, String> {
         store,
         config,
     });
-    let file =
-        |kind: &'static str, text: &'static str| get(async move || ([(CONTENT_TYPE, kind)], text));
+    let file = |kind: &'static str, bytes: &'static [u8]| {
+        get(async move || ([(CONTENT_TYPE, kind)], bytes))
+    };
     let router = Router::new()
         .route(
             "/",
             file(
                 "text/html; charset=utf-8",
-                include_str!("../page/index.html"),
+                include_bytes!("../page/index.html"),
             ),
         )
         .route(
             "/admin.css",
-            file("text/css; charset=utf-8", include_str!("../page/admin.css")),
+            file(
+                "text/css; charset=utf-8",
+                include_bytes!("../page/admin.css"),
+            ),
         )
         .route(
             "/admin.js",
             file(
                 "text/javascript; charset=utf-8",
-                include_str!("../page/admin.js"),
+                include_bytes!("../page/admin.js"),
             ),
         )
         .route(
             "/icon.svg",
             file(
                 "image/svg+xml",
-                include_str!("../../design/icon/icon-small.svg"),
+                include_bytes!("../../design/icon/icon-small.svg"),
             ),
+        )
+        .route(
+            "/google.png",
+            file("image/png", include_bytes!("../page/google.png")),
+        )
+        .route(
+            "/apple.svg",
+            file("image/svg+xml", include_bytes!("../page/apple.svg")),
         )
         .route("/health", get(health))
         .route("/in/google", post(login::google))
         .route("/in/apple", post(login::apple))
         .route("/api/me", get(login::me))
+        .route("/api/board", get(board::board))
         .route("/api/start", post(login::start))
         .route("/api/out", post(login::out))
         .route("/api/out/everywhere", post(second::out_everywhere))
