@@ -26,7 +26,7 @@ A merge to `main` ships no app. A version ships when a pull request puts it on t
    For people, not for us: short, simple, nothing technical. The groups in this order, and only those that have something. Points of at most 90 letters, 500 letters in all, because Google Play takes no more. Older versions stay below. The pull request's job `look` checks all this, so merge only when it is green too.
 2. **Merge it the same day, and nothing else until "Release" is through**, about half an hour. Another merge would stop its tests.
 3. **The Mac** goes by itself from there: the owner's Mac first, everybody later.
-4. **iPhone and Android, by hand for now, from exactly that commit:** `make testflight`, `make android-release`. `.github/release/whats_new.py text` prints the text for "What to Test" in TestFlight and for the release notes in Google Play. It also stands on the page of the Release run.
+4. **iPhone and Android** go by themselves too, from the same run: to TestFlight's internal group and Google Play's internal test, each with this text. The run's page says at its end where everything went. When one wasn't sent, its job says why, and "Re-run failed jobs" tries again without sending anything twice. The App Store, Google's public version and outside testers stay by hand. **As long as the owner's setup for one of them isn't done,** the page says so, and it goes by hand from exactly that commit: `make testflight`, `make android-release`, with the text of `.github/release/whats_new.py text`. **Windows** goes to the Microsoft Store by hand.
 5. **When everybody can have the Mac version:** `.github/release/on-github.sh` shows the text for GitHub's page of releases, and `on-github.sh publish` puts it there. It goes by the public list, so it can't be too early.
 
 - **A run failed or was stopped:** open it and press "Re-run failed jobs". It stays the same version, and needs no new pull request. If a newer merge stopped the tests, do that first in CI or Windows of the same commit.
@@ -69,7 +69,7 @@ One place per app, never duplicated. Every target of an app takes it from there.
 
 A separate count for each store. They never need to match across platforms.
 
-- **iPhone and iPad:** `CURRENT_PROJECT_VERSION` stays `1`. App Store Connect assigns the real number on upload.
+- **iPhone and iPad:** `CURRENT_PROJECT_VERSION` stays `1`. A release takes the number of commits, as on the Mac. For `make testflight` App Store Connect assigns one on upload.
 - **Mac:** `make release` counts the commits, so every release from `main` has a higher number, also the second one of a day. In `project.yml` it stays `1`. Updates go by this number, so with the update key in it a release takes no number from anywhere else.
 - **From a branch `release/…`** (`make release BRANCH=release/…`): merge it into `main` afterwards, before the next release and never squashed. Otherwise `main` could reach the same number with other code, and a Mac would never take that one. Such a branch has a pull request with green checks before a release is made from it.
 - **Android:** `make android-release` counts the commits and makes that the `versionCode`. Only from `main`, never by hand. Android takes no lower one, and Play takes each only once, so a second upload needs a new commit.

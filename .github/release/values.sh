@@ -3,6 +3,7 @@
 # They are variables of the repository and come in the environment. A variable changes without a pull request, so values.sha256 holds one SHA-256 over all of them.
 #   values.sh check                          right before a build uses them: each has its shape, and together they are the ones that were approved
 #   values.sh sum                            that SHA-256, for values.sha256
+#   values.sh check firebase, sum firebase   the same for Android's four for notifications, with firebase.sha256. check-firebase.sh knows their shapes
 #   values.sh inside "NAME NAME" <file> …    whether a finished program holds exactly these. Reads .aab too
 set -euo pipefail
 export LC_ALL=C
@@ -21,12 +22,14 @@ GOOGLE_WEB $id
 GOOGLE_DESKTOP $id
 END
 }
-sum() { local all; all=$(lines) || return 1; printf '%s\n' "$all" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d ' ' -f 1; }
+firebase() { local name; for name in FIREBASE_APP FIREBASE_KEY FIREBASE_PROJECT FIREBASE_NUMBER; do [ -n "${!name:-}" ] || { echo "$name is missing." >&2; return 1; }; printf '%s=%s\n' "$name" "${!name}"; done; }
+case "${2:-}" in firebase) which=firebase approved=firebase.sha256;; *) which=lines approved=values.sha256;; esac
+sum() { local all; all=$($which) || return 1; printf '%s\n' "$all" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d ' ' -f 1; }
 case "${1:-}" in
     sum) sum;;
     check)
         is=$(sum) || exit 1
-        [ "$is" = "$(tr -d '\r\n' <"$here/values.sha256")" ] || { echo "The variables aren't the ones that were approved: another sum than in values.sha256." >&2; exit 1; }
+        [ -f "$here/$approved" ] && [ "$is" = "$(tr -d '\r\n' <"$here/$approved")" ] || { echo "The variables aren't the ones that were approved: another sum than in $approved." >&2; exit 1; }
         echo "The values are the approved ones.";;
     inside)
         python=$(command -v python3 || command -v python)
@@ -44,5 +47,5 @@ for name in sys.argv[1].split():
 print("The finished app holds the approved values.")
 END
         ;;
-    *) sed -n '2,7p' "$0"; exit 2;;
+    *) sed -n '2,8p' "$0"; exit 2;;
 esac
