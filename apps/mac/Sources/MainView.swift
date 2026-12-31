@@ -530,16 +530,19 @@ struct SessionView: View {
 /// Changing apps, Mission Control and quitting by force work as always.
 @MainActor private enum MenuBar {
     private static var isAway = false
-    private static var ends: Any?
+    private static var ends: [Any] = []
+    private weak static var full: NSWindow?
     static func keepAway(_ away: Bool, in window: NSWindow?) {
         guard away != isAway, let window, window.styleMask.contains(.fullScreen) else { return }
-        isAway = away
+        (isAway, full) = (away, window)
         // The menu bar can only be hidden with the Dock. Other combinations are an exception.
         NSApp.presentationOptions = away ? [.fullScreen, .hideMenuBar, .hideDock] : [.fullScreen, .autoHideMenuBar, .autoHideDock]
         // Also long after the computer was left.
-        if ends == nil {
-            ends = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { isAway = false; NSApp.presentationOptions = [] }
+        guard ends.isEmpty else { return }
+        ends = [NSWindow.didExitFullScreenNotification, NSWindow.willCloseNotification].map {
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { note in
+                let window = note.object as AnyObject?
+                MainActor.assumeIsolated { if let full, window === full { isAway = false; NSApp.presentationOptions = [] } }
             }
         }
     }
