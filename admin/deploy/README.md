@@ -19,10 +19,16 @@ Each step waits until the one before is right. Nothing here is done without the 
 5. **The certificate:** the first half of `nginx.conf`, with the machine's own addresses. `nginx -t`, reload. `certbot certonly --webroot -w /opt/tiptop-admin/web -d admin.tiptop.biskremer.com --deploy-hook "systemctl reload nginx"`.
 6. **The page:** `systemctl start tiptop-admin-update` takes the newest image that is proven to be ours. `curl -s http://127.0.0.1:8791/health` shows its build. Then `systemctl enable --now tiptop-admin-backup.timer tiptop-admin-update.timer`.
 7. **Right before the owner is ready:** the second half of `nginx.conf`, `nginx -t`, reload. Until the first two addresses have their passkeys, their Google login alone is enough. So both sign in now and make them. Nobody goes away before that.
-8. **Look:** the app's server still answers. A backup by hand works, and so does putting it back: `tiptop-admin-backup by-hand`, `tiptop-admin-restore by-hand`, then sign in again.
+8. **Look:** the app's server still answers. A backup by hand works, and so does putting it back: `tiptop-admin-backup by-hand`, `tiptop-admin-restore by-hand`, then as in "After putting a copy back".
 9. **Tell GitHub:** a pull request with an empty file `admin/deploy/online`. From then on it emails the owner when the page doesn't answer, or when the machine went back to an older version.
 
 **Take it off again:** the nginx file away, `nginx -t`, reload. That is enough, and at once. Then `systemctl disable --now tiptop-admin-update.timer tiptop-admin-backup.timer`, `docker stop tiptop-admin`, and `admin/deploy/online` away.
+
+## After putting a copy back
+
+A copy also brings back what was taken away since: a passkey that was removed because it was lost, a used recovery code, a removed Google or Apple sign-in. So right after `tiptop-admin-restore`, everybody signs in, looks through "Your sign-in", removes again what was removed, and makes new recovery codes.
+
+A copy from before the first two addresses signed in makes their Google login alone enough again. With such a copy, take the nginx file away first (`nginx -t`, reload), and open it only when both are ready to sign in and make their passkeys.
 
 ## Somebody has lost everything
 
