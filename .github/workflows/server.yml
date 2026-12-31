@@ -1,6 +1,6 @@
 name: Server is up
 on:
-  # Wanted: once every hour. GitHub starts such runs hours late or drops them (3 of 25 in the first day), so it is asked six times.
+  # Wanted: one look every hour. GitHub starts such runs hours late or drops them (3 of 25 in the first day), so it is asked six times.
   # After 60 days without any change in this repository it stops them altogether.
   schedule: [{ cron: "7,17,27,37,47,57 * * * *" }]
   workflow_dispatch:
