@@ -34,7 +34,8 @@ copy "$week" 6
 copy "$today" 23 $(macs 7) 1:ios 2:ios 1:android 30:windows 200:windows
 run
 is 'works' "$status" 0
-is 'says totals, "under 5" and rounded down' "$(says)" "{\"day\":\"$(date +%F)\",\"accounts\":20,\"people\":10,\"devices\":10,\"mac\":5,\"ios\":\"under 5\",\"android\":\"under 5\",\"windows\":0,\"linux\":0,\"new\":15}"
+is 'says totals, "under 5" and rounded down' "$(says)" "{\"day\":\"$(date +%F)\",\"accounts\":20,\"people\":10,\"mac\":5,\"ios\":\"under 5\",\"android\":\"under 5\",\"windows\":0,\"linux\":0,\"new\":15}"
+is 'has no sum of all devices' "$(says | grep -c devices)" 0
 is 'can be read by the page, and not changed' "$(stat -c '%U %a' "$M/totals/today.json")" 'root 644'
 is 'the copy stays root'\''s alone' "$(stat -c '%U:%G %a' "$today")" 'root:root 600'
 is 'leaves nothing else' "$(clean)$(ls "$M/totals")" 0today.json

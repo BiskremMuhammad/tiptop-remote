@@ -30,7 +30,7 @@ Going back changes the program, not the database: apps may have written to it si
 
 ## Count for the dashboard
 
-`tiptop-count` reads the night's copy at 04:10 and writes `totals/today.json`: how many accounts there are, how many came within a week, and how many accounts and devices were online within a day, by kind. Nothing about anybody is in it. One to four is "under 5", and more is rounded down to 5, 10, 15, so that two nights compared don't tell what "under 5" hides. What can't be known is `null`. When it fails, the file from before stays, with its old day in it.
+`tiptop-count` reads the night's copy at 04:10 and writes `totals/today.json`: how many accounts there are, how many came within a week, how many accounts were online within a day, and how many devices of each kind. Nothing about anybody is in it. One to four is "under 5", and more is rounded down to 5, 10, 15, so that two nights compared tell less about what "under 5" hides. There is no sum of all devices, for the same reason. What can't be known is `null`. When it fails, the file from before stays, with its old day in it.
 
 `install.sh` doesn't install it. By hand, after the owner's yes: `install -m 755 tiptop-count /opt/tiptop/ && install -m 644 tiptop-count.{service,timer} /etc/systemd/system/ && systemctl daemon-reload`. Then `systemctl start tiptop-count`, look at `/opt/tiptop/totals/today.json`, and `systemctl enable --now tiptop-count.timer`. To take it off: `systemctl disable --now tiptop-count.timer` and delete these three files and `totals`.
 

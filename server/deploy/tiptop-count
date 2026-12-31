@@ -2,7 +2,7 @@
 # Once a night: how many accounts there are, how many came within a week, and what was online within a day, as totals for the dashboard.
 # It reads the night's copy, never the server's own data, and writes one small file, totals/today.json. Nothing about anybody is in it:
 # one to four is "under 5", as our privacy page says, and more is rounded down to 5, 10, 15, so that two nights or two numbers next to
-# each other don't tell what "under 5" hides. What can't be known is null, never 0. When anything goes wrong, the file from before stays,
+# each other tell less about what "under 5" hides. There is no sum of all devices: with the kinds next to it, it would tell more. What can't be known is null, never 0. When anything goes wrong, the file from before stays,
 # with its old day in it, and the dashboard says so.
 set -euo pipefail
 umask 077
@@ -36,13 +36,13 @@ fi
 # A device that stays connected is noted once an hour.
 since=$((($(stat -c %Y "$now") - 24 * 60 * 60) * 1000))
 online="FROM devices WHERE seen >= $since"
-all=$(ask "$now" "SELECT (SELECT count(*) FROM accounts), (SELECT count(DISTINCT account) $online), (SELECT count(*) $online),
+all=$(ask "$now" "SELECT (SELECT count(*) FROM accounts), (SELECT count(DISTINCT account) $online),
     (SELECT count(*) $online AND platform = 'mac'), (SELECT count(*) $online AND platform = 'ios'), (SELECT count(*) $online AND platform = 'android'),
     (SELECT count(*) $online AND platform = 'windows'), (SELECT count(*) $online AND platform = 'linux')")
 IFS='|' read -r -a counts <<< "$all"
 
 json="{\"day\":\"$today\""
-names=(accounts people devices mac ios android windows linux)
+names=(accounts people mac ios android windows linux)
 for i in "${!names[@]}"; do
     number=$(said "${counts[i]:-}")
     json+=",\"${names[i]}\":$number"
