@@ -229,6 +229,19 @@ function result(runs) {
 
 /* ---------- Pages ---------- */
 
+/** The middle of Releases: the devices, and which version is where. */
+function stage(at, now, choose) {
+  const side = (name, version, none, note) => el('div', {}, el('h3', {}, name), el('strong', { class: version ? '' : 'none' }, version || none), el('small', {}, note))
+  // The devices are for the pointer only: the keyboard and a screen reader have the row above.
+  return [el('div', { class: 'stage', 'aria-hidden': true }, ...IDS.map((one, i) => {
+    const each = el('button', { type: 'button', tabIndex: -1 }, device(one, Math.round(PLATFORMS[one].height * 1.24)))
+    each.dataset.at = (i - at + 4) % 4
+    each.onclick = () => choose(one)
+    return each
+  })), el('div', { class: 'versus num' }, side('Testers', now.testers, now.testersNone || 'No answer', now.testersNote), icon('arrow'),
+    side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote))]
+}
+
 const PAGES = { home: 'Home', releases: 'Releases', server: 'Server', you: 'Your sign-in' }
 const hero = (title, note, ...more) => el('section', { class: 'hero' }, el('h1', { tabIndex: -1 }, title), el('p', {}, note), ...more)
 
@@ -241,8 +254,9 @@ const DRAW = {
     const [title, note] = silent ? ['Can’t see the versions', 'No answer. We try again every five minutes.'] : !newest ? ['Can’t see the newest version', 'No answer. We try again every five minutes.']
       : some.length ? [newest + ' is with testers', now.mac.isOut ? 'Everybody has it on the Mac.' : 'Try it on your devices first.']
         : [newest + ' isn’t with testers yet', isShipping ? 'It’s on its way.' : 'See below what waits.']
+    const says = (version, none) => el('dd', { class: version ? '' : 'soft' }, version || (none || 'No answer').replace(' here yet', ''))
     const devices = IDS.map(id => el('a', { href: '#/releases/' + id }, el('span', { class: 'place' }, device(id, PLATFORMS[id].height)), el('b', {}, PLATFORMS[id].name),
-      el('dl', { class: 'num' }, el('dt', {}, 'Testers'), el('dd', {}, now[id].testers || now[id].testersNone || 'No answer'), el('dt', {}, 'Everybody'), el('dd', {}, now[id].all || (id === 'mac' ? 'No answer' : 'Not known yet')))))
+      el('dl', { class: 'num' }, el('dt', {}, 'Testers'), says(now[id].testers, now[id].testersNone), el('dt', {}, 'Everybody'), says(now[id].all, id === 'mac' ? '' : 'Not known'))))
     const signer = signerIs()
     const needs = !newest ? [] : ['mac', 'iphone', 'android'].filter(id => (id === 'mac' ? board.testers && board.everybody : board.stores) && !now[id].hasNewest).map(id =>
       go('releases/' + id, `${PLATFORMS[id].name} testers don’t have ${newest}`, id !== 'mac' ? (isShipping ? 'It’s on its way' : 'It wasn’t sent') : { stopped: 'The signer has stopped', awake: 'It waits on your Mac', silent: 'No sign of life from the signer', unknown: 'We can’t see the signer right now' }[signer]))
@@ -256,22 +270,13 @@ const DRAW = {
   },
   releases(me, id) {
     const at = Math.max(0, IDS.indexOf(id)), [now, news] = [known(IDS[at]), board.new[0]]
-    const side = (name, version, none, note) => el('div', {}, el('h3', {}, name), el('strong', { class: version ? '' : 'none' }, version || none), el('small', {}, note))
     const choose = one => { history.replaceState(null, '', '#/releases/' + one); draw() }
     const choice = el('div', { class: 'choice', role: 'group', 'aria-label': 'Platform' }, ...IDS.map(one => {
       const each = el('button', { type: 'button', 'aria-pressed': one === IDS[at] }, PLATFORMS[one].name)
       each.onclick = () => choose(one)
       return each
     }))
-    // For the pointer only: the keyboard and a screen reader have the row above.
-    const stage = el('div', { class: 'stage', 'aria-hidden': true }, ...IDS.map((one, i) => {
-      const each = el('button', { type: 'button', tabIndex: -1 }, device(one, Math.round(PLATFORMS[one].height * 1.24)))
-      each.dataset.at = (i - at + 4) % 4
-      each.onclick = () => choose(one)
-      return each
-    }))
-    return [el('div', { class: 'hero' }, el('h1', { tabIndex: -1, class: 'mid' }, 'Releases'), choice, stage,
-      el('div', { class: 'versus num' }, side('Testers', now.testers, now.testersNone || 'No answer', now.testersNote), icon('arrow'), side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote)),
+    return [el('div', { class: 'hero' }, el('h1', { tabIndex: -1, class: 'mid' }, 'Releases'), choice, ...stage(at, now, choose),
       el('div', { class: 'act' }, ...release(me, IDS[at], now))),
     news && el('section', { class: 'group news' }, el('h2', {}, 'What’s new in ' + plain(news.version)),
       el('div', { class: 'cols' }, ...news.groups.map(group => el('div', {}, el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point))))))) ]
