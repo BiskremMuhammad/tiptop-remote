@@ -1,10 +1,5 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Tiptop.Engine;
 
 namespace Tiptop;
@@ -21,60 +16,72 @@ static class ShortcutKey
 /// Shortcuts: that key with a letter, or the list of them while it is held alone.
 sealed partial class SessionView
 {
-    ShortcutList? list;
+    ShortcutRow? list;
+    /// The one that was let go of, for as long as one still sees it.
+    ShortcutRow? fading;
 
     string? OwnKeyName => ShortcutKey.Name(session.ShortcutKeyNow(handle));
 
+    /// The engine says when it comes, and that the key was let go. Then it only fades.
     void ShowList(bool shows)
     {
-        if (!shows) { HideList(); return; }
+        if (!shows) { HideList(fades: true); return; }
         if (list != null) return;
         if (!IsHitTestVisible || Ui.InFront != null || session.IsOver) { session.CloseList(); return; }
-        // First, so that no key gets there in between.
+        // First, so that no click gets there in between.
         session.HasList = true;
+        // One may have come in between.
+        session.LetGoThere();
         CloseControls();
         CloseTips(seen: true);
         ForgetButtons();
         ForgetFingers();
-        list = new(Lines(), session.Displays, session.Pictures, window.UsesFingers, HideList, ByKey) { Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0) };
-        Children.Add(list);
+        DropFading();
+        var row = list = new(session, window.IsFull, Can, () => list?.Fade(), ByKey);
+        row.Gone += () => { if (row == list) HideList(); else if (row == fading) DropFading(); };
+        PlaceList();
+        Children.Add(row);
         ShowPictures();
-        Motion.To(list, "Opacity", 1, Motion.Quick, start: 0);
         PlaceArrow();
     }
 
-    void HideList()
+    /// Below the bar, if there is one.
+    void PlaceList() { foreach (var row in (ShortcutRow?[])[list, fading]) if (row != null) row.Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0); }
+
+    /// The keys and the mouse are the other computer's again at once, also while one still sees it fade.
+    void HideList(bool fades = false)
     {
-        if (list == null) return;
-        Children.Remove(list);
+        if (!fades) DropFading();
+        if (list is not { } row) return;
+        DropFading();
         list = null;
-        ShowPictures();
         session.CloseList();
         session.HasList = false;
+        if (fades) { fading = row; row.LetThrough(); row.Fade(); } else Children.Remove(row);
+        ShowPictures();
         PlaceArrow();
         ShowBar();
         Arrive();
     }
 
-    /// Only what works here and now.
-    IEnumerable<(char Key, string Words)> Lines()
+    void DropFading()
     {
-        (char Key, string Words)[] all =
-        [
-            ('D', "Next display"), ('S', "Send files"), ('G', "Get files"), ('F', window.IsFull ? "Exit full screen" : "Full screen"), ('M', "Touch or mouse"), ('C', "Controls"), ('L', "Leave"),
-        ];
-        return all.Where(line => Can(line.Key));
+        if (fading == null) return;
+        Children.Remove(fading);
+        fading = null;
+        ShowPictures();
     }
 
     bool Can(char key) => key switch { >= '1' and <= '9' => HasDisplay(key - '0'), 'D' => HasDisplays, 'S' => !session.Files.IsSending, 'G' => !session.Files.IsGetting, 'M' => HasTouch, 'F' or 'C' or 'L' => true, _ => false };
 
-    /// Each does what its button does. One that has nothing to do now leaves everything as it is.
+    /// Each does what its button does, and at once. One that has nothing to do now leaves everything as it is. The list stays until it has faded, and
+    /// keeps what isn't ours away as long as the key is held.
     void ByKey(char key)
     {
         if (!IsHitTestVisible || Ui.InFront != null || session.IsOver || !Can(key)) return;
+        list?.Choose(key);
         // It closes the list and the tips itself, and no key gets there in between.
         if (key == 'C') { OpenControls(byKeyboard: true); return; }
-        HideList();
         CloseTips(seen: true);
         switch (key)
         {
@@ -107,60 +114,5 @@ sealed partial class SessionView
         ToolTipService.SetToolTip(leave, own == null ? null : Hint("Leave", 'L'));
         // They would cover what hangs below it.
         if (isHanging) round?.Hint(null, null); else round?.Hint(Hint("Controls", 'C'), Hint("Next display", 'D'));
-    }
-}
-
-/// The list in the middle of the picture. It lies over all of it: a press beside the card only closes it.
-sealed partial class ShortcutList : Grid
-{
-    const double Around = 16;
-
-    /// Above the lines are the displays, as in Controls: their numbers are keys too.
-    public ShortcutList(IEnumerable<(char Key, string Words)> lines, SeenDisplays displays, SmallPictures pictures, bool byFinger, Action close, Action<char> pressed)
-    {
-        var all = lines.ToArray();
-        var wide = byFinger ? 320.0 : 300.0;
-        var rows = new StackPanel();
-        foreach (var (key, words) in all)
-        {
-            if (rows.Children.Count > 0) rows.Children.Add(Ui.Rule());
-            var cap = new Border
-            {
-                MinWidth = 30, MinHeight = 30, CornerRadius = new CornerRadius(Theme.Corner.Inner), Background = Theme.Fill, VerticalAlignment = VerticalAlignment.Center,
-                Child = Ui.Text(key.ToString(), Theme.Small, null, FontWeights.SemiBold).With(down: VerticalAlignment.Center),
-            };
-            var text = Ui.Text(words, Theme.Body);
-            (text.TextAlignment, text.HorizontalAlignment, text.VerticalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left, VerticalAlignment.Center);
-            SetColumn(text, 1);
-            var line = new Grid { ColumnSpacing = 14, Children = { cap, text } };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var row = Ui.Bare(line, () => pressed(key)).Named($"{key}, {words}");
-            (row.MinHeight, row.IsTabStop) = (byFinger ? 52 : 44, false);
-            (row.HorizontalAlignment, row.HorizontalContentAlignment) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch);
-            Ui.Sinks(row);
-            rows.Children.Add(row);
-        }
-        var picker = new DisplayPicker(displays, pictures, wide - 2 * Around - 2, byFinger, number => pressed((char)('0' + number))).With(new Thickness(0, 0, 0, 16));
-        var scroll = new ScrollViewer { Content = Ui.Column(0, picker, rows), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
-        var card = new Border
-        {
-            Background = Theme.Panel, BorderBrush = Theme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Theme.Corner.Card),
-            Padding = new Thickness(Around), Child = Ui.Fades(scroll),
-        };
-        var place = Ui.Lift(card).With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center);
-        place.Width = wide;
-        SizeChanged += (_, e) => card.MaxHeight = Math.Max(e.NewSize.Height - 2 * Around, 160);
-
-        var beside = new Border { Background = Theme.Clear };
-        // Not before the button is up again, or its release would be the other computer's.
-        beside.PointerPressed += (_, e) => { beside.CapturePointer(e.Pointer); e.Handled = true; };
-        beside.PointerReleased += (_, e) => { e.Handled = true; close(); };
-        PointerWheelChanged += (_, e) => e.Handled = true;
-        Children.Add(beside);
-        Children.Add(place);
-
-        AutomationProperties.SetName(this, "Shortcuts");
-        Loaded += (_, _) => Ui.Say(card, $"Shortcuts. {string.Join(" ", all.Select(line => $"{line.Key}, {line.Words}."))}");
     }
 }

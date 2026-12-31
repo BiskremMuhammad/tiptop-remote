@@ -215,8 +215,11 @@ static partial class Demo
                     case "pan": await Pan(window); break;
                     case "shortcuts": await Shortcuts(window, model, value); break;
                     // Held until the list shows. It stays held.
-                    case "holds": window.ComeForward(); await Task.Delay(700); await Strike(window, Own(true)); Must(Find<ShortcutList>(window).Any(), "the list shows"); break;
-                    case "letgo": await Strike(window, Own(false)); Must(!Find<ShortcutList>(window).Any(), "and goes"); break;
+                    case "holds": window.ComeForward(); await Task.Delay(700); await Strike(window, Own(true)); Must(Find<ShortcutRow>(window).Any(), "the list shows"); break;
+                    // One of ours, and what it lights stays lit until `letgo`.
+                    case "lights": ShortcutRow.StaysLit = true; var code = value[0] switch { 'D' => (byte)0x20, 'G' => (byte)0x22, _ => (byte)0x03 }; await Strike(window, ((byte)value[0], code, true), ((byte)value[0], code, false)); break;
+                    case "letgo": await Strike(window, Own(false)); Must(!Find<ShortcutRow>(window).Any(), "and goes"); ShortcutRow.StaysLit = false; break;
+                    case "dimmed": await Dimmed(window, value); break;
                     case "fingers": await Hands(window, model, value); break;
                     case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;
                     case "moving": await Moving(window, model, isSending: value == "there"); break;
@@ -425,7 +428,7 @@ static partial class Demo
     {
         var view = Find<SessionView>(window).Single();
         var (wide, high) = (view.ActualWidth, view.ActualHeight);
-        bool Shows() => Find<ShortcutList>(window).Any();
+        bool Shows() => Find<ShortcutRow>(window).Any();
         bool IsOpen() => Find<SessionControls>(window).Any();
         bool Nothing() => Heard().Replace("release all", "").Trim(',', ' ') == "";
         (byte, byte, bool)[] Tap(char letter, byte code) => [((byte)letter, code, true), ((byte)letter, code, false)];
@@ -446,6 +449,7 @@ static partial class Demo
         Must(Heard() == "key E6 down held 4, key 04 down held 4, key 04 up held 4, key E6 up held 0", "with another letter it goes there, in the right order");
         await Strike(window, Own(true));
         Must(Shows() && Nothing(), "held for half a second it shows the list");
+        Must(Find<ButtonBase>(Find<ShortcutRow>(window).Single()).Select(NameOf).SequenceEqual(["S, Send files", "G, Get files", "F, Full screen", "C, Controls", "L, Leave"]), "with one display there is nothing about displays in it");
         await Picture(window, "shortcuts-" + look);
         await Strike(window, [.. Tap('A', 0x1E), .. Tap('D', 0x20)]);
         Must(Shows() && Nothing(), "other keys do nothing, and it stays");
@@ -467,14 +471,27 @@ static partial class Demo
         Must(!Shows() && Nothing(), "a press beside it closes it, and doesn't go there");
         await Strike(window, Own(false));
         await Strike(window, Own(true));
-        var line = Find<TextBlock>(window).Single(text => text.Text == "Full screen" && Ui.IsInside(text, Find<ShortcutList>(window).Single()));
+        var line = Find<TextBlock>(window).Single(text => text.Text == "Full screen" && Ui.IsInside(text, Find<ShortcutRow>(window).Single()));
         var at = line.TransformToVisual(window.Content).TransformPoint(new(10, 5));
         await Click(window, at.X, at.Y);
         await Task.Delay(900);
-        Must(window.IsFull && !Shows() && Nothing(), "a press on a line does what it says");
+        Must(window.IsFull && !Shows() && Nothing(), "a press on a tile does what it says");
         await Strike(window, [.. Tap('F', 0x21), Own(false)]);
         await Task.Delay(900);
         Must(!window.IsFull && Nothing(), "and its key works on while ours is held");
+
+        // What was chosen still lights and fades. No key slips through before our key is up, and every key after that goes there at once.
+        await Strike(window, Own(true));
+        await Strike(window, [.. Tap('G', 0x22), .. Tap('A', 0x1E), Own(false)]);
+        Must(!Shows() && Nothing(), "while it goes and our key is held, others do nothing");
+        await Strike(window, Own(true));
+        await Strike(window, [.. Tap('G', 0x22), Own(false), .. Tap('A', 0x1E)]);
+        Must(!Shows() && Heard().Replace("release all, ", "").EndsWith("key 04 down held 0, key 04 up held 0"), "once it is up the next key goes there, also while the list still fades");
+        await Strike(window, Own(true));
+        await Mouse(window, wide / 2, high - 60, (0x8, 0), (0x10, 0));
+        await Task.Delay(700);
+        Must(Shows() && Nothing(), "another button of the mouse does nothing on it");
+        await Strike(window, Own(false));
 
         // Quicker than `Strike`, or the list would be there.
         await Mouse(window, wide / 2, high - 40);
@@ -521,6 +538,19 @@ static partial class Demo
         await Strike(window, [Own(true), .. Tap('L', 0x26), Own(false)]);
         await Task.Delay(1500);
         Must(model.Viewer.Session == null, "L leaves");
+    }
+
+    /// A tile that has nothing to do now: by key and by mouse. Our key is held.
+    static async Task Dimmed(MainWindow window, string name)
+    {
+        var words = name.Replace('_', ' ');
+        var row = Find<ShortcutRow>(window).Single();
+        var tile = Find<ButtonBase>(row).Single(button => NameOf(button) == words);
+        Must(!tile.IsEnabled, "it is off");
+        await Strike(window, ((byte)name[0], 0x1F, true), ((byte)name[0], 0x1F, false));
+        var at = tile.TransformToVisual(window.Content).TransformPoint(new(tile.ActualWidth / 2, 30));
+        await Click(window, at.X, at.Y);
+        Must(Find<ShortcutRow>(window).Contains(row) && !row.IsGoing, "its key and a press do nothing, and the list stays");
     }
     [LibraryImport("user32.dll", EntryPoint = "LoadKeyboardLayoutW", StringMarshalling = StringMarshalling.Utf16)] private static partial nint LoadKeyboardLayout(string name, uint flags);
 

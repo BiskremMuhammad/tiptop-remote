@@ -487,6 +487,39 @@ await Test("Zoom: its steps and words, what the wheel does, and how fast an edge
     Same(0.0, Zooming.Push(0, 40));
     return Task.CompletedTask;
 });
+await Test("The panel of the shortcuts: one row, the displays above, or rows of three", () =>
+{
+    static Desk[] Desks(int count, double width = 1600, double height = 1000) => [.. Enumerable.Range(1, count).Select(id => new Desk((uint)id, 0, 0, width, height))];
+    static string All(IEnumerable<Spot> spots) => string.Join(' ', spots.Select(spot => $"{spot.Left:0},{spot.Top:0},{spot.Width:0}x{spot.Height:0}"));
+    // As wide as the window without the 12 beside the panel and the 16 inside of it.
+    static ShortcutPlan In(double window, Desk[] displays, double tile = 88) => ShortcutPlan.Of(displays, [.. displays.Length > 0 ? new[] { tile + 19 } : [], tile, tile, tile, tile, tile], [2, 2, 1], 104, window - 56);
+    var one = In(820, []);
+    Same("514x104", $"{one.Width}x{one.Height}");
+    Same("0,0,88x104 92,0,88x104 213,0,88x104 305,0,88x104 426,0,88x104", All(one.Tiles));
+    Same("196,8,1x88 409,8,1x88", All(one.Lines));
+    var two = In(1100, Desks(2));
+    Same("976x104", $"{two.Width:0}x{two.Height}");
+    Same("0,6,147x92 159,6,147x92", All(two.Pictures));
+    Same("322,0,107x104", All(two.Tiles[..1]));
+    // Too narrow: the pictures above, everything in the middle.
+    two = In(820, Desks(2));
+    Same("514x241", $"{two.Width}x{two.Height}");
+    Same("42,6,147x92", All(two.Pictures[..1]));
+    Same("0,120,514x1", All(two.Lines[..1]));
+    Same(137.0, two.Tiles[1].Top);
+    Same(92.0, In(820, Desks(4)).Pictures[0].Height);
+    Same(72.0, In(820, Desks(4, 1920, 1080)).Pictures[0].Height);
+    var nine = In(820, Desks(9, 1920, 1080));
+    Same((56.0, 2), (nine.Pictures[0].Height, nine.Pictures.Select(spot => spot.Top).Distinct().Count()));
+    Same(true, nine.Pictures.Concat(nine.Tiles).All(spot => spot.Left >= 0 && spot.Right <= nine.Width + 0.01 && spot.Bottom <= nine.Height));
+    // Large text.
+    var large = In(820, Desks(2), tile: 200);
+    Same("6 0", $"{large.Tiles.Length} {large.Lines.Length}");
+    Same((108.0, 216.0), (large.Tiles[0].Top, large.Tiles[3].Top));
+    // Whatever the other computer says about its displays.
+    Same("92 184 48", string.Join(' ', ((Desk[])[new(1, 0, 0, 0, 0), new(2, 0, 0, 9000, 10), new(3, 0, 0, 10, 9000)]).Select(desk => In(1200, [desk]).Pictures[0].Width)));
+    return Task.CompletedTask;
+});
 await Test("The wheel pressed on a zoomed picture: a click, or it moves the picture", () =>
 {
     var drag = new WheelDrag();

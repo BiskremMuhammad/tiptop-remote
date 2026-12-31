@@ -22,7 +22,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     readonly ClipboardSync clipboard;
     readonly DispatcherQueueTimer ticker;
     RemoteScreen? screen;
-    bool takesKeys = true, isAsked, hasControls, hasTips, hasMenu, hasList;
+    bool takesKeys = true, takesMouse = true, isAsked, hasControls, hasTips, hasMenu, hasList;
     readonly Slowness slowness = new();
     /// Of the newest answer, and when that came.
     TimeSpan? roundTrip;
@@ -157,15 +157,15 @@ sealed class RemoteSession : Observable, ScreenEvents
     public bool TakeZoomKey() => screen?.TakeZoomKey() ?? false;
     public bool HoldsControl => (Modifiers & 2) != 0;
 
-    public void Pointer(double x, double y) { if (takesKeys) session.Pointer(x, y); }
+    public void Pointer(double x, double y) { if (takesMouse) session.Pointer(x, y); }
     public void Button(double x, double y, byte button, bool down, uint clicks)
     {
-        if (!takesKeys) return;
+        if (!takesMouse) return;
         if (down) screen?.BeforeClick();
         session.Button(x, y, button, down, clicks, Modifiers);
         if (down && !session.TypingWaits()) Displays.Clicked();
     }
-    public void Scroll(double dx, double dy, bool precise) { if (!takesKeys) return; screen?.BeforeClick(); session.Scroll(dx, dy, precise, Modifiers); }
+    public void Scroll(double dx, double dy, bool precise) { if (!takesMouse) return; screen?.BeforeClick(); session.Scroll(dx, dy, precise, Modifiers); }
     public void ReleaseAll() => screen?.ReleaseAll();
     /// The same, but the key for shortcuts stays ours while it is held.
     public void LetGoThere() => screen?.LetGo();
@@ -176,6 +176,8 @@ sealed class RemoteSession : Observable, ScreenEvents
     public bool HasControls { set { hasControls = value; TakeKeys(); } }
     public bool HasTips { set { hasTips = value; TakeKeys(); } }
     public bool HasMenu { set { hasMenu = value; TakeKeys(); screen?.TakeShortcuts(TakesShortcuts); } }
+    /// Only the mouse: the engine itself keeps all other keys away for as long as the list is open and its key held. So the first key after that goes
+    /// there at once, however busy this window is.
     public bool HasList { set { hasList = value; TakeKeys(); } }
     /// Also over Controls and the tips, but not while Tiptop asks something.
     bool TakesShortcuts => !isAsked && !hasMenu;
@@ -184,7 +186,8 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     void TakeKeys()
     {
-        var on = !isAsked && !hasControls && !hasTips && !hasMenu && !hasList;
+        var on = !isAsked && !hasControls && !hasTips && !hasMenu;
+        takesMouse = on && !hasList;
         if (takesKeys == on) return;
         takesKeys = on;
         screen?.TakeKeys(on);

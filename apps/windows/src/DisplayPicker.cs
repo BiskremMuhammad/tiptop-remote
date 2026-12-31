@@ -10,23 +10,46 @@ using Windows.System;
 
 namespace Tiptop;
 
+/// The small still picture of a display. It lies over a plain ground, once there is one.
+sealed partial class StillGround : Grid
+{
+    readonly Border ground = new() { Background = Theme.Fill }, picture = new() { Opacity = 0 };
+    ImageSource? shown;
+
+    public StillGround() { Children.Add(ground); Children.Add(picture); }
+
+    /// `inside`: so far from the edge, with corners that fit.
+    public void Fit(double inside)
+    {
+        foreach (var part in (Border[])[ground, picture]) (part.Margin, part.CornerRadius) = (new Thickness(inside), new CornerRadius(Theme.Corner.Inner - inside));
+    }
+
+    public void Show(ImageSource? still)
+    {
+        if (still == shown) return;
+        picture.Background = still == null ? null : new ImageBrush { ImageSource = still, Stretch = Stretch.UniformToFill };
+        if (shown == null) Motion.To(picture, "Opacity", 1, Motion.Quick, start: 0);
+        shown = still;
+    }
+}
+
 /// Which display one sees: the label, and one shape for each as they stand on the desk. Collapsed as long as there is only one. It changes in place,
 /// so the keyboard stays where it is.
 sealed partial class DisplayPicker : StackPanel
 {
     readonly SeenDisplays seen;
     readonly SmallPictures pictures;
-    readonly double wide, high, least;
+    readonly double wide, least;
     readonly Action<int> choose;
     /// From left to right in every language, because this is the real desk.
     readonly Canvas desk = new() { FlowDirection = FlowDirection.LeftToRight, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
     readonly List<Shape> shapes = [];
     Spot[] spots = [];
 
-    /// `wide`, `high`: the most all shapes together take. `choose` gets the number, from 1.
-    public DisplayPicker(SeenDisplays seen, SmallPictures pictures, double wide, bool byFinger, Action<int> choose, double high = DisplayShapes.Highest)
+    /// `wide`: the most all shapes together take. `choose` gets the number, from 1.
+    public DisplayPicker(SeenDisplays seen, SmallPictures pictures, double wide, bool byFinger, Action<int> choose)
     {
-        (this.seen, this.pictures, this.wide, this.high, this.choose) = (seen, pictures, wide, high, choose);
+        (this.seen, this.pictures, this.wide, this.choose) = (seen, pictures, wide, choose);
         least = byFinger ? DisplayShapes.LeastToTouch : DisplayShapes.LeastWithMouse;
         var label = Ui.Line("Displays", Theme.Small, Theme.Soft, FontWeights.Medium);
         // The group has that name already.
@@ -63,7 +86,7 @@ sealed partial class DisplayPicker : StackPanel
             desk.Children.Add(shape);
         }
         if (all.Count == 0) return;
-        spots = DisplayShapes.Spots(all, wide, high, least);
+        spots = DisplayShapes.Spots(all, wide, DisplayShapes.Highest, least);
         (desk.Width, desk.Height) = (spots.Max(spot => spot.Right), spots.Max(spot => spot.Bottom));
         for (var i = 0; i < all.Count; i++)
         {
@@ -98,9 +121,7 @@ sealed partial class DisplayPicker : StackPanel
     sealed partial class Shape : Button
     {
         readonly DisplayPicker group;
-        /// The small still picture lies over the ground, once there is one.
-        readonly Border ground = new() { Background = Theme.Fill }, picture = new() { Opacity = 0 };
-        ImageSource? shown;
+        readonly StillGround ground = new();
         readonly Border line = new() { BorderBrush = Theme.Accent, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(Theme.Corner.Inner) };
         public bool IsChosen { get; private set; }
 
@@ -116,7 +137,7 @@ sealed partial class DisplayPicker : StackPanel
                 Width = 20 * scale, Height = 20 * scale, CornerRadius = new CornerRadius(10 * scale), Background = Theme.Panel, BorderBrush = Theme.Line, BorderThickness = new Thickness(1),
                 Margin = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Child = words,
             };
-            Ui.Bare(this, new Grid { Children = { ground, picture, line, spot } }, () => choose(number), Theme.Corner.Inner);
+            Ui.Bare(this, new Grid { Children = { ground, line, spot } }, () => choose(number), Theme.Corner.Inner);
             (HorizontalContentAlignment, VerticalContentAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
             this.Named(DisplayShapes.Spoken(number));
             AutomationProperties.SetPositionInSet(this, number);
@@ -131,13 +152,8 @@ sealed partial class DisplayPicker : StackPanel
             IsChosen = isChosen;
             line.Visibility = isChosen ? Visibility.Visible : Visibility.Collapsed;
             // 2 for the line and 1 of the panel in between.
-            foreach (var part in (Border[])[ground, picture]) (part.Margin, part.CornerRadius) = (new Thickness(isChosen ? 3 : 0), new CornerRadius(Theme.Corner.Inner - (isChosen ? 3 : 0)));
-            if (still != shown)
-            {
-                picture.Background = still == null ? null : new ImageBrush { ImageSource = still, Stretch = Stretch.UniformToFill };
-                if (shown == null) Motion.To(picture, "Opacity", 1, Motion.Quick, start: 0);
-                shown = still;
-            }
+            ground.Fit(isChosen ? 3 : 0);
+            ground.Show(still);
             AutomationProperties.SetSizeOfSet(this, count);
         }
 

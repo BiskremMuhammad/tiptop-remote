@@ -30,6 +30,7 @@
     <Compile Include="../src/Fingers.cs" />
     <Compile Include="../src/TopEdge.cs" />
     <Compile Include="../src/DisplayShapes.cs" />
+    <Compile Include="../src/ShortcutPlan.cs" />
     <Compile Include="../src/SeenDisplays.cs" />
   </ItemGroup>
 </Project>

@@ -161,7 +161,7 @@ sealed partial class SessionView : Grid
         if (controls != null || !IsHitTestVisible || Ui.InFront != null) return;
         // First, so that no key gets there in between.
         session.HasControls = true;
-        HideList();
+        HideList(fades: true);
         CloseTips(seen: true);
         ForgetButtons();
         ForgetFingers();
@@ -179,7 +179,7 @@ sealed partial class SessionView : Grid
     }
 
     /// The small ones of the displays are there only while somebody may look at them.
-    void ShowPictures() => session.Pictures.Show(window.Front.Is && (controls != null || list != null));
+    void ShowPictures() => session.Pictures.Show(window.Front.Is && (controls != null || list != null || fading != null));
 
     void CloseControls()
     {
@@ -349,6 +349,7 @@ sealed partial class SessionView : Grid
         var isFull = window.IsFull;
         wait.Margin = arrow.Margin = panel.Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0);
         full.Content = isFull ? "Exit full screen" : "Full screen";
+        PlaceList();
         ShowHints();
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
         controls?.Place(captions.Width.Value);
