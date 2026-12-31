@@ -534,7 +534,7 @@ pub async fn act(
                 json!({})
             }
             What::RemoveMember { id } => {
-                team::remove(db, &user, &id)?;
+                team::remove(db, &user, &id, &app.config.first)?;
                 json!({})
             }
         };

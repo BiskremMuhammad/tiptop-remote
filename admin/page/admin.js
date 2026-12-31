@@ -125,7 +125,7 @@ function door(title, note, ...parts) {
   header.hidden = true
   closeCard()
   main.className = 'door'
-  const isFirst = title.endsWith('Tiptop')
+  const isFirst = title.includes('Tiptop')
   main.replaceChildren(...(isFirst ? logo('logo', [760, 665], 'logo') : [finger()]), el('h1', { tabIndex: -1 }, title), ...(note ? [el('p', { class: 'note' }, note)] : []),
     ...parts.filter(one => one?.matches?.('.codes')), el('div', { class: 'in' }, ...parts.filter(one => one && !one.matches('.codes')), said()))
   document.title = isFirst ? title : title + ', Tiptop'
@@ -307,14 +307,14 @@ const DRAW = {
     const invite = el('button', { type: 'button', class: 'main' }, 'Invite')
     invite.onclick = askInvite
     const member = (one, note, card) => {
-      const all = el('button', { type: 'button', class: 'row' }, face(one.email), el('div', {}, el('b', {}, one.email, one.isYou && el('span', { class: 'soft' }, ' You')), el('small', {}, ...note)), el('span', { class: 'role' }, ROLES[one.role]), icon('chev', 'chev'))
+      const all = el('button', { type: 'button', class: 'row person' }, face(one.email), el('div', {}, el('b', {}, one.email, one.isYou && el('span', { class: 'soft wide' }, ' You')), el('small', {}, ...note)), el('span', { class: 'role' }, ROLES[one.role]), icon('chev', 'chev'))
       all.onclick = () => card(one)
       return all
     }
     const last = one => one.isYou ? 'Here now' : one.last ? 'Last here ' + when(one.last) : 'Not here for 90 days'
     const cell = is => el('td', {}, el('span', { role: 'img', 'aria-label': is ? 'Yes' : 'No' }, icon(is ? 'check' : 'none', is ? '' : 'soft')))
     return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Team'), el('p', {}, 'Who can use this dashboard.')), invite), el('div', { class: 'stack' },
-      el('div', { class: 'group' }, ...team.people.map(one => member(one, one.passkey || one.code ? [el('span', { class: 'wide' }, one.passkey ? 'Passkey. ' : 'Authenticator app. '), last(one)] : [one.ends ? 'Not set up yet, ends ' + day(one.ends) : 'Not set up yet'], memberCard)),
+      el('div', { class: 'group' }, ...team.people.map(one => member(one, one.passkey || one.code ? [one.isYou && el('span', { class: 'narrow' }, 'You. '), el('span', { class: 'wide' }, one.passkey ? 'Passkey. ' : 'Authenticator app. '), last(one)] : [one.ends ? 'Not set up yet, ends ' + day(one.ends) : 'Not set up yet'], memberCard)),
         ...team.invitations.map(one => member(one, ['Invited, ends ' + day(one.ends)], invitationCard))),
       part('Who sees what', null, el('table', {}, el('thead', {}, el('tr', {}, el('td', {}), ...OFFERED.map(role => el('th', { scope: 'col' }, ROLES[role])))),
         el('tbody', {}, ...RIGHTS.map(([words, roles]) => el('tr', {}, el('th', { scope: 'row' }, words), ...OFFERED.map(role => cell(roles.includes(role)))))))),
@@ -432,21 +432,22 @@ const sendInvitation = (email, role) => act({ what: 'invite', email, role }, asy
       copy.textContent = 'Copied'
     } catch { copy.replaceWith(el('code', {}, link)) }
   })
-  asking(el('h2', {}, 'Send them the link'), el('p', {}, `It works once, for 7 days, only for ${made.email}. You see it only now.`), !made.email.endsWith('@gmail.com') && el('p', { class: 'small' }, team?.hasApple ? 'If that isn’t a company’s Google account, they use Apple.' : 'It has to be a company’s Google account.'),
+  asking(el('h2', {}, 'Send them the link'), el('p', {}, `It works once, for 7 days, only for ${made.email}. You see it only now.`), !made.email.endsWith('@gmail.com') && el('p', { class: 'small' }, team?.hasApple ? 'Google works only if it’s a company account. Otherwise they use Apple.' : 'It has to be a company’s Google account.'),
     el('div', { class: 'end' }, said(), copy, closer('Done')))
 })()
 
 function memberCard(one) {
   const title = [face(one.email), el('h2', {}, one.email)]
-  if (one.isYou) return asking(...title, el('p', {}, ROLES[one.role] + '. Another super admin can change your role.'), el('div', { class: 'end' }, closer('Done', 'main')))
-  const [roles, role] = pick(one.role, () => { save.disabled = role() === one.role })
+  if (one.isYou) return asking(...title, el('p', {}, team.people.some(other => !other.isYou && other.role === 'super' && other.passkey) ? ROLES[one.role] + '. Another super admin can change your role.' : 'You’re the only super admin.'), el('div', { class: 'end' }, closer('Done', 'main')))
+  const [roles, role] = pick(one.role, () => { save.disabled = again.hidden = role() === one.role })
+  const again = el('p', { class: 'small', hidden: true }, 'They have to sign in again.')
   const save = doing('Save', () => act({ what: 'setRole', id: one.id, role: role() }, done)())
   save.disabled = true
   const remove = button('Remove from the team', () => sure(`Remove ${one.email}?`, [['They are signed out at once', ''], ['Their own Tiptop stays as it is', ''], ...(team.invitations.some(other => other.by === one.email) ? [['Links they sent stop working', '']] : [])], 'Remove', { what: 'removeMember', id: one.id }))
-  asking(...title, roles, el('div', { class: 'end' }, said(), save, remove, closer('Cancel')))
+  asking(...title, roles, el('div', { class: 'end' }, again, said(), save, remove, closer('Cancel')))
 }
 function invitationCard(one) {
-  asking(face(one.email), el('h2', {}, one.email), el('p', {}, `Invited as ${ROLES[one.role]} by ${one.by === who.email ? 'you' : one.by}, ends ${day(one.ends)}.`), el('div', { class: 'end' }, said(),
+  asking(face(one.email), el('h2', {}, one.email), el('p', {}, `Invited as ${ROLES[one.role]} by ${one.by === who.email ? 'you' : one.by}, ends ${day(one.ends)}.`), el('p', { class: 'small' }, 'With a new link the old one stops working.'), el('div', { class: 'end' }, said(),
     doing('Make a new link', () => sendInvitation(one.email, one.role)), button('Take it back', () => sure('Take the invitation back?', [['The link stops working', one.email]], 'Take it back', { what: 'takeBack', email: one.email })), closer('Cancel')))
 }
 const sure = (title, rows, words, what) => asking(el('h2', {}, title), el('div', { class: 'group' }, ...rows.map(([one, note]) => row(one, note))), el('div', { class: 'end' }, said(), doing(words, () => act(what, done)()), closer('Cancel')))
@@ -597,7 +598,7 @@ async function show() {
   if (me.state === 'half') return half(me)
   if (me.state === 'broken') { wrong = me.why; return door('Tiptop', '', button('Try again', show, 'main')) }
   const ways = el('div', { class: 'ways' }, ...me.ways.map(provider => through(provider, () => leave(provider))))
-  if (invitation()) return door('Join Tiptop', 'Sign in with the address this link is for.' + (me.ways.includes('apple') ? ' With Apple, share your email.' : ''), ways,
+  if (invitation()) return door('Join the Tiptop team', 'Sign in with the address this link is for.' + (me.ways.includes('apple') ? ' With Apple, share your email.' : ''), ways,
     el('p', { class: 'soft small' }, 'For people who help run Tiptop we keep their name, email address and role, and for 90 days a list of when they signed in and what they changed.'))
   door('Tiptop', '', button('Use a passkey', async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'main'),
     el('p', { class: 'soft small or' }, 'Or continue with'), ways)

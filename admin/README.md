@@ -19,7 +19,7 @@ Neither Google nor Apple gets or gives a secret: the browser brings us their sig
 Only a super admin sees or changes it, and each change needs a fresh passkey for exactly that change (`src/team.rs`).
 
 - **An invitation** is for one address, once, for seven days. The link holds a random text of which we keep the hash. Whoever comes needs the link and has to be told by Google or Apple to own the address. Google does that only for Gmail and for a company's own accounts, so any other address works with Apple alone, and not with Apple's hidden ones.
-- **Not done in seven days, gone:** until somebody has set up a second step, their Google or Apple login alone is enough. So whoever came with an invitation but never set one up goes when it ends.
+- **Not done in seven days, gone:** until somebody has set up a second step, their Google or Apple login alone is enough. So whoever came with an invitation but never set one up goes when it ends. The program from before there was a team doesn't do that: before going back to it, remove whoever isn't set up yet.
 - **A super admin has a passkey first.** After a new role people sign in again.
 - **Nobody changes or removes themselves,** so one super admin always stays. With one who goes, or gets another role, the invitations they sent go too.
 - **The log** says who did what, for 90 days. The page can't change it.

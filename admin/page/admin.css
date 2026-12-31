@@ -102,6 +102,8 @@ a.row:hover b,button.row:hover b{color:var(--accent)}
 .dot.bad::before{background:var(--accent)}
 .chev{color:var(--soft);width:16px;height:16px}
 .role{white-space:nowrap}
+.person b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.narrow{display:none}
 
 /* The team */
 table{width:100%;border-collapse:collapse}
@@ -160,7 +162,8 @@ dialog::backdrop{background:color-mix(in srgb,var(--base) 70%,transparent);anima
 .ask .dev{margin-bottom:16px}
 .ask label{width:100%}
 .ask h2,.ask>p{max-width:100%;overflow-wrap:anywhere}
-.ask .said{margin:0;font-size:13px}
+.ask .said{margin:0 0 8px;font-size:13px}
+.end .small{color:var(--soft);margin-bottom:4px}
 .ask .said:empty{display:none}
 .n{width:24px;height:24px;border-radius:50%;background:var(--fill);display:grid;place-items:center;font-size:13px;font-weight:600;flex:none}
 .menu{padding:16px 20px;align-self:end;margin-bottom:16px;width:calc(100vw - 32px)}
@@ -233,6 +236,7 @@ code{font:500 15px/1.6 ui-monospace,Menlo,monospace;user-select:all;overflow-wra
   .shelf .place{height:92px;margin-bottom:16px}
   .shelf .dev{zoom:.54}
   .wide{display:none}
+  .narrow{display:inline}
   .test{flex-wrap:wrap;gap:8px}
   .test>div:first-of-type{width:100%}
   .codes{grid-template-columns:auto}

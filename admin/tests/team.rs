@@ -493,3 +493,22 @@ async fn the_link_isnt_in_the_file() {
     let has = |text: &str| file.windows(text.len()).any(|part| part == text.as_bytes());
     assert!(has(NEW) && !has(&link));
 }
+
+#[tokio::test]
+async fn a_first_address_that_was_removed_doesnt_come_back_by_the_settings() {
+    let site = Site::new().await;
+    let (mut sam, key) = sam(&site).await;
+    // Nobody has used this address yet. It comes by invitation, and with Apple.
+    let link = link(&mut sam, &key, SECOND, "viewer").await;
+    let mut eve = site.browser();
+    let to = eve
+        .come_with(&link, "apple", "a-2", SECOND, Value::Null)
+        .await;
+    assert_eq!(to, "/");
+    eve.make_passkey().await;
+    let id = person(&mut sam, SECOND).await["id"].clone();
+    let out = json!({ "what": "removeMember", "id": id });
+    assert_eq!(sam.act(&key, out).await.0, 200);
+    let to = site.browser().first_step("google", "2", SECOND).await;
+    assert_eq!(to, "/?no");
+}

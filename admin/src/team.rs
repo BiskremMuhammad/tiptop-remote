@@ -147,8 +147,17 @@ pub fn set_role(db: &Transaction, by: &User, id: &str, role: Role) -> Result<()>
     note(db, by, "roleGiven", role.name(), &user.email)
 }
 
-pub fn remove(db: &Transaction, by: &User, id: &str) -> Result<()> {
+/// $first are the addresses of the first super admins.
+pub fn remove(db: &Transaction, by: &User, id: &str, first: &[String]) -> Result<()> {
     let user = other(db, by, id)?;
+    // They may have come another way than by the settings. Then these must not bring them back.
+    let mailbox = mailbox(&user.email);
+    if first.contains(&mailbox) {
+        db.execute(
+            "INSERT OR IGNORE INTO claimed (mailbox) VALUES (?1)",
+            [mailbox],
+        )?;
+    }
     end(db, "maker = ?1", user.id)?;
     // Their sessions, passkeys and all else go along.
     db.execute("DELETE FROM users WHERE id = ?1", [user.id])?;
