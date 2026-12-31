@@ -389,6 +389,9 @@ struct SessionView: View {
     @State private var isFromBar = false
     /// Its own buttons come and go with the bar.
     @State private var window: NSWindow?
+    @State private var isKey = false
+    /// Then the top belongs to our bar. A question, another window or another app gives it back to the Mac.
+    private var ownsTop: Bool { isFull && isKey && isThere && !isCovered }
     /// The bar lies over the picture, when it is there at all.
     private var isOver: Bool { isFull || isSmall }
     private var hasBar: Bool { !isOver || showsBar || controls.isOpen }
@@ -431,30 +434,37 @@ struct SessionView: View {
         .onChange(of: [showsBar, controls.isOpen]) { if !controls.isOpen { isFromBar = showsBar } }
         .onChange(of: hidesButtons) { showButtons(!hidesButtons) }
         .onChange(of: window) { showButtons(!hidesButtons) }
+        .onChange(of: ownsTop, initial: true) { MenuBar.keepAway(ownsTop, in: window) }
         // First the picture, then the bar.
         .onChange(of: controls.isAtTop) { if $1 { change { $0.pictureIsAtTop() } } }
         // Out of the window, or to its own buttons, nothing is heard of the mouse.
         .task(id: isOver && showsBar && !controls.isOpen) {
             while isOver, showsBar, !controls.isOpen, !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(TopBar.every))
-                if !Task.isCancelled, let window { change { $0.look(mouse: NSEvent.mouseLocation, window: window.frame, isOpen: controls.isOpen) } }
+                if !Task.isCancelled, let window { change { $0.look(mouse: NSEvent.mouseLocation, window: isFull ? window.screen?.frame ?? window.frame : window.frame, isOpen: controls.isOpen) } }
             }
         }
         .onChange(of: isCovered) { if isCovered { controls.close(); controls.closeList() } }
         // The computer is gone, so there is nobody to send them to.
-        .onDisappear { chooser?.cancel(nil); showButtons(true) }
+        .onDisappear { chooser?.cancel(nil); showButtons(true); MenuBar.keepAway(false, in: window) }
         .animation(.easeOut(duration: 0.2), value: session.files.isDropping).animation(.easeOut(duration: 0.25), value: session.files.isQuiet)
         .onContinuousHover { phase in
-            guard isOver, case .active(let point) = phase else { return change { $0.left() } }
-            change { $0.moved(to: point.y, isFull: isFull, isAtTop: controls.isAtTop, isOpen: controls.isOpen) }
+            var y: CGFloat?
+            if case .active(let point) = phase { y = point.y }
+            // Beside the camera of a MacBook the mouse goes higher than the window.
+            else if isFull, let window, NSEvent.mouseLocation.y >= window.frame.maxY { y = 0 }
+            guard isOver, let y else { return change { $0.left() } }
+            change { $0.moved(to: y, isFull: isFull, isAtTop: controls.isAtTop, isOpen: controls.isOpen) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = true; edge = TopBar() } }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = false } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = false; MenuBar.keepAway(false, in: window) } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { if $0.object as? NSWindow === session.screen.window { isKey = true } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { if $0.object as? NSWindow === session.screen.window { isKey = false } }
         .onAppear {
             session.screen.files = session.files
             controls.shortcuts = shortcuts
-            // Only these two, or the screen would keep its own session.
-            session.screen.entered = { [window = $window, isFull = $isFull] in window.wrappedValue = $0; isFull.wrappedValue = $0.styleMask.contains(.fullScreen) }
+            // Only these, or the screen would keep its own session.
+            session.screen.entered = { [window = $window, isFull = $isFull, isKey = $isKey] in window.wrappedValue = $0; isFull.wrappedValue = $0.styleMask.contains(.fullScreen); isKey.wrappedValue = $0.isKeyWindow }
         }
         .ignoresSafeArea()
     }
@@ -513,5 +523,24 @@ struct SessionView: View {
             .buttonStyle(QuietButton()).padding(.trailing, 10)
         }
         .frame(height: 40).background { Theme.base.gesture(TapGesture().onEnded { controls.closeAll() }, including: controls.isOpen || controls.isListing ? .all : .none) }
+    }
+}
+
+/// In full screen the Mac's menu bar slides down over our bar, together with the window's title. So both stay away while a computer has the whole screen.
+/// Changing apps, Mission Control and quitting by force work as always.
+@MainActor private enum MenuBar {
+    private static var isAway = false
+    private static var ends: Any?
+    static func keepAway(_ away: Bool, in window: NSWindow?) {
+        guard away != isAway, let window, window.styleMask.contains(.fullScreen) else { return }
+        isAway = away
+        // The menu bar can only be hidden with the Dock. Other combinations are an exception.
+        NSApp.presentationOptions = away ? [.fullScreen, .hideMenuBar, .hideDock] : [.fullScreen, .autoHideMenuBar, .autoHideDock]
+        // Also long after the computer was left.
+        if ends == nil {
+            ends = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { isAway = false; NSApp.presentationOptions = [] }
+            }
+        }
     }
 }

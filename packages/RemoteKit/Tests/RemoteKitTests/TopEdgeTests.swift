@@ -83,5 +83,9 @@ struct TopEdgeTests {
         var full = shown(isFull: true)
         full.look(mouse: CGPoint(x: 700, y: 900), window: CGRect(x: 0, y: 0, width: 1440, height: 900), isOpen: false)
         #expect(full.isShown, "At the very top of the screen")
+        for y in [0.0, 1, 20, 40, 0] { full.moved(to: y, isFull: true, isAtTop: true, isOpen: false); #expect(full.isShown, "It stays under a mouse that rests on it") }
+        full.left()
+        full.look(mouse: CGPoint(x: 700, y: 932), window: CGRect(x: 0, y: 0, width: 1440, height: 932), isOpen: false)
+        #expect(full.isShown, "Beside the camera, above the window: the whole screen counts")
     }
 }
