@@ -227,12 +227,13 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         if (view?.keepsPresses == true) Box(Modifier.fillMaxSize().closes { view?.closeList() })
         val isPhone = LocalConfiguration.current.smallestScreenWidthDp < 600
         val under = if (isTyping || isUp) (maxHeight.value - free.bottom / LocalDensity.current.density).coerceAtLeast(low) + 12 else if (isPhone) low + 12 else maxOf(28f, low + 12)
-        Box(
-            Modifier.fillMaxSize().padding(top = if (!onSide && !isSmall) BAR.dp else 0.dp).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-                .padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = under.dp),
-            Alignment.BottomCenter,
-        ) {
-            if (isInFront) androidx.compose.animation.AnimatedVisibility(list, enter = fadeIn(tween(250)) + slideInVertically(tween(250)) { rise }, exit = fadeOut(tween(250))) {
+        // What fades is as large as the screen, or the shadow would be cut off at the panel's edge meanwhile.
+        if (isInFront) androidx.compose.animation.AnimatedVisibility(list, Modifier.fillMaxSize(), enter = fadeIn(tween(250)) + slideInVertically(tween(250)) { rise }, exit = fadeOut(tween(250))) {
+            Box(
+                Modifier.fillMaxSize().padding(top = if (!onSide && !isSmall) BAR.dp else 0.dp).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                    .padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = under.dp),
+                Alignment.BottomCenter,
+            ) {
                 ShortcutList(displays, session.displays.going, session.pictures, hasTouch, isMouse, session.files.isFree, lit, isPhone, { view?.pick(it) }) { view?.closeList() }
             }
         }
