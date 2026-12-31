@@ -92,7 +92,10 @@ jobs:
       - name: Build the Mac app, unsigned
         run: |
           cd apps/mac && xcodegen generate
-          xcodebuild -project Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" CODE_SIGNING_ALLOWED=NO -quiet build
+          xcodebuild -project Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath "$RUNNER_TEMP/mac" CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: It starts, as release.yml looks before a version goes out
+        timeout-minutes: 3
+        run: .github/release/starts.sh "$RUNNER_TEMP/mac/Build/Products/Release/Tiptop Remote.app"
       - name: Build the iPhone and iPad app, unsigned
         run: |
           cd apps/ios && xcodegen generate

@@ -135,6 +135,11 @@ jobs:
             echo "$app-sum=$(shasum -a 256 "out/$app.zip" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
             echo "$app=$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")" | tee -a "$GITHUB_OUTPUT"
           done
+      - name: The finished Mac app starts
+        timeout-minutes: 3
+        run: |
+          .github/release/starts.sh out/mac.zip
+          [ "$(shasum -a 256 out/mac.zip | cut -d ' ' -f 1)" = "${{ steps.is.outputs.mac-sum }}" ]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: mac, path: out/mac.zip, if-no-files-found: error, retention-days: 14 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
