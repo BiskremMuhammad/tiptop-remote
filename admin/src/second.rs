@@ -597,7 +597,7 @@ fn remember(db: &Transaction, mut passkey: Passkey, result: &AuthenticationResul
 fn authenticator(secret: &[u8; 20], email: &str) -> Result<Totp> {
     let made = Builder::new()
         .with_secret(*secret)
-        .with_issuer(Some("Tiptop Admin"))
+        .with_issuer(Some("Tiptop Dashboard"))
         .with_account_name(email)
         .build();
     made.map_err(|_| Fail::BROKEN)

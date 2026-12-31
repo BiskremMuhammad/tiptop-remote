@@ -15,6 +15,7 @@ use std::{
 };
 
 /// GitHub answers 60 questions an hour without a login, and the whole machine shares them. A look asks it two, so 24 at most.
+/// After a new release it asks once more what went where: three questions, and up to eleven when the page has just started.
 const LOOK_AGAIN: Duration = Duration::from_secs(5 * 60);
 const LARGEST_ANSWER: u64 = 4 * 1024 * 1024;
 const REPO: &str = "BiskremMuhammad/tiptop-remote";
@@ -27,6 +28,12 @@ pub struct Places {
     pub testers: String,
     pub new: String,
     pub runs: String,
+    /// The runs that shipped, the newest first.
+    pub releases: String,
+    /// What a run or a commit is asked at, with its number behind it.
+    pub run: String,
+    pub commit: String,
+    pub text: String,
     pub signer: String,
     pub server: String,
     pub website: String,
@@ -40,6 +47,12 @@ impl Default for Places {
             testers: "https://updates.tiptop.biskremer.com/early.xml".into(),
             new: format!("https://raw.githubusercontent.com/{REPO}/main/WHATS_NEW.md"),
             runs: format!("{github}/tiptop-remote/actions/runs?per_page=50"),
+            releases: format!(
+                "{github}/tiptop-remote/actions/workflows/release.yml/runs?branch=main&event=push&status=completed&per_page=4"
+            ),
+            run: format!("{github}/tiptop-remote/actions/runs"),
+            commit: format!("{github}/tiptop-remote/commits?per_page=1&sha="),
+            text: format!("https://raw.githubusercontent.com/{REPO}"),
             signer: format!("{github}/tiptop-updates/issues/1"),
             server: "https://api.tiptop.biskremer.com/v1/health".into(),
             website: "https://tiptop.biskremer.com/".into(),
@@ -55,6 +68,8 @@ struct Seen {
     missing: Vec<&'static str>,
     everybody: Option<Version>,
     testers: Option<Version>,
+    /// What our own release handed to the stores' testers. None in it: none of the last ones.
+    stores: Option<Stores>,
     new: Vec<News>,
     runs: Vec<Run>,
     signer: Option<Signer>,
@@ -66,6 +81,21 @@ struct Seen {
 struct Version {
     name: String,
     build: u32,
+}
+
+#[derive(Clone, Default, Serialize)]
+struct Stores {
+    iphone: Option<Sent>,
+    android: Option<Sent>,
+}
+
+/// One version that a release run handed to a store for the testers.
+#[derive(Clone, Serialize)]
+struct Sent {
+    /// As in WHATS_NEW.md, so a second one of the same day is "1.26.1231 (2)".
+    version: String,
+    build: u32,
+    at: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -111,7 +141,12 @@ pub struct Board {
     seen: Mutex<Seen>,
     /// When the last look began.
     began: Mutex<Option<Instant>>,
+    /// The newest finished release run that "stores" already knows.
+    known: Mutex<Option<Finished>>,
 }
+
+/// A finished run: its number, and when it ended. Started again, it ends again.
+type Finished = (u64, String);
 
 fn open<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
     one.lock().unwrap_or_else(PoisonError::into_inner)
@@ -131,6 +166,7 @@ impl Board {
             http,
             seen: Mutex::default(),
             began: Mutex::default(),
+            known: Mutex::default(),
         }
     }
 
@@ -145,6 +181,11 @@ impl Board {
     }
 
     async fn get(&self, address: &str) -> Result<String, String> {
+        Ok(self.get_all(address).await?.0)
+    }
+
+    /// The answer, and the header that says where more of it is.
+    async fn get_all(&self, address: &str) -> Result<(String, String), String> {
         let (http, address) = (self.http.clone(), address.to_owned());
         let get = move || {
             let mut answer = http
@@ -154,8 +195,12 @@ impl Board {
             if answer.status() != 200 {
                 return Err(format!("status {}", answer.status()));
             }
+            let link = answer.headers().get("link");
+            let link = link.and_then(|link| link.to_str().ok()).unwrap_or_default();
+            let link = link.to_owned();
             let body = answer.body_mut().with_config().limit(LARGEST_ANSWER);
-            body.read_to_string().map_err(|error| error.to_string())
+            let text = body.read_to_string().map_err(|error| error.to_string())?;
+            Ok((text, link))
         };
         tokio::task::spawn_blocking(get)
             .await
@@ -175,6 +220,38 @@ impl Board {
                 tracing::warn!(what, error, "can't look");
                 what
             })
+    }
+
+    /// What went to the stores' testers, by the jobs of the last release runs. A job that ended well has sent it.
+    async fn stores(&self) -> Result<Stores, String> {
+        let bad = || "not as expected".to_owned();
+        let places = &self.places;
+        let list = self.get(&places.releases).await?;
+        let mut stores = Stores::default();
+        for (id, commit) in releases(&list).ok_or_else(bad)? {
+            let jobs = format!("{}/{id}/jobs?per_page=100", places.run);
+            let (iphone, android) = sent(&self.get(&jobs).await?).ok_or_else(bad)?;
+            let is_new = (iphone.is_some() && stores.iphone.is_none())
+                || (android.is_some() && stores.android.is_none());
+            if is_new {
+                let text = format!("{}/{commit}/WHATS_NEW.md", places.text);
+                let version = news(&self.get(&text).await?).ok_or_else(bad)?;
+                // The build number is the number of commits, so with one on each page it is the last page.
+                let commits = format!("{}{commit}", places.commit);
+                let build = last_page(&self.get_all(&commits).await?.1).ok_or_else(bad)?;
+                let one = |at| Sent {
+                    version: version[0].version.clone(),
+                    build,
+                    at,
+                };
+                stores.iphone = stores.iphone.or(iphone.map(one));
+                stores.android = stores.android.or(android.map(one));
+            }
+            if stores.iphone.is_some() && stores.android.is_some() {
+                break;
+            }
+        }
+        Ok(stores)
     }
 
     async fn look(&self) {
@@ -198,8 +275,28 @@ impl Board {
             server,
             self.get(&places.website),
         );
+        // Only when a release has ended since, and as long as nothing is known.
+        let ended = runs.as_ref().ok().and_then(|runs| ended(runs));
+        let is_known = {
+            let (seen, known) = (open(&self.seen), open(&self.known));
+            seen.stores.is_some() && (ended.is_none() || ended == *known)
+        };
+        let stores = if is_known {
+            None
+        } else {
+            Some(self.stores().await.map_err(|error| {
+                tracing::warn!(what = "stores", error, "can't look");
+                "stores"
+            }))
+        };
         let mut seen = open(&self.seen);
         let mut missing = vec![];
+        if let Some(stores) = stores {
+            if stores.is_ok() {
+                *open(&self.known) = ended;
+            }
+            keep(&mut seen.stores, stores.map(Some), &mut missing);
+        }
         keep(&mut seen.everybody, everybody.map(Some), &mut missing);
         keep(&mut seen.testers, testers.map(Some), &mut missing);
         keep(&mut seen.new, new, &mut missing);
@@ -330,6 +427,50 @@ fn runs(text: &str) -> Option<Vec<Run>> {
     Some(ours.collect())
 }
 
+fn ended(runs: &[Run]) -> Option<Finished> {
+    let is_ended = |run: &&Run| run.kind == "Release" && run.merged && run.status == "completed";
+    let run = runs.iter().find(is_ended)?;
+    Some((run.id, run.end.clone()))
+}
+
+/// The numbers and commits of our own release runs.
+fn releases(text: &str) -> Option<Vec<(u64, String)>> {
+    let page: Value = serde_json::from_str(text).ok()?;
+    let runs = page["workflow_runs"].as_array()?;
+    let ours = runs.iter().filter_map(|run| {
+        let commit = run["head_sha"].as_str()?;
+        let is_ours = run["head_repository"]["full_name"] == REPO
+            && commit.len() == 40
+            && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
+        is_ours.then_some((run["id"].as_u64()?, commit.to_owned()))
+    });
+    Some(ours.take(4).collect())
+}
+
+/// When a run's jobs handed the app to TestFlight and to Google's internal test. GitHub has few Macs, so the first job has two more tries.
+fn sent(text: &str) -> Option<(Option<String>, Option<String>)> {
+    let page: Value = serde_json::from_str(text).ok()?;
+    let jobs = page["jobs"].as_array()?;
+    let when = |names: &[&str]| {
+        let job = jobs.iter().find(|job| {
+            job["conclusion"] == "success" && names.iter().any(|name| job["name"] == *name)
+        })?;
+        Some(short(job["completed_at"].as_str()?, 30))
+    };
+    Some((
+        when(&["testflight", "testflight-2", "testflight-3"]),
+        when(&["google-play"]),
+    ))
+}
+
+/// The number of the last page: `<https://…&page=1723>; rel="last"`.
+fn last_page(link: &str) -> Option<u32> {
+    let last = link.split(',').find(|one| one.contains("rel=\"last\""))?;
+    let (_, number) = last.split_once("&page=")?;
+    let end = number.find(|sign: char| !sign.is_ascii_digit())?;
+    number[..end].parse().ok()
+}
+
 /// The signer's sign of life. Which stop it is stays with the signer: the page needs only whether there is one.
 fn signer(text: &str) -> Option<Signer> {
     #[derive(Deserialize)]
@@ -389,6 +530,32 @@ mod tests {
         assert!(all[0].version.starts_with("1."));
         assert!(all[0].groups.iter().all(|group| !group.points.is_empty()));
         assert_eq!(news("Not found"), None);
+    }
+
+    #[test]
+    fn a_release_says_what_went_where() {
+        let job = |name: &str, conclusion: &str| json!({ "name": name, "conclusion": conclusion, "completed_at": name });
+        let says = |jobs: Vec<Value>| sent(&json!({ "jobs": jobs }).to_string()).unwrap();
+        // The first Mac never came, and Google said no.
+        let jobs = vec![
+            job("testflight", "cancelled"),
+            job("google-play", "failure"),
+            job("testflight-2", "success"),
+        ];
+        assert_eq!(says(jobs), (Some("testflight-2".into()), None));
+        assert_eq!(says(vec![job("google-play-2", "success")]), (None, None));
+
+        let run = |from: &str, commit: &str| json!({ "id": 1, "head_sha": commit, "head_repository": { "full_name": from } });
+        let sha = "a".repeat(40);
+        let list = json!({ "workflow_runs": [run("stranger/tiptop-remote", &sha), run(REPO, "../x"), run(REPO, &sha)] });
+        assert_eq!(releases(&list.to_string()), Some(vec![(1, sha)]));
+    }
+
+    #[test]
+    fn the_last_page_is_the_number_of_commits() {
+        let link = r#"<https://api.github.com/repositories/1/commits?per_page=1&sha=ab&page=2>; rel="next", <https://api.github.com/repositories/1/commits?per_page=1&sha=ab&page=1723>; rel="last""#;
+        assert_eq!(last_page(link), Some(1723));
+        assert_eq!(last_page(""), None);
     }
 
     #[test]

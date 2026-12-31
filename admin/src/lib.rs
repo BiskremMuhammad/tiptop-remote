@@ -72,7 +72,7 @@ pub fn router(config: Config) -> Result<Router, String> {
     // Exactly our name and our address: no neighbour, no other port.
     let origin = Url::parse(&config.origin()).map_err(|error| error.to_string())?;
     let passkeys = WebauthnBuilder::new(&config.host, &origin)
-        .and_then(|one| one.rp_name("Tiptop Admin").timeout(ASKED).build());
+        .and_then(|one| one.rp_name("Tiptop Dashboard").timeout(ASKED).build());
     let app = Arc::new(App {
         board: board::Board::new(config.places.clone()),
         passkeys: passkeys.map_err(|error| error.to_string())?,
@@ -93,7 +93,20 @@ pub fn router(config: Config) -> Result<Router, String> {
     let file = |kind: &'static str, bytes: &'static [u8]| {
         get(async move || ([(CONTENT_TYPE, kind)], bytes))
     };
-    let router = Router::new()
+    // The same pictures lie in the public repository.
+    macro_rules! pictures {
+        ($($name:literal)*) => {
+            Router::new()$(.route(
+                concat!("/img/", $name, ".webp"),
+                file("image/webp", include_bytes!(concat!("../page/img/", $name, ".webp"))),
+            ))*
+        };
+    }
+    let pictures = pictures!(
+        "logo-light" "logo-dark" "logo-small-light" "logo-small-dark"
+        "mac" "iphone" "android" "windows" "website" "server" "signer"
+    );
+    let router = pictures
         .route(
             "/",
             file(
@@ -106,6 +119,13 @@ pub fn router(config: Config) -> Result<Router, String> {
             file(
                 "text/css; charset=utf-8",
                 include_bytes!("../page/admin.css"),
+            ),
+        )
+        .route(
+            "/look.js",
+            file(
+                "text/javascript; charset=utf-8",
+                include_bytes!("../page/look.js"),
             ),
         )
         .route(
@@ -164,14 +184,20 @@ const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; i
 
 /// Every request passes here first.
 async fn front_door(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    let is_picture = request.uri().path().starts_with("/img/");
     let mut answer = match may_enter(&app, &request) {
         Ok(()) => next.run(request).await,
         Err(fail) => axum::response::IntoResponse::into_response(fail),
     };
+    // Nobody on the way keeps anything or puts something into it. Only the browser itself keeps the pictures, so they don't come again with each look.
+    let keeps = if is_picture && answer.status().is_success() {
+        "private, max-age=3600, no-transform"
+    } else {
+        "no-store, no-transform"
+    };
     let own = |name| HeaderName::from_static(name);
     for (name, value) in [
-        // Nobody on the way keeps it or puts something into it.
-        (CACHE_CONTROL, "no-store, no-transform"),
+        (CACHE_CONTROL, keeps),
         (own("x-robots-tag"), "noindex, nofollow"),
         (CONTENT_SECURITY_POLICY, POLICY),
         (X_CONTENT_TYPE_OPTIONS, "nosniff"),
