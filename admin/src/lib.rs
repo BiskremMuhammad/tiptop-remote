@@ -3,6 +3,7 @@
 mod board;
 mod config;
 mod fail;
+mod insights;
 mod limits;
 mod login;
 mod second;
@@ -45,6 +46,7 @@ const ASKED: Duration = Duration::from_secs(120);
 struct App {
     board: board::Board,
     website: testers::Website,
+    said: std::sync::Mutex<insights::Said>,
     config: Config,
     store: Store,
     checkers: Vec<token::Checker>,
@@ -79,6 +81,7 @@ pub fn router(config: Config) -> Result<Router, String> {
     let app = Arc::new(App {
         board: board::Board::new(config.places.clone()),
         website: testers::Website::default(),
+        said: Default::default(),
         passkeys: passkeys.map_err(|error| error.to_string())?,
         asked: secret::Waiting::new(ASKED),
         new_codes: secret::Waiting::new(config.step_lives),
@@ -94,6 +97,9 @@ pub fn router(config: Config) -> Result<Router, String> {
         store,
         config,
     });
+    if app.config.looks {
+        insights::start(&app);
+    }
     let file = |kind: &'static str, bytes: &'static [u8]| {
         get(async move || ([(CONTENT_TYPE, kind)], bytes))
     };
@@ -147,6 +153,20 @@ pub fn router(config: Config) -> Result<Router, String> {
             ),
         )
         .route(
+            "/insights.js",
+            file(
+                "text/javascript; charset=utf-8",
+                include_bytes!("../page/insights.js"),
+            ),
+        )
+        .route(
+            "/insights.css",
+            file(
+                "text/css; charset=utf-8",
+                include_bytes!("../page/insights.css"),
+            ),
+        )
+        .route(
             "/icon.svg",
             file(
                 "image/svg+xml",
@@ -169,6 +189,7 @@ pub fn router(config: Config) -> Result<Router, String> {
         .route("/api/team", get(team::team))
         .route("/api/testers", get(testers::testers))
         .route("/testers.json", get(testers::list))
+        .route("/api/insights", get(insights::insights))
         .route("/api/start", post(login::start))
         .route("/api/out", post(login::out))
         .route("/api/out/everywhere", post(second::out_everywhere))

@@ -254,7 +254,7 @@ function stage(at, now, choose) {
     side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote))]
 }
 
-const PAGES = { home: 'Home', releases: 'Releases', testers: 'Testers', team: 'Team', server: 'Server', you: 'Your sign-in' }
+const PAGES = { home: 'Home', releases: 'Releases', testers: 'Testers', insights: 'Insights', team: 'Team', server: 'Server', you: 'Your sign-in' }
 /** The pages with data of their own, which the server gives at /api/<name>, and who sees them. It asks once, when the page comes up. */
 const DATA = { testers: ['super', 'admin'], team: ['super'] }
 const maySee = name => !DATA[name] || DATA[name].includes(who?.role)
@@ -309,6 +309,7 @@ const DRAW = {
     news && el('section', { class: 'group news' }, el('h2', {}, 'What’s new in ' + plain(news.version)),
       el('div', { class: 'cols' }, ...news.groups.map(group => el('div', {}, el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point))))))) ]
   },
+  insights: () => drawInsights(),
   team() {
     if (!own) return noAnswer()
     const invite = el('button', { type: 'button', class: 'main' }, 'Invite')
@@ -516,7 +517,7 @@ const wanted = () => { const [name, id] = location.hash.replace(/^#\/?/, '').spl
 /** Which page stands there, or null while the door does. Who looks, what it was drawn from, what the server last said and why it says nothing. `own` is the page's own data. */
 let shown = null, who = null, own = null, drawn = '', board = null, silence = ''
 /** What a page shows that doesn't show the board. */
-const OWN = { you: () => who, ...Object.fromEntries(Object.keys(DATA).map(name => [name, () => [own, silence]])) }
+const OWN = { insights: () => [numbers, silence], you: () => who, ...Object.fromEntries(Object.keys(DATA).map(name => [name, () => [own, silence]])) }
 
 function frame() {
   const tabs = Object.entries(PAGES).filter(([name]) => name !== 'you' && maySee(name))
@@ -547,6 +548,7 @@ function inside(me) {
 const SOURCES = { everybody: 'Mac versions', testers: 'Mac versions', stores: 'iPhone and Android testers', new: 'What’s new', runs: 'Tests', signer: 'Signer' }
 /** When it last looked, and what gave no answer then. */
 function looked() {
+  if (shown === 'insights') return lookedInsights()
   if (OWN[shown] || !board?.at) return ''
   const missing = [...new Set(board.missing.map(name => SOURCES[name]))]
   const says = board.missing.length === Object.keys(SOURCES).length ? 'Nothing answered.' : missing.length ? 'No answer: ' + missing.join(', ') + '.' : ''
@@ -582,7 +584,8 @@ async function look() {
   if (!shown) return
   if (!document.hidden) {
     try {
-      board = await ask('board')
+      if (shown === 'insights') await askInsights()
+      else board = await ask('board')
       silence = ''
     } catch (error) {
       if (error.message === 'out' && shown) return show()
@@ -591,7 +594,7 @@ async function look() {
     draw()
   }
   clearTimeout(next)
-  next = setTimeout(look, board?.at ? 30000 : 2000)
+  next = setTimeout(look, (shown === 'insights' ? numbers?.github.at : board?.at) ? 30000 : 2000)
 }
 // Also at the front door, where somebody may paste the link from an invitation.
 addEventListener('hashchange', () => { if (shown || main.querySelector('.logo')) show().then(() => scrollTo(0, 0)) })
