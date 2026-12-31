@@ -27,7 +27,7 @@ sealed partial class SessionView
     {
         if (!shows) { HideList(fades: true); return; }
         if (list != null) return;
-        if (!IsHitTestVisible || Ui.InFront != null || session.IsOver) { session.CloseList(); return; }
+        if (!TakesShortcuts) { session.CloseList(); return; }
         // First, so that no click gets there in between.
         session.HasList = true;
         // One may have come in between.
@@ -37,7 +37,7 @@ sealed partial class SessionView
         ForgetButtons();
         ForgetFingers();
         DropFading();
-        var row = list = new(session, window.IsFull, Can, () => list?.Fade(), ByKey);
+        var row = list = new(session, window.IsFull, Can, () => list?.Fade(), ByKey, ByNumber);
         row.Gone += () => { if (row == list) HideList(); else if (row == fading) DropFading(); };
         PlaceList();
         Children.Add(row);
@@ -72,20 +72,22 @@ sealed partial class SessionView
         ShowPictures();
     }
 
-    bool Can(char key) => key switch { >= '1' and <= '9' => HasDisplay(key - '0'), 'D' => HasDisplays, 'S' => !session.Files.IsSending, 'G' => !session.Files.IsGetting, 'M' => HasTouch, 'F' or 'C' or 'L' => true, _ => false };
+    bool TakesShortcuts => IsHitTestVisible && Ui.InFront == null && !session.IsOver;
+
+    bool Can(char key) => key switch { 'D' => HasDisplays, 'S' => !session.Files.IsSending, 'G' => !session.Files.IsGetting, 'M' => HasTouch, 'F' or 'C' or 'L' => true, _ => false };
 
     /// Each does what its button does, and at once. One that has nothing to do now leaves everything as it is. The list stays until it has faded, and
     /// keeps what isn't ours away as long as the key is held.
     void ByKey(char key)
     {
-        if (!IsHitTestVisible || Ui.InFront != null || session.IsOver || !Can(key)) return;
+        if (key is >= '1' and <= '9') { ByNumber(key - '0'); return; }
+        if (!TakesShortcuts || !Can(key)) return;
         list?.Choose(key);
         // It closes the list and the tips itself, and no key gets there in between.
         if (key == 'C') { OpenControls(byKeyboard: true); return; }
         CloseTips(seen: true);
         switch (key)
         {
-            case >= '1' and <= '9': ShowDisplay(key - '0'); break;
             case 'D': NextDisplay(); break;
             case 'S': Choose(); break;
             case 'G': CloseControls(); session.Files.Get(); break;
@@ -98,6 +100,15 @@ sealed partial class SessionView
                 break;
             case 'L': session.Leave(); break;
         }
+    }
+
+    /// The keys end at 9. The pictures don't.
+    void ByNumber(int display)
+    {
+        if (!TakesShortcuts || !HasDisplay(display)) return;
+        list?.ChooseDisplay(display);
+        CloseTips(seen: true);
+        ShowDisplay(display);
     }
 
     /// Words hang below the round button.

@@ -220,6 +220,7 @@ static partial class Demo
                     case "lights": ShortcutRow.StaysLit = true; var code = value[0] switch { 'D' => (byte)0x20, 'G' => (byte)0x22, _ => (byte)0x03 }; await Strike(window, ((byte)value[0], code, true), ((byte)value[0], code, false)); break;
                     case "letgo": await Strike(window, Own(false)); Must(!Find<ShortcutRow>(window).Any(), "and goes"); ShortcutRow.StaysLit = false; break;
                     case "dimmed": await Dimmed(window, value); break;
+                    case "picks": await Picks(window, model, int.Parse(value)); break;
                     case "fingers": await Hands(window, model, value); break;
                     case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;
                     case "moving": await Moving(window, model, isSending: value == "there"); break;

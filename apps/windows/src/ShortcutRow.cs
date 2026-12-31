@@ -19,6 +19,7 @@ sealed partial class ShortcutRow : Grid
     readonly RemoteSession session;
     readonly Func<char, bool> can;
     readonly Action<char> pressed;
+    readonly Action<int> show;
     readonly Canvas all = new() { Margin = new Thickness(Ring) };
     readonly Border card, beside = new() { Background = Theme.Clear };
     readonly Grid place;
@@ -44,9 +45,9 @@ sealed partial class ShortcutRow : Grid
 #endif
 
     /// `can`: whether a key has something to do now. `close`: a press beside it.
-    public ShortcutRow(RemoteSession session, bool isFull, Func<char, bool> can, Action close, Action<char> pressed)
+    public ShortcutRow(RemoteSession session, bool isFull, Func<char, bool> can, Action close, Action<char> pressed, Action<int> show)
     {
-        (this.session, this.can, this.pressed) = (session, can, pressed);
+        (this.session, this.can, this.pressed, this.show) = (session, can, pressed, show);
         next = new('D', SmallButton.NextSign, "Switch display", Press);
         // Where it leads.
         Tile[] hands = [session.TouchIsMouse ? new('M', "\uE7C9", "Use touch", Press) : new('M', "\uE962", "Use mouse", Press)];
@@ -118,18 +119,23 @@ sealed partial class ShortcutRow : Grid
     }
 
     void Press(char key) { if (!IsGoing) pressed(key); }
+    void Press(int display) { if (!IsGoing) show(display); }
 
     /// This was chosen: it lights, and all of it goes. What opens something in front doesn't wait for the light.
-    public void Choose(char key)
+    public void Choose(char key) => Light(tiles.First(tile => tile.Key == key).Light, waits: key is not ('S' or 'C' or 'L'));
+    /// The same for a display, 1 is the first. There may be more than there are digits.
+    public void ChooseDisplay(int number) => Light(() => pictures.ElementAtOrDefault(number - 1)?.Light(), waits: true);
+
+    void Light(Action light, bool waits)
     {
         if (IsGoing) return;
         IsGoing = true;
-        if (key is >= '1' and <= '9') pictures.ElementAtOrDefault(key - '1')?.Light(); else tiles.First(tile => tile.Key == key).Light();
+        light();
         Refresh();
 #if DEMO
         if (StaysLit) return;
 #endif
-        if (key is 'S' or 'C' or 'L') Fade(); else After(0.15, Fade);
+        if (waits) After(0.15, Fade); else Fade();
     }
 
     /// Only in its place, and never any longer because of something that happens meanwhile.
@@ -301,7 +307,7 @@ sealed partial class ShortcutRow : Grid
         readonly Border cap;
         readonly TextBlock words;
 
-        public Picture(int number, Action<char> pressed)
+        public Picture(int number, Action<int> pressed)
         {
             this.number = number;
             (cap, words) = Cap($"{number}", Math.Clamp(Theme.TextScale, 1, 1.4));
@@ -309,7 +315,7 @@ sealed partial class ShortcutRow : Grid
             (cap.HorizontalAlignment, cap.VerticalAlignment) = (HorizontalAlignment.Left, VerticalAlignment.Bottom);
             ground.Fit(0);
             // Without round corners of its own: those would cut off the line.
-            Button = Ui.Bare(new Grid { Children = { ground, edge, line, cap } }, () => pressed((char)('0' + number)));
+            Button = Ui.Bare(new Grid { Children = { ground, edge, line, cap } }, () => pressed(number));
             (Button.HorizontalContentAlignment, Button.VerticalContentAlignment, Button.IsTabStop) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch, false);
             Ui.Sinks(Button);
             Hovers(Button, on => edge.BorderBrush = on ? Theme.Soft : Theme.Line);

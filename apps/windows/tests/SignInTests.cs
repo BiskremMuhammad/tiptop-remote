@@ -780,6 +780,12 @@ await Test("Displays: what is shown, waited for and said", () =>
     clock.Pass(20);
     Same(null, Words(seen));
 
+    // There may be more than there are digits.
+    var (twelve, _, ways) = Begun();
+    twelve.Listed(All([.. Enumerable.Range(1, 12).Select(id => (uint)id)]));
+    twelve.ChooseNumber(12);
+    Same("let go 12 12", $"{string.Join(' ', ways)} {twelve.Aim}");
+
     // Pressed again while it still changes, it goes one further, and after the last comes the first.
     asked.Clear();
     seen.Next();

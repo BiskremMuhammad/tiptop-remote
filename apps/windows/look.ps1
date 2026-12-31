@@ -193,6 +193,8 @@ foreach ($look in 'light', 'dark') {
     See "shortcuts-one-small-$look" @('--look', $look) "over small wait:700 press:Open open holds shot:shortcuts-one-small-$look lights:G shot:shortcuts-one-lit-$look letgo press:Leave wait:1500"
 }
 See 'shortcuts-three-small' @('--look', 'dark', '--touch') 'over desk:1,2,3 small wait:700 press:Open open holds wait:1500 shot:shortcuts-three-small letgo press:Leave wait:1500'
+# More than there are digits.
+See 'shortcuts-many' @('--look', 'light') 'desk:1,2,3,4,5,6,7,8,9,10,11,12 press:Open open holds wait:1500 shot:shortcuts-many picks:12 letgo press:Leave wait:1500'
 See 'shortcuts-off' @('--look', 'light') 'press:Open open moving:there holds dimmed:S,_Send_files shot:shortcuts-off letgo press:Leave wait:9000'
 # The small controls: chosen in Settings, one round button instead of the bar.
 foreach ($look in 'light', 'dark') { See "round-$look" @('--look', $look, '--touch') "press:Settings wait:900 press:Experience wait:700 press:Small_controls wait:500 shot:small-setting-$look press:Done wait:900 press:Open open round:$look" }

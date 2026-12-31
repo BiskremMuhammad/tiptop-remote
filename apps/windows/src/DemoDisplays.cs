@@ -16,6 +16,16 @@ static partial class Demo
         EngineTools.DemoDisplays(Numbers(parts[0]), parts.Length > 1 ? Numbers(parts[1]) : []);
     }
 
+    /// Presses the picture of this one in the list of shortcuts, which shows.
+    static async Task Picks(MainWindow window, AppModel model, int number)
+    {
+        var displays = model.Viewer.Session!.Displays;
+        var picture = Find<ButtonBase>(Find<ShortcutRow>(window).Single()).Single(button => NameOf(button) == DisplayShapes.Spoken(number));
+        var at = picture.TransformToVisual(window.Content).TransformPoint(new(picture.ActualWidth / 2, picture.ActualHeight / 2));
+        await Click(window, at.X, at.Y);
+        await Until(model.Viewer, () => displays.Shown == displays.List[number - 1].Id, "A press on its picture never brought it");
+    }
+
     /// In the bar and in Controls. Starts with all three, on the first, and ends with one.
     static async Task Displays(MainWindow window, AppModel model, string look)
     {
