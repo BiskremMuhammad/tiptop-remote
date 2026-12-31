@@ -17,7 +17,8 @@ use windows::Win32::{
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, GetKeyState, VK_CAPITAL, VK_LBUTTON, VK_RBUTTON,
+            GetAsyncKeyState, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
+            KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CAPITAL, VK_LBUTTON, VK_RBUTTON,
         },
         WindowsAndMessaging::*,
     },
@@ -47,6 +48,11 @@ const WINDOWS_KEYS: [u16; 2] = [0xE3, 0xE7];
 /// The Control that Windows presses along with AltGr. It has no usage, so this stands for it.
 const ALT_GR_CONTROL: (u32, u16) = (0x21D, u16::MAX);
 
+/// A key that no keyboard has and that does nothing.
+const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xFF);
+/// Marks it as pressed by us.
+const BY_US: usize = 0x5469_7074;
+
 struct Target {
     window: isize,
     /// Off while the app itself asks something: then every key is Windows' own.
@@ -67,8 +73,6 @@ struct Target {
     windows_key: Option<u16>,
     /// It was. Let go now, it says nothing there, or the Start menu would open.
     is_spent: bool,
-    /// While the tips show, which say to hold it: it does nothing here either, or the Start menu would open.
-    keeps_windows_key: bool,
     send: Box<dyn Fn(Pressed) + Send>,
 }
 
@@ -99,7 +103,6 @@ impl KeyboardHook {
             own: Own::new(),
             windows_key: None,
             is_spent: false,
-            keeps_windows_key: false,
             send: Box::new(send),
         });
         let (tell, started) = mpsc::channel();
@@ -151,16 +154,19 @@ impl KeyboardHook {
         target().as_mut().is_some_and(Target::take_zoom_key)
     }
 
-    /// Whether a Windows key is down that does nothing any more, neither here nor there.
-    pub fn has_idle_windows_key() -> bool {
-        target().as_ref().is_some_and(Target::has_idle_windows_key)
+    /// The wheel turned over the tips. Whether a Windows key is held. If so, letting it go opens no Start menu here.
+    pub fn turned() -> bool {
+        // Not while the target is taken: the hook hears of the key below too.
+        let (is_held, opens_start) = target().as_ref().map_or((false, false), Target::turned);
+        if opens_start {
+            unsafe { SendInput(&nothing(), size_of::<INPUT>() as i32) };
+        }
+        is_held
     }
 
-    /// Whether the Windows key does nothing here while keys are Windows' own. One that is down already stays what it is.
-    pub fn keep_windows_key(on: bool) {
-        if let Some(target) = &mut *target() {
-            target.keeps_windows_key = on;
-        }
+    /// Whether a Windows key is still down that isn't for the other computer.
+    pub fn has_idle_windows_key() -> bool {
+        target().as_ref().is_some_and(Target::has_idle_windows_key)
     }
 
     /// Since the last key that went to the other computer. Windows may not count those as use of this PC.
@@ -255,6 +261,21 @@ fn is_caps_lock_on() -> bool {
     state & 1 != 0
 }
 
+/// Windows opens Start only if no other key came while the Windows key was down.
+fn nothing() -> [INPUT; 2] {
+    [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP].map(|flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: NOTHING,
+                dwFlags: flags,
+                dwExtraInfo: BY_US,
+                ..Default::default()
+            },
+        },
+    })
+}
+
 /// A drag there needs to know at once what is held with it. Without the wheel, whose drag may be ours.
 fn is_dragging() -> bool {
     [VK_LBUTTON, VK_RBUTTON]
@@ -265,6 +286,9 @@ fn is_dragging() -> bool {
 unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let event = unsafe { *(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        if (event.vkCode, event.dwExtraInfo) == (NOTHING.0.into(), BY_US) {
+            return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+        }
         let front = unsafe { GetForegroundWindow() };
         let (code, extended) = (event.scanCode, event.flags.contains(LLKHF_EXTENDED));
         let down = !event.flags.contains(LLKHF_UP);
@@ -345,15 +369,6 @@ impl Target {
                 self.dropped.remove(&usage);
             }
             return usage != CAPS_LOCK;
-        }
-        if down
-            && self.keeps_windows_key
-            && !self.is_on
-            && WINDOWS_KEYS.contains(&usage)
-            && !self.windows.contains(&usage)
-        {
-            self.dropped.insert(usage);
-            return true;
         }
         if self.is_windows_own(usage, down) {
             return false;
@@ -494,7 +509,15 @@ impl Target {
     }
 
     fn has_idle_windows_key(&self) -> bool {
-        WINDOWS_KEYS.iter().any(|key| self.dropped.contains(key))
+        WINDOWS_KEYS
+            .iter()
+            .any(|key| self.windows.contains(key) || self.dropped.contains(key))
+    }
+
+    /// Whether a Windows key is held, and whether Windows knows of it.
+    fn turned(&self) -> (bool, bool) {
+        let is_known = WINDOWS_KEYS.iter().any(|key| self.windows.contains(key));
+        (self.has_idle_windows_key(), is_known)
     }
 
     /// A key that was held back is pressed there, or let go.
@@ -560,7 +583,6 @@ mod tests {
             own: Own::new(),
             windows_key: None,
             is_spent: false,
-            keeps_windows_key: false,
             send: Box::new(move |pressed| {
                 let _ = send.send(match pressed {
                     Pressed::Key(key) => Some((key.usage, key.down)),
@@ -763,30 +785,56 @@ mod tests {
     }
 
     #[test]
-    fn over_the_tips_a_windows_key_does_nothing_anywhere() {
+    fn over_the_tips_the_windows_key_is_windows_own_until_the_wheel_turns() {
+        const LEFT: (u32, bool) = (LEFT_WINDOWS, true);
+        const L: (u32, bool) = (0x26, false);
         let (mut target, sent) = listening();
+        let passes = |target: &mut Target, (code, extended): (u32, bool), down| {
+            !target.take(code, extended, down, false)
+        };
         target.switch(false);
         assert_eq!(sent.try_iter().count(), 1);
-        // Over any other panel it is Windows' own, also if the tips come meanwhile.
-        assert!(!target.take(LEFT_WINDOWS, true, true, false));
-        target.keeps_windows_key = true;
-        assert!(!target.take(LEFT_WINDOWS, true, true, false));
-        assert!(!target.has_idle_windows_key());
-        assert!(!target.take(LEFT_WINDOWS, true, false, false));
+        assert_eq!(target.turned(), (false, false), "without the key");
+        // Windows gets all of Win+L, and all of the key alone, which opens Start.
+        for keys in [&[LEFT, L][..], &[LEFT]] {
+            for key in keys {
+                assert!(passes(&mut target, *key, true));
+            }
+            for key in keys.iter().rev() {
+                assert!(passes(&mut target, *key, false));
+            }
+        }
+        assert_eq!(target.turned(), (false, false), "the key is up again");
 
-        assert!(target.take(LEFT_WINDOWS, true, true, false));
-        assert!(!target.take(A, false, true, false));
-        assert!(!target.take(A, false, false, false));
-        // The wheel closed them. Until the key is up, nothing changes for it.
-        target.keeps_windows_key = false;
+        // With the wheel, another key has to come before it goes up. It closes the tips.
+        assert!(passes(&mut target, LEFT, true));
+        assert_eq!(target.turned(), (true, true));
         target.switch(true);
-        assert!(target.take(LEFT_WINDOWS, true, true, false));
+        assert!(passes(&mut target, LEFT, true));
         assert!(target.has_idle_windows_key() && !target.take_zoom_key());
-        assert!(target.take(LEFT_WINDOWS, true, false, false));
+        assert!(passes(&mut target, LEFT, false));
         assert!(!target.has_idle_windows_key());
         assert_eq!(sent.try_iter().count(), 0);
-        assert!(target.take(LEFT_WINDOWS, true, true, false));
+        assert!(!passes(&mut target, LEFT, true));
         assert!(target.take_zoom_key());
+
+        // Down since before the tips: Windows never heard of it, so nothing opens.
+        target.switch(false);
+        assert_eq!(target.turned(), (true, false));
+        assert!(!passes(&mut target, LEFT, false));
+        assert_eq!(target.turned(), (false, false));
+    }
+
+    #[test]
+    fn the_key_that_keeps_start_closed_is_one_that_our_own_hook_leaves_alone() {
+        let keys = nothing().map(|event| unsafe { event.Anonymous.ki });
+        for key in keys {
+            assert_eq!((key.wVk, key.dwExtraInfo), (NOTHING, BY_US));
+        }
+        assert_eq!(
+            keys.map(|key| key.dwFlags),
+            [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP]
+        );
     }
 
     #[test]
@@ -863,7 +911,6 @@ mod tests {
             own: Own::new(),
             windows_key: None,
             is_spent: false,
-            keeps_windows_key: false,
             send: Box::new(move |pressed| {
                 if let Pressed::Key(key) = pressed {
                     let _ = send.send((key.usage, key.down, key.is_repeat, key.modifiers));

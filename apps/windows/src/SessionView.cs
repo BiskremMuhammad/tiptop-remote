@@ -235,7 +235,7 @@ sealed partial class SessionView : Grid
         tips.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
         {
             e.Handled = true;
-            if (!session.HasIdleWindowsKey) return;
+            if (tips == null || !session.TurnedOverTips()) return;
             hasIdleWheel = true;
             CloseTips(seen: true);
         }), true);
