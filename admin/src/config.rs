@@ -57,6 +57,10 @@ pub struct Config {
     pub step_lives: Duration,
     /// Where the public things are that the page shows.
     pub places: Places,
+    /// How long an answer about the testers' list counts.
+    pub list_lives: Duration,
+    /// Whether anybody may become a tester. Until the privacy page says that we keep their address, only the first super admins.
+    pub takes_testers: bool,
     /// Whether it looks by itself, every five minutes. Only the real one does.
     pub looks: bool,
     /// How long it waits before it asks a silent server once more.
@@ -74,6 +78,8 @@ impl Config {
             first: vec![],
             step_lives: Duration::from_secs(600),
             places: Places::default(),
+            list_lives: Duration::from_secs(30),
+            takes_testers: false,
             looks: false,
             try_again: Duration::from_secs(15),
             build: String::new(),

@@ -88,6 +88,7 @@ async fn world() -> (Places, Arc<AtomicU32>, Arc<AtomicU32>) {
         downloads: at("downloads"),
         server: at("server"),
         website: at("website"),
+        list: at("nothing"),
     };
     (places, count, released)
 }

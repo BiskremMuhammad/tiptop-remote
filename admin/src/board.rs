@@ -42,6 +42,8 @@ pub struct Places {
     pub downloads: String,
     pub server: String,
     pub website: String,
+    /// The hashes that decide which Macs get test versions.
+    pub list: String,
 }
 
 impl Default for Places {
@@ -66,6 +68,7 @@ impl Default for Places {
             downloads: format!("{github}/tiptop-remote/releases?per_page=30"),
             server: "https://api.tiptop.biskremer.com/v1/health".into(),
             website: "https://tiptop.biskremer.com/".into(),
+            list: "https://tiptop.biskremer.com/testers.json".into(),
         }
     }
 }
@@ -174,7 +177,11 @@ fn open<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Board {
     pub fn new(places: Places) -> Self {
         let http = ureq::Agent::config_builder()
-            .https_only(places.runs.starts_with("https://"))
+            .https_only(
+                [&places.runs, &places.list]
+                    .iter()
+                    .all(|one| one.starts_with("https://")),
+            )
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(10)))
             .user_agent("status-page")
@@ -202,6 +209,10 @@ impl Board {
 
     pub async fn get(&self, address: &str) -> Result<String, String> {
         Ok(self.get_all(address).await?.0)
+    }
+
+    pub async fn testers_online(&self) -> Result<String, String> {
+        self.get(&self.places.list).await
     }
 
     /// The answer, and the header that says where more of it is.

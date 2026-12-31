@@ -45,19 +45,28 @@ async fn main() {
         // Sam is the first super admin. Ann is nobody until somebody invites ann@gmail.com.
         Html(["Sam", "Ann"].map(form).concat())
     };
+    let folder = std::env::temp_dir().join(format!("tiptop-admin-pretend-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    // Our website's list of testers. Put what /testers.json says into this file, as the owner's Mac would.
+    let list = folder.join("testers.json");
     let app = Router::new()
+        .route(
+            "/list",
+            get(async move || std::fs::read_to_string(&list).unwrap_or_default()),
+        )
         .route("/keys", get(async move || keys))
         .route("/", get(ask));
     tokio::spawn(async { axum::serve(google, app).await });
 
-    let folder = std::env::temp_dir().join(format!("tiptop-admin-pretend-{}", std::process::id()));
-    std::fs::create_dir(&folder).unwrap();
     let mut config = Config::new("admin.example.com".into(), folder.join("admin.db"));
     config.providers = vec![Provider {
         keys_url: format!("{there}/keys"),
         page: format!("{there}/"),
         ..Provider::google("pretend".into())
     }];
+    config.places.list = format!("{there}/list");
+    config.list_lives = std::time::Duration::ZERO;
+    config.takes_testers = std::env::var_os("TESTERS").is_some();
     // Only to be seen: its button leads to the real Apple, which doesn't know us.
     config.providers.push(Provider::apple("pretend".into()));
     config.first = vec!["sam@gmail.com".into()];

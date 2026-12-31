@@ -10,6 +10,7 @@ mod second;
 mod secret;
 mod store;
 mod team;
+mod testers;
 mod token;
 
 pub use board::Places;
@@ -44,6 +45,7 @@ const ASKED: Duration = Duration::from_secs(120);
 
 struct App {
     board: board::Board,
+    website: testers::Website,
     said: std::sync::Mutex<insights::Said>,
     config: Config,
     store: Store,
@@ -78,6 +80,7 @@ pub fn router(config: Config) -> Result<Router, String> {
         .and_then(|one| one.rp_name("Tiptop Dashboard").timeout(ASKED).build());
     let app = Arc::new(App {
         board: board::Board::new(config.places.clone()),
+        website: testers::Website::default(),
         said: Default::default(),
         passkeys: passkeys.map_err(|error| error.to_string())?,
         asked: secret::Waiting::new(ASKED),
@@ -136,6 +139,13 @@ pub fn router(config: Config) -> Result<Router, String> {
             ),
         )
         .route(
+            "/testers.js",
+            file(
+                "text/javascript; charset=utf-8",
+                include_bytes!("../page/testers.js"),
+            ),
+        )
+        .route(
             "/admin.js",
             file(
                 "text/javascript; charset=utf-8",
@@ -177,6 +187,8 @@ pub fn router(config: Config) -> Result<Router, String> {
         .route("/api/me", get(login::me))
         .route("/api/board", get(board::board))
         .route("/api/team", get(team::team))
+        .route("/api/testers", get(testers::testers))
+        .route("/testers.json", get(testers::list))
         .route("/api/insights", get(insights::insights))
         .route("/api/start", post(login::start))
         .route("/api/out", post(login::out))

@@ -95,6 +95,7 @@ async fn world() -> (Places, Arc<World>) {
         new: nothing.clone(),
         runs: nothing.clone(),
         releases: nothing.clone(),
+        list: nothing.clone(),
         signer: nothing,
         run: at("run"),
         commit: at("commits?per_page=1&sha="),

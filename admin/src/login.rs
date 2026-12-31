@@ -6,7 +6,7 @@ use crate::{
     limits::{Rule, caller},
     secret::{Cookie, Hash, random, text},
     store::{self, Id, User},
-    team,
+    team, testers,
 };
 use axum::{
     Form, Json,
@@ -318,8 +318,11 @@ fn inside(db: &rusqlite::Transaction, user: &User, cookie: &Hash) -> Result<Valu
             )
         },
     )?;
+    let to_do = testers::may_see(user)
+        .then(|| testers::to_do(db))
+        .transpose()?;
     Ok(
-        json!({ "state": "in", "email": user.email, "role": user.role, "ways": ways, "passkeys": passkeys, "sessions": sessions, "log": log,
+        json!({ "state": "in", "email": user.email, "role": user.role, "ways": ways, "passkeys": passkeys, "testersToDo": to_do, "sessions": sessions, "log": log,
         "code": store::count(db, "authenticators", &user.id)? > 0, "recoveryLeft": store::count(db, "recovery", &user.id)? }),
     )
 }

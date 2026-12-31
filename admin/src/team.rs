@@ -218,7 +218,8 @@ pub async fn team(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Jso
         )?;
         let log = list(
             "SELECT at, email, what, about FROM log
-                WHERE what IN ('firstSignIn', 'invited', 'invitationTakenBack', 'joined', 'roleGiven', 'memberRemoved', 'secondStepForgotten')
+                WHERE what IN ('firstSignIn', 'invited', 'invitationTakenBack', 'joined', 'roleGiven', 'memberRemoved', 'secondStepForgotten',
+                    'testerAdded', 'testerChanged', 'testerRemoved', 'testerAtStore')
                 ORDER BY id DESC LIMIT 20",
             &|row| Ok(json!({ "at": row.get::<_, i64>(0)?, "email": row.get::<_, String>(1)?, "what": row.get::<_, String>(2)?, "about": row.get::<_, String>(3)? })),
         )?;
