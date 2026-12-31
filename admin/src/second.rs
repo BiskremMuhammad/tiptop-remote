@@ -8,6 +8,7 @@ use crate::{
     secret::{Cookie, Hash, hash, random, text},
     store::{self, Id, User, now},
     team::{self, Role},
+    testers::{self, Platform},
 };
 use axum::{
     Json,
@@ -54,18 +55,29 @@ pub enum What {
     TakeBack { email: String },
     SetRole { id: String, role: Role },
     RemoveMember { id: String },
+    AddTester { email: String, on: Vec<Platform> },
+    SetTester { email: String, on: Vec<Platform> },
+    TesterDone { email: String, on: Platform },
 }
 
 impl What {
-    /// About somebody else. Everything before it is about oneself.
-    fn is_team(&self) -> bool {
-        matches!(
-            self,
+    /// Everything about oneself is for everybody. About others it takes the role, and always a passkey: never a code.
+    fn may(&self, user: &User) -> Result<bool> {
+        let (is_about_others, may) = match self {
             What::Invite { .. }
-                | What::TakeBack { .. }
-                | What::SetRole { .. }
-                | What::RemoveMember { .. }
-        )
+            | What::TakeBack { .. }
+            | What::SetRole { .. }
+            | What::RemoveMember { .. } => (true, user.is_super()),
+            What::AddTester { .. } | What::SetTester { .. } | What::TesterDone { .. } => {
+                (true, user.is_super() || user.role == "admin")
+            }
+            _ => (false, true),
+        };
+        if may {
+            Ok(is_about_others)
+        } else {
+            Err(Fail::NOT_YOURS)
+        }
     }
 }
 
@@ -443,10 +455,11 @@ pub async fn ask(
 ) -> Result<Json<Value>> {
     app.store.with(|db| {
         let (user, cookie) = session(db, &headers)?;
-        if what.is_team() && !user.is_super() {
-            return Err(Fail::NOT_YOURS);
-        }
+        let is_about_others = what.may(&user)?;
         let known = passkeys(db, &user.id)?;
+        if known.is_empty() && is_about_others {
+            return Err(Fail::PASSKEY_FIRST);
+        }
         if known.is_empty() {
             return Ok(Json(json!({ "code": true })));
         }
@@ -468,8 +481,8 @@ pub async fn act(
 ) -> Result<Response> {
     app.store.with(|db| {
         let (user, cookie) = session(db, &headers)?;
-        if what.is_team() && !(user.is_super() && matches!(proof, Proof::Passkey(_))) {
-            return Err(Fail::NOT_YOURS);
+        if what.may(&user)? && !matches!(proof, Proof::Passkey(_)) {
+            return Err(Fail::PASSKEY_FIRST);
         }
         prove(&app, db, &user, &cookie, &what, proof)?;
         let answer = match what {
@@ -535,6 +548,18 @@ pub async fn act(
             }
             What::RemoveMember { id } => {
                 team::remove(db, &user, &id, &app.config.first)?;
+                json!({})
+            }
+            What::AddTester { email, on } => {
+                testers::set(db, &user, &email, &on, true)?;
+                json!({})
+            }
+            What::SetTester { email, on } => {
+                testers::set(db, &user, &email, &on, false)?;
+                json!({})
+            }
+            What::TesterDone { email, on } => {
+                testers::done(db, &user, &email, on)?;
                 json!({})
             }
         };

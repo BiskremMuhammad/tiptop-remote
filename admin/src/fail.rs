@@ -29,6 +29,10 @@ impl Fail {
     pub const THEIR_PASSKEY_FIRST: Fail = Fail(StatusCode::CONFLICT, "theirPasskeyFirst");
     /// Somebody with this address is in the team.
     pub const ALREADY: Fail = Fail(StatusCode::CONFLICT, "already");
+    /// Somebody with this address tests already.
+    pub const ALREADY_TESTS: Fail = Fail(StatusCode::CONFLICT, "alreadyTests");
+    pub const TOO_MANY_TESTERS: Fail = Fail(StatusCode::CONFLICT, "tooManyTesters");
+    pub const NO_PLATFORM: Fail = Fail(StatusCode::BAD_REQUEST, "noPlatform");
     pub const NO_ADDRESS: Fail = Fail(StatusCode::BAD_REQUEST, "noAddress");
     pub const BUSY: Fail = Fail(StatusCode::TOO_MANY_REQUESTS, "tooMany");
     /// Google's or Apple's keys can't be had right now.

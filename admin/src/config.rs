@@ -57,6 +57,8 @@ pub struct Config {
     pub step_lives: Duration,
     /// Where the public things are that the page shows.
     pub places: Places,
+    /// How long an answer about the testers' list counts.
+    pub list_lives: Duration,
     /// Which build this is.
     pub build: String,
 }
@@ -70,6 +72,7 @@ impl Config {
             first: vec![],
             step_lives: Duration::from_secs(600),
             places: Places::default(),
+            list_lives: Duration::from_secs(30),
             build: String::new(),
         }
     }
