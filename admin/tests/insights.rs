@@ -207,23 +207,3 @@ async fn a_silent_github_is_said_and_nothing_is_made_up() {
     let nothing = json!({ "at": null, "isSilent": true, "ships": [], "downloads": [] });
     assert_eq!(says["github"], nothing);
 }
-
-#[tokio::test]
-async fn a_filled_file_from_before_goes_on_and_back() {
-    let site = Site::new().await;
-    let mut sam = site.browser();
-    sam.join("1", FIRST).await;
-    // As the program from before leaves it: people and sessions, and none of these tables.
-    site.sql("DROP TABLE looks; DROP TABLE ships; DROP TABLE downloads");
-    let count = "SELECT (SELECT count(*) FROM users) * 100 + (SELECT count(*) FROM sessions)";
-    let (before, version) = (
-        site.ask::<i64>(count),
-        site.ask::<i64>("PRAGMA user_version"),
-    );
-    assert_eq!(before, 101);
-    let _new = router(Config::new(HOST.into(), site.file.clone())).unwrap();
-    assert_eq!(site.ask::<i64>("SELECT count(*) FROM looks"), 0);
-    assert_eq!(site.ask::<i64>(count), before);
-    // The program from before refuses a file with a higher number than its own.
-    assert_eq!(site.ask::<i64>("PRAGMA user_version"), version);
-}

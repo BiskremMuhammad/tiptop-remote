@@ -5,10 +5,12 @@
 .answer:has(.link){padding-inline-end:64px}
 .lead{margin:8px 0 40px;display:grid;gap:16px}
 .lead h2{font-size:28px;letter-spacing:-.018em}
-.later{margin-top:40px}
+.two+.tale{margin-top:24px}
+.later{margin-top:40px;text-align:center}
 .even{align-items:stretch}
 .tale{padding:20px;display:grid;gap:16px;align-content:start}
 .tale tbody small{display:block}
+.later+.fresh{margin-top:8px}
 .tale .bad{color:var(--accent);font-weight:500}
 .uptime{display:flex;gap:4px;height:28px;align-items:flex-end}
 .uptime li{flex:1;max-width:48px;height:100%;border-radius:4px;background:var(--online);opacity:.6}

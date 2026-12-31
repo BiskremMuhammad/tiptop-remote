@@ -538,6 +538,7 @@ function inside(me) {
 const SOURCES = { everybody: 'Mac versions', testers: 'Mac versions', stores: 'iPhone and Android testers', new: 'What’s new', runs: 'Tests', signer: 'Signer' }
 /** When it last looked, and what gave no answer then. */
 function looked() {
+  if (shown === 'insights') return lookedInsights()
   if (OWN[shown] || !board?.at) return ''
   const missing = [...new Set(board.missing.map(name => SOURCES[name]))]
   const says = board.missing.length === Object.keys(SOURCES).length ? 'Nothing answered.' : missing.length ? 'No answer: ' + missing.join(', ') + '.' : ''

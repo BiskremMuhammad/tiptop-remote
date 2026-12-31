@@ -15,7 +15,7 @@ function long(ms) {
 }
 /** Never 100 when there was an outage. */
 const share = ({ good, looks }) => good === looks ? '100 %' : (Math.min(99.9, Math.floor(good / looks * 1000) / 10)) + ' %'
-const seconds = ms => ms < 1000 ? many(ms, 'millisecond') : (ms / 1000).toFixed(1) + ' seconds'
+const seconds = ms => ms < 50 ? 'under 0.1 seconds' : (ms / 1000).toFixed(1) + ' seconds'
 const answer = (question, words, note, more) => el('div', { class: 'answer' }, el('p', { class: 'small soft' }, question), el('h2', {}, words), note && el('p', { class: 'soft' }, note), more)
 
 /* ---------- The server ---------- */
@@ -25,19 +25,21 @@ const outage = ({ from, to, atLeast }) => to === null ? 'It goes on' : (atLeast 
 const sinceWhen = server => server.days[0].day <= server.today - 29 ? 'In the last 30 days' : 'Since ' + dayName(server.days[0].day)
 
 function reach(server) {
-  const question = 'Can people reach their computers?'
+  const question = 'Is the server up?'
   if (!server.at || !server.days.length) return el('section', { class: 'lead' }, answer(question, 'We don’t know yet', 'The first look is on its way.'))
   const isOld = Date.now() - server.at > GAP, { outages, now, before } = server
-  const words = isOld ? 'We can’t tell right now' : server.works ? now.looks < 288 && !outages.length ? 'Yes, at every look so far' : `Yes, ${share(now)} of the time` : 'No, the server doesn’t answer'
+  const isFirstDay = Date.now() - server.since < 24 * 60 * MINUTE
+  const words = isOld ? 'We can’t tell right now' : server.works ? isFirstDay ? 'Yes, right now' : `Yes, ${share(now)} of the time` : 'No, it doesn’t answer'
   const note = [isOld ? `The last look was ${when(server.at)}.` : !server.works && outages[0] && `Since ${when(outages[0].from)}.`,
-    `${sinceWhen(server)}: ${outages.length ? many(outages.length, 'outage') : 'no outage'} in ${many(now.looks, 'look')}.`,
+    isFirstDay ? `We started looking ${when(server.since).split(',')[0]}.${outages.length ? ` ${many(outages.length, 'outage')} so far.` : ''}`
+      : `${sinceWhen(server)}: ${outages.length ? many(outages.length, 'outage') : 'no outage'} in ${many(now.looks, 'look')}.`,
     before && `The 30 days before: ${share(before)}.`, server.unseen > 0 && `For ${long(server.unseen)} we couldn’t look, so we don’t know.`]
   const days = []
   for (let day = server.days[0].day; day <= server.today; day++) days.push(server.days.find(one => one.day === day) || { day })
   const says = one => `${dayName(one.day)}: ${!one.looks ? 'we couldn’t look' : one.good === one.looks ? 'every look got an answer' : `${one.looks - one.good} of ${one.looks} looks got no answer`}`
   return el('section', { class: 'lead' }, answer(question, words, note.filter(Boolean).join(' ')),
-    el('ul', { class: 'uptime', 'aria-label': 'Each day' }, ...days.map(one => el('li', { class: !one.looks ? 'unseen' : one.good < one.looks ? 'gap' : '', title: says(one) }, el('span', { class: 'unheard' }, says(one))))),
-    days.length > 1 && el('div', { class: 'ends small soft' }, el('span', {}, dayName(days[0].day)), el('span', {}, 'Today')),
+    days.length >= 7 && el('ul', { class: 'uptime', 'aria-label': 'Each day' }, ...days.map(one => el('li', { class: !one.looks ? 'unseen' : one.good < one.looks ? 'gap' : '', title: says(one) }, el('span', { class: 'unheard' }, says(one))))),
+    days.length >= 7 && el('div', { class: 'ends small soft' }, el('span', {}, dayName(days[0].day)), el('span', {}, 'Today')),
     outages.length > 0 && el('div', { class: 'group' }, ...outages.slice(0, 5).map(one => row(When(one.from), outage(one)))))
 }
 
@@ -45,11 +47,11 @@ function quick(server) {
   const days = server.days.filter(one => one.ms !== null), question = 'Is it quick?'
   if (!days.length) return el('section', { class: 'group tale' }, answer(question, 'We don’t know yet', ''))
   const last = days.at(-1), rest = days.slice(0, -1).map(one => one.ms).sort((a, b) => a - b), usual = rest[rest.length >> 1]
-  const note = rest.length < 7 ? 'Too early to compare: that needs a week.' : `Usually ${seconds(usual)}. ${last.ms > usual * 1.5 ? 'Slower than usual.' : last.ms < usual / 1.5 ? 'Quicker than usual.' : 'As before.'}`
+  const note = days.length < 7 ? 'Too early to compare: that needs a week.' : `Usually ${seconds(usual)}. ${last.ms > usual * 1.5 ? 'Slower than usual.' : last.ms < usual / 1.5 ? 'Quicker than usual.' : 'As before.'}`
   const choice = el('button', { type: 'button', class: 'link', 'aria-label': asTable ? 'Show as picture' : 'Show as table' }, asTable ? 'Picture' : 'Table')
   choice.onclick = () => { asTable = !asTable; drawn = ''; draw(); main.querySelector('.answer .link')?.focus() }
-  return el('section', { class: 'group tale' }, answer(question, `Answers in ${seconds(last.ms)} ${last.day === server.today ? 'today' : 'on ' + dayName(last.day)}`, note, days.length > 2 && choice),
-    days.length > 2 && (asTable ? el('div', { class: 'sheet', tabIndex: 0 }, el('table', { class: 'num' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, 'Answer time'))),
+  return el('section', { class: 'group tale' }, answer(question, `Answers in ${seconds(last.ms)} ${last.day === server.today ? 'today' : 'on ' + dayName(last.day)}`, note, days.length >= 7 && choice),
+    days.length >= 7 && (asTable ? el('div', { class: 'sheet', tabIndex: 0 }, el('table', { class: 'num' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, 'Answer time'))),
       el('tbody', {}, ...days.map(one => el('tr', {}, el('th', { scope: 'row' }, dayName(one.day)), el('td', {}, one.ms + ' ms'))).reverse()))) : line(days)))
 }
 
@@ -118,18 +120,17 @@ function shipping(github) {
     : [now.iphone, now.android].some(way => way.how === 'failed') ? `${plain(now.version)} didn’t reach every store` : `${plain(now.version)} goes by hand`
   const store = (ship, way) => way.at ? long(took(ship, way.at)) : way.how === 'failed' ? el('span', { class: 'bad' }, 'Failed') : 'By hand'
   const mac = (ship, i) => ship.mac ? long(took(ship, ship.mac)) : !ship.built ? el('span', { class: 'bad' }, 'Failed') : !github.at ? 'No answer' : i ? 'Not sent' : 'Not yet'
-  return el('section', { class: 'group tale' }, answer(question, words, (before ? `Build ${before.build} took ${long(slowest(before))}. ` : '') + 'From the merge until it was sent to the store. On the Mac it also waits for a yes.'),
+  return el('section', { class: 'group tale' }, answer(question, words, (before ? `Build ${before.build} took ${long(slowest(before))}. ` : '') + 'Until it’s sent to the store. The Mac also waits for a yes.'),
     el('table', { class: 'num' }, el('thead', {}, el('tr', {}, el('td', {}), ...['iPhone', 'Android', 'Mac'].map(name => el('th', { scope: 'col' }, name)))),
-      el('tbody', {}, ...ships.map((ship, i) => el('tr', {}, el('th', { scope: 'row' }, plain(ship.version), el('small', {}, 'Build ' + ship.build)), el('td', {}, store(ship, ship.iphone)), el('td', {}, store(ship, ship.android)), el('td', {}, mac(ship, i)))))),
-    el('p', { class: 'small soft' }, 'Windows goes by hand, so there is no time for it.'))
+      el('tbody', {}, ...ships.map((ship, i) => el('tr', {}, el('th', { scope: 'row' }, plain(ship.version), el('small', {}, 'Build ' + ship.build)), el('td', {}, store(ship, ship.iphone)), el('td', {}, store(ship, ship.android)), el('td', {}, mac(ship, i)))))))
 }
 
 function downloads(github) {
-  const question = 'How often is the Mac app loaded?', all = github.downloads.map(one => ({ ...one, loaded: one.dmg + one.zip }))
+  const question = 'How often is the Mac app downloaded?', all = github.downloads.slice(0, 4).map(one => ({ ...one, loaded: one.dmg + one.zip }))
   if (!all.length) return el('section', { class: 'group tale' }, answer(question, 'We don’t know yet', noGithub(github)))
   const most = all.reduce((best, one) => one.loaded > best.loaded ? one : best)
   const more = most.before === null ? '' : most.loaded > most.before ? `${most.loaded - most.before} more than a week ago. ` : 'None in the last week. '
-  return el('section', { class: 'group tale' }, answer(question, most.loaded ? `${most.version} was loaded ${most.loaded === 1 ? 'once' : most.loaded.toLocaleString('en') + ' times'}` : 'Nobody has loaded it yet', more + 'These are downloads, not people. Our own tests and robots count too.'),
+  return el('section', { class: 'group tale' }, answer(question, most.loaded ? `${most.version} was downloaded ${most.loaded === 1 ? 'once' : most.loaded.toLocaleString('en') + ' times'}` : 'No downloads yet', more + 'Downloads, not people. Our own tests count too.'),
     el('ul', { class: 'bars num' }, ...all.map(one => {
       const bar = el('i')
       bar.style.width = one.loaded / (most.loaded || 1) * 80 + '%'
@@ -140,8 +141,12 @@ function downloads(github) {
 function drawInsights() {
   if (!numbers) return [el('div', { class: 'middle' }, silence ? hero('No answer', silence, button('Try again', show, 'main')) : hero('One moment', 'We’re looking.'))]
   const { server, github } = numbers
-  const from = [server.at && `Our own look every five minutes, last ${when(server.at)}, from the machine the server is on.`, github.at && `GitHub’s numbers are from ${when(github.at)}${github.isSilent ? ', now it doesn’t answer' : ''}.`, silence]
-  return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Insights'), el('p', {}, from.filter(Boolean).join(' ')))), reach(server),
-    el('div', { class: 'two even' }, el('div', { class: 'stack' }, shipping(github), quick(server)), downloads(github)),
-    el('div', { class: 'later' }, part('What we can’t say yet', null, row('How many accounts are online', 'Nothing counts them yet'), row('Who has the newest version', 'Our server doesn’t count versions'), row('Stars and reviews', 'When the apps are in the stores')))]
+  return [el('div', { class: 'head' }, el('h1', { tabIndex: -1 }, 'Insights')), reach(server), el('div', { class: 'two even' }, shipping(github), downloads(github)), quick(server),
+    el('p', { class: 'later small soft' }, 'Later: how many people use it, who has the newest version, stars and reviews.')]
+}
+/** The line at the very bottom. */
+function lookedInsights() {
+  if (!numbers) return ''
+  const { server, github } = numbers
+  return [server.at && `Looked ${when(server.at)}.`, github.isSilent && github.at && `GitHub doesn’t answer, its numbers are from ${when(github.at)}.`, silence].filter(Boolean).join(' ')
 }
