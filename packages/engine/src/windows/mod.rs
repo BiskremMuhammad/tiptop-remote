@@ -722,7 +722,8 @@ impl RemoteScreen {
         }
     }
 
-    /// Right before a click or a turn of the wheel goes to the other computer. If the key for shortcuts is held, it is one with that key.
+    /// Right before a click or a turn of the wheel goes to the other computer. If the key for shortcuts or the Windows key is held, it is one
+    /// with that key.
     pub fn before_click(&self) {
         let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
         if hook.is_some() {
@@ -735,9 +736,22 @@ impl RemoteScreen {
         KeyboardHook::modifiers()
     }
 
-    /// Ctrl and Alt are held, as they are printed: the wheel zooms then, instead of turning there.
-    pub fn is_zoom_held(&self) -> bool {
-        KeyboardHook::is_zoom_held()
+    /// Whether the Windows key is held alone, as it is printed: the wheel zooms then, instead of turning there. If so, that press of the key
+    /// is ours, and letting it go opens no Start menu there.
+    pub fn take_zoom_key(&self) -> bool {
+        KeyboardHook::take_zoom_key()
+    }
+
+    /// The wheel turned over the tips, which say to hold the Windows key for it. Whether it is held. If so, letting it go opens no Start menu
+    /// here. Everything else about that key stays Windows' own there.
+    pub fn turned_over_tips(&self) -> bool {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        hook.is_some() && KeyboardHook::turned()
+    }
+
+    /// Whether a Windows key is still down that isn't for the other computer.
+    pub fn has_idle_windows_key(&self) -> bool {
+        KeyboardHook::has_idle_windows_key()
     }
 
     /// Since the last key that went to the other computer.

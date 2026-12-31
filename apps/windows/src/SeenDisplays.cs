@@ -33,6 +33,8 @@ sealed class SeenDisplays(Action letGo, Func<uint, bool> show, Func<double, Acti
     public IReadOnlyList<Desk> List => all.Count > 1 ? all : [];
     /// In the picture on the screen.
     public uint? Shown { get; private set; }
+    /// The one that was chosen last, also before its picture is there.
+    public uint? Aim => wanted ?? Shown;
     /// The number of the one that is waited for, once that takes longer.
     public int? SlowNumber { get; private set; }
     public Note? What { get; private set; }

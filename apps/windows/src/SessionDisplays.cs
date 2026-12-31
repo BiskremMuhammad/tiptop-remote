@@ -45,7 +45,7 @@ sealed partial class SessionView
         Unloaded += (_, _) => { session.Displays.Changed -= ShowDisplays; session.Displays.Switched -= Switched; session.LetsGo -= LetGo; };
     }
 
-    void LetGo() { pressed.Clear(); ForgetFingers(); }
+    void LetGo() { ForgetButtons(); ForgetFingers(); }
 
     void ShowDisplays()
     {

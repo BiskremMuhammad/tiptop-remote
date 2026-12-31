@@ -16,6 +16,16 @@ static partial class Demo
         EngineTools.DemoDisplays(Numbers(parts[0]), parts.Length > 1 ? Numbers(parts[1]) : []);
     }
 
+    /// Presses the picture of this one in the list of shortcuts, which shows.
+    static async Task Picks(MainWindow window, AppModel model, int number)
+    {
+        var displays = model.Viewer.Session!.Displays;
+        var picture = Find<ButtonBase>(Find<ShortcutRow>(window).Single()).Single(button => NameOf(button) == DisplayShapes.Spoken(number));
+        var at = picture.TransformToVisual(window.Content).TransformPoint(new(picture.ActualWidth / 2, picture.ActualHeight / 2));
+        await Click(window, at.X, at.Y);
+        await Until(model.Viewer, () => displays.Shown == displays.List[number - 1].Id, "A press on its picture never brought it");
+    }
+
     /// In the bar and in Controls. Starts with all three, on the first, and ends with one.
     static async Task Displays(MainWindow window, AppModel model, string look)
     {
@@ -116,14 +126,14 @@ static partial class Demo
         await Strike(window, Own(true), (0x44, 0x20, true), (0x44, 0x20, false), Own(false));
         await Wide(1280, "The shortcut D never brought the next one");
         await Strike(window, Own(true));
-        Must(Find<ShortcutList>(window).Any() && Shapes() == 3, "the list of shortcuts has the shapes too");
+        Must(Find<ShortcutRow>(window).SingleOrDefault() is { } row && Find<ButtonBase>(row).Count(button => NameOf(button).StartsWith("Display ")) == 3, "the list of shortcuts has their pictures too");
         await Until(model.Viewer, () => Has(1, 2, 3), "The list never got its small pictures");
         await Task.Delay(500);
         await Picture(window, "displays-shortcuts-" + look);
         await Strike(window, (three, 0x04, true), (three, 0x04, false));
         await Wide(720, "The 3 in the list never brought the third one");
         await Strike(window, Own(false));
-        Must(!Find<ShortcutList>(window).Any() && !Heard().Contains("key "), "then the list is gone, and none of these keys went there");
+        Must(!Find<ShortcutRow>(window).Any() && !Heard().Contains("key "), "then the list is gone, and none of these keys went there");
         view.ShowDisplay(1);
         await Wide(1600, "1 never came");
         await Click(window, wide / 2, high / 2);

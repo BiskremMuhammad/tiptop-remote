@@ -186,6 +186,16 @@ foreach ($look in 'light', 'dark') { See "fingers-$look" @('--look', $look, '--t
 # The key for shortcuts and the list of them.
 foreach ($look in 'light', 'dark') { See "shortcuts-$look" @('--look', $look) "press:Open open shortcuts:$look" }
 See 'shortcuts-touch' @('--look', 'light', '--touch', '--fingers') 'press:Open open holds shot:shortcuts-touch letgo press:Leave wait:1500'
+# With displays: in all the room there is, the next one chosen, and the second one by its number. In the smallest window, and what is off while files are moving.
+foreach ($look in 'light', 'dark') {
+    See "shortcuts-displays-$look" @('--look', $look) "desk:1,2 press:Open open press:Full_screen wait:1500 holds wait:1500 shot:shortcuts-displays-$look lights:D wait:1500 shot:shortcuts-lit-$look letgo pushes press:Leave wait:1500"
+    See "shortcuts-small-$look" @('--look', $look) "over desk:1,2 small wait:700 press:Open open holds wait:1500 shot:shortcuts-small-$look lights:2 wait:1500 shot:shortcuts-small-lit-$look letgo press:Leave wait:1500"
+    See "shortcuts-one-small-$look" @('--look', $look) "over small wait:700 press:Open open holds shot:shortcuts-one-small-$look lights:G shot:shortcuts-one-lit-$look letgo press:Leave wait:1500"
+}
+See 'shortcuts-three-small' @('--look', 'dark', '--touch') 'over desk:1,2,3 small wait:700 press:Open open holds wait:1500 shot:shortcuts-three-small letgo press:Leave wait:1500'
+# More than there are digits.
+See 'shortcuts-many' @('--look', 'light') 'desk:1,2,3,4,5,6,7,8,9,10,11,12 press:Open open holds wait:1500 shot:shortcuts-many picks:12 letgo press:Leave wait:1500'
+See 'shortcuts-off' @('--look', 'light') 'press:Open open moving:long holds dimmed:S,_Send_files shot:shortcuts-off letgo press:Leave wait:9000'
 # The small controls: chosen in Settings, one round button instead of the bar.
 foreach ($look in 'light', 'dark') { See "round-$look" @('--look', $look, '--touch') "press:Settings wait:900 press:Experience wait:700 press:Small_controls wait:500 shot:small-setting-$look press:Done wait:900 press:Open open round:$look" }
 # Several displays: choosing one, what it says meanwhile, and the pill of the small controls.
@@ -196,6 +206,8 @@ See 'round-hint' @('--look', 'light') 'press:Settings wait:900 press:Experience 
 See 'round-slow' @('--look', 'dark') 'press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 press:Open open late:300 shot:small-slow wait:4500 silent:Slow_connection press:Controls wait:700 press:Leave wait:1500'
 See 'fingers-small' @('--look', 'light', '--touch', '--fingers') 'over small wait:700 press:Open open press:Controls wait:700 shot:controls-touch-small press:Mouse press:Tips wait:700 shot:tips-mouse-small press:Leave wait:1500'
 See 'tips-no-touchpad' @('--look', 'light', '--tips') 'over press:Open open shot:tips-no-touchpad press:Leave wait:1500'
+# All five lines in the smallest window, below the round button: nothing scrolls.
+See 'tips-small' @('--look', 'light', '--touchpad') 'press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 small wait:700 press:Open open press:Controls wait:700 press:Tips wait:700 shot:tips-small press:Controls wait:700 press:Leave wait:1500'
 See 'controls-small' @('--look', 'light') 'over small wait:700 press:Open open report:1 press:Controls,_files_to_save wait:700 shot:controls-small press:Leave wait:1500'
 # Whoever leaves while something about files is on the screen or under way: all of it goes away later, on a page that is gone.
 See 'leaving' @('--look', 'light') 'press:Open open moving:there press:Leave wait:9000 press:Open open moving:here shot:files-saving press:Leave wait:9000'

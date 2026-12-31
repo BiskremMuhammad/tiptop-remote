@@ -16,7 +16,6 @@ use windows::Win32::{
 };
 
 use super::{ALT_GR_CONTROL, CAPS_LOCK, Pressed, Target, usage};
-use crate::message::Key;
 
 /// Which key it is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, uniffi::Enum)]
@@ -229,6 +228,7 @@ impl Target {
             .iter()
             .chain(&self.windows)
             .chain(&self.dropped)
+            .chain(&self.windows_key)
             .any(|key| {
                 (MODIFIERS.contains(key) || NARRATOR.contains(key)) && *key != self.own.held
             });
@@ -314,18 +314,7 @@ impl Target {
     }
 
     fn send_own(&mut self, down: bool, caps_lock: bool) {
-        let usage = self.own.held;
-        if down {
-            self.held.insert(usage);
-        } else {
-            self.held.remove(&usage);
-        }
-        (self.send)(Pressed::Key(Key {
-            usage: self.change(usage),
-            down,
-            is_repeat: false,
-            modifiers: self.modifiers(caps_lock),
-        }));
+        self.tell(self.own.held, down, caps_lock);
     }
 
     /// This key was let go over another window. If it was ours, it is up now.
@@ -614,31 +603,31 @@ mod tests {
         own(&mut target, true);
         long(&mut target);
         assert_eq!(sent(&from), [Some((4, true)), None, LIST]);
-        // The app takes the keys too. Others do nothing, and one that was down before ends for nobody.
-        target.switch(false);
+        // Others do nothing, and one that was down before ends for nobody.
         assert!(key(&mut target, A, false, false));
         for code in [A, SHIFT, CONTROL] {
             tap(&mut target, code);
         }
         own(&mut target, true);
         assert_eq!(target.own.phase, Phase::Listed);
-        assert_eq!(sent(&from), [None]);
+        assert_eq!(sent(&from), []);
         // It stays until the app says so: the letter may have nothing to do.
         tap(&mut target, D);
         assert_eq!(sent(&from), [ours(b'D')]);
         target.close_list();
-        target.switch(true);
         tap(&mut target, D);
         target.wait();
         own(&mut target, false);
         assert_eq!(sent(&from), [NO_LIST, ours(b'D')]);
         assert!(is_free(&target));
 
-        // Letting go closes it.
+        // Letting go closes it, and the next key goes there at once.
         own(&mut target, true);
         long(&mut target);
         own(&mut target, false);
         assert_eq!(sent(&from), [None, LIST, NO_LIST]);
+        tap(&mut target, A);
+        assert_eq!(sent(&from), [Some((4, true)), Some((4, false))]);
         assert!(is_free(&target));
 
         // Windows holds it for the person, and it is pressed again.

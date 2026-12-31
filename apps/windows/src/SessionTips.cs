@@ -12,7 +12,7 @@ namespace Tiptop;
 
 enum TipsKind { Zoom, Touch, Mouse }
 
-/// What the mouse and the touchpad do with the picture, or what fingers do, on a card over it. One still recognises what is behind. Any press closes it and says
+/// What the mouse and the touchpad do with the picture, or what fingers do, on a card over it. Around the card one still recognises what is behind. Any press closes it and says
 /// nothing to the other computer. The keys that do the same are `SessionView`'s.
 sealed partial class SessionTips : Grid
 {
@@ -41,8 +41,8 @@ sealed partial class SessionTips : Grid
     {
         Kind = kind;
         var isZoom = kind == TipsKind.Zoom;
-        // Fingers have more of them.
-        var (columns, gap) = (isWide && !isZoom ? 2 : 1, isZoom ? Around : 28);
+        // All five about zoom are below each other, and fit into the smallest window.
+        var (columns, gap) = (isWide && !isZoom ? 2 : 1, isZoom ? 20 : 28);
         Theme.SeeThrough();
         Background = Theme.Cover;
         var name = isZoom && own != null ? "Tips" : kind.ToString();
@@ -63,15 +63,15 @@ sealed partial class SessionTips : Grid
             _ =>
             [
                 (TipSigns.Pinch(), "Pinch on the touchpad", "Zoom"),
-                (Ui.Across(5, TipSigns.Key("Ctrl"), TipSigns.Key("Alt")), "Hold and scroll", "Zoom"),
-                (TipSigns.Edge(), "Push against an edge", "Move the picture"),
+                (TipSigns.WindowsKey(), "Hold and scroll", "Zoom"),
+                (TipSigns.WheelDrag(), "Hold the wheel and drag", "Move the picture"),
             ],
         };
         // Unless Windows is sure, it stays.
         if (isZoom && HasTouchpad == false) tips.RemoveAt(0);
-        if (isZoom && own != null) tips.Add((TipSigns.Key(own), "Hold", "Shortcuts"));
+        if (isZoom && own != null) tips.AddRange([(TipSigns.Key(own), "Hold", "Shortcuts"), (TipSigns.Key(own), "Hold and press L", "Leave")]);
 
-        var rows = new Grid { RowSpacing = isZoom ? 20 : 14, ColumnSpacing = 16, HorizontalAlignment = HorizontalAlignment.Center };
+        var rows = new Grid { RowSpacing = isZoom ? 8 : 14, ColumnSpacing = 16, HorizontalAlignment = HorizontalAlignment.Center };
         for (var i = 0; i < columns; i++)
         {
             rows.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 72 });
@@ -95,7 +95,7 @@ sealed partial class SessionTips : Grid
         var start = Ui.Primary(isZoom ? "Click anywhere to start" : "Tap anywhere to start", close);
         (start.Padding, start.Margin) = (new Thickness(32, 0, 32, 2), new Thickness(0, gap, 0, 0));
         SetRow(start, 1);
-        var fades = Ui.Fades(above, scrolls => card!.Background = scrolls ? Theme.Panel : Theme.Quiet);
+        var fades = Ui.Fades(above);
         // Cut off between two lines, nothing would show that there is more. Then the list ends a little higher, where a line does, and that line fades.
         void Cut()
         {
@@ -114,8 +114,7 @@ sealed partial class SessionTips : Grid
         var inside = new Grid { Children = { fades, start } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        // While its lines scroll, they fade into it, and that needs a solid one.
-        card = new Border { Background = Theme.Quiet, CornerRadius = new CornerRadius(Theme.Corner.Card), Padding = new Thickness(24), Child = inside };
+        card = new Border { Background = Theme.Panel, CornerRadius = new CornerRadius(Theme.Corner.Card), Padding = new Thickness(24), Child = inside };
         Children.Add(lifted = Ui.Lift(card, down: 8, blur: 36).With(new Thickness(Around, 0, Around, 0), HorizontalAlignment.Center, VerticalAlignment.Center));
         SizeChanged += (_, _) => Fit();
 
@@ -133,7 +132,7 @@ sealed partial class SessionTips : Grid
         Loaded += (_, _) =>
         {
             Focus(FocusState.Programmatic);
-            Ui.Say(title, $"{name}. {string.Join(" ", tips.Select(tip => $"{(!isZoom ? tip.Does : tip.Does switch { "Hold and scroll" => "Hold Ctrl and Alt and scroll", "Hold" => $"Hold {own}", _ => tip.Does })}: {tip.What}."))} {start.Content}");
+            Ui.Say(title, $"{name}. {string.Join(" ", tips.Select(tip => $"{(!isZoom ? tip.Does : tip.Does switch { "Hold and scroll" => "Hold the Windows key and scroll", "Hold" => $"Hold {own}", "Hold and press L" => $"Hold {own} and press L", _ => tip.Does })}: {tip.What}."))} {start.Content}");
         };
     }
 
@@ -188,15 +187,24 @@ static class TipSigns
 
     public static Canvas Pinch() => Sign(Finger(24, 36), Finger(48, 16), Line("M15,43 L9,48 M9,42 L9,48 L15,48 M57,9 L63,4 M57,4 L63,4 L63,10"));
 
-    public static Canvas Edge()
+    /// The Windows key, with its sign.
+    public static Canvas WindowsKey()
     {
-        var screen = new Rectangle { Width = 57.7, Height = 41.7, RadiusX = 6.85, RadiusY = 6.85, Stroke = Theme.Text, StrokeThickness = 1.7 };
-        Canvas.SetLeft(screen, 7.15);
-        Canvas.SetTop(screen, 5.15);
-        // The usual arrow, in both themes.
-        var arrow = Line("M28,18 L28,33.5 L31.7,30.2 L34.2,35.9 L36.9,34.7 L34.4,29.2 L39.4,28.9 Z");
-        (arrow.Fill, arrow.Stroke, arrow.StrokeThickness) = (new SolidColorBrush(Theme.Hex(0x241D19)), Theme.White, 1.4);
-        return Sign(screen, Line("M44,26 L54,26 M50,22 L54,26 L50,30"), arrow);
+        var parts = new List<UIElement> { Box(19, 12, 34, 28, 8, 1.5) };
+        foreach (var x in (double[])[29.75, 36.75]) foreach (var y in (double[])[19.75, 26.75]) parts.Add(Box(x, y, 5.5, 5.5, 0.6, fill: Theme.Text));
+        return Sign([.. parts]);
+    }
+
+    /// A mouse whose wheel is pressed.
+    public static Canvas WheelDrag() => Sign(Box(12, 7, 26, 38, 13, 1.7), Box(22, 13, 6, 12, 3, fill: Theme.Accent), Line("M46,26 L60,26 M54,20 L60,26 L54,32"));
+
+    /// `line`: how thick, on its edge. Windows draws it inside of the shape.
+    static Rectangle Box(double x, double y, double width, double height, double corner, double line = 0, Brush? fill = null)
+    {
+        var box = new Rectangle { Width = width + line, Height = height + line, RadiusX = corner + line / 2, RadiusY = corner + line / 2, Fill = fill, Stroke = line > 0 ? Theme.Text : null, StrokeThickness = line };
+        Canvas.SetLeft(box, x - line / 2);
+        Canvas.SetTop(box, y - line / 2);
+        return box;
     }
 
     static Canvas Sign(params UIElement[] parts)

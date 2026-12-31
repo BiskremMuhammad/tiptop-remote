@@ -22,9 +22,9 @@ static class ZoomSteps
 /// The wheel, the touchpad and the mouse at an edge, while a computer is open.
 sealed class Zooming
 {
-    /// Ctrl and Alt are held: `holdsKeys`. Or it is a pinch on the touchpad: Windows says Ctrl, and nobody holds one. Everything else is a turn for
+    /// The Windows key is held alone: `holdsKey`. Or it is a pinch on the touchpad: Windows says Ctrl, and nobody holds one. Everything else is a turn for
     /// the other computer, also with a Ctrl that is really held.
-    public static bool IsMeant(bool holdsKeys, bool saysControl, bool holdsControl) => holdsKeys || saysControl && !holdsControl;
+    public static bool IsMeant(bool holdsKey, bool saysControl, bool holdsControl) => holdsKey || saysControl && !holdsControl;
 
     double wanted = 1;
     TimeSpan last = TimeSpan.MinValue / 2;
@@ -48,4 +48,33 @@ sealed class Zooming
         if (length < 2 * edge) return 0;
         return at < length / 2 ? Speed(at) : 0 - Speed(length - at);
     }
+}
+
+/// The wheel pressed on a zoomed picture. It waits: moved, it is ours and takes the picture along, and otherwise it was a click for the other computer.
+sealed class WheelDrag
+{
+    /// Until here a hand only trembles.
+    const double Far = 4;
+    (double X, double Y) from;
+
+    public bool IsDown { get; private set; }
+    public bool Moves { get; private set; }
+    /// The place on the other computer's screen that was pressed. The picture may have changed under the mouse since.
+    public (double X, double Y) Spot { get; private set; }
+
+    public void Press(double x, double y, (double X, double Y) spot) => (IsDown, Moves, from, Spot) = (true, false, (x, y), spot);
+
+    /// How far the picture goes with it. The first time all of the way at once, so that it stays under the mouse.
+    public (double X, double Y) To(double x, double y)
+    {
+        var (dx, dy) = (x - from.X, y - from.Y);
+        if (!IsDown || !Moves && Math.Sqrt(dx * dx + dy * dy) <= Far) return (0, 0);
+        (Moves, from) = (true, (x, y));
+        return (dx, dy);
+    }
+
+    /// Whether it was a click.
+    public bool LetGo() { var isClick = IsDown && !Moves; Forget(); return isClick; }
+    /// Neither. Its release says nothing any more.
+    public void Forget() => (IsDown, Moves) = (false, false);
 }

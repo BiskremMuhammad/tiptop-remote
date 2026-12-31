@@ -35,7 +35,7 @@ sealed partial class SessionView
         round = new(session.SmallPlace, () => OpenControls(byKeyboard: false), NextDisplay, place => session.SmallPlace = place, isOpen => session.HasMenu = isOpen);
         capsule.Child = Ui.Line("Controls and Leave", Theme.Body, null, FontWeights.SemiBold);
         AutomationHide(capsule);
-        capsule.Background = Theme.Quiet;
+        capsule.Background = Theme.Panel;
         slow.Child = Ui.Line("Slow connection", 13, Theme.Soft).With(down: VerticalAlignment.Center);
         slow.Background = Theme.Panel;
         foreach (var part in (UIElement[])[slow, capsule, round]) { Canvas.SetZIndex(part, 1); Children.Add(part); }

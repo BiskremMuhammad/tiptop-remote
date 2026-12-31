@@ -18,6 +18,8 @@ namespace Tiptop;
 sealed partial class SessionView : Grid
 {
     const double BarHeight = 48;
+    /// The mouse's third button.
+    const byte Wheel = 2;
     readonly RemoteSession session;
     readonly MainWindow window;
     readonly nint handle;
@@ -49,6 +51,9 @@ sealed partial class SessionView : Grid
     /// The buttons that a finger on the mouse still holds, whether they are down there or were let go for them.
     readonly HashSet<byte> inHand = [];
     readonly Zooming zooming = new();
+    readonly WheelDrag wheelDrag = new();
+    /// It closed the tips, with the Windows key held.
+    bool hasIdleWheel;
     /// Where the mouse is over the picture. Close to an edge it pushes a zoomed picture that way.
     Windows.Foundation.Point? mouse;
     bool isGliding;
@@ -158,9 +163,9 @@ sealed partial class SessionView : Grid
         if (controls != null || !IsHitTestVisible || Ui.InFront != null) return;
         // First, so that no key gets there in between.
         session.HasControls = true;
-        HideList();
+        HideList(fades: true);
         CloseTips(seen: true);
-        pressed.Clear();
+        ForgetButtons();
         ForgetFingers();
         // The window hasn't heard of the shortcut's keys, and shows no ring before somebody uses the keyboard.
         if (byKeyboard) window.UsesKeyboard = true;
@@ -176,7 +181,7 @@ sealed partial class SessionView : Grid
     }
 
     /// The small ones of the displays are there only while somebody may look at them.
-    void ShowPictures() => session.Pictures.Show(window.Front.Is && (controls != null || list != null));
+    void ShowPictures() => session.Pictures.Show(window.Front.Is && (controls != null || list != null || fading != null));
 
     void CloseControls()
     {
@@ -214,7 +219,7 @@ sealed partial class SessionView : Grid
         if (Demo.IsOn && !Demo.Has("--tips")) return;
 #endif
         // Not in the middle of a drag. The next time is soon enough.
-        if (!session.IsOver && !session.SawTips(kind) && controls == null && pressed.Count == 0 && fingers.Count == 0) ShowTips(kind);
+        if (!session.IsOver && !session.SawTips(kind) && controls == null && pressed.Count == 0 && !wheelDrag.IsDown && fingers.Count == 0) ShowTips(kind);
     }
 
     void ShowTips(TipsKind kind)
@@ -223,9 +228,17 @@ sealed partial class SessionView : Grid
         // First, so that no key gets there in between.
         session.HasTips = true;
         CloseControls();
-        pressed.Clear();
+        ForgetButtons();
         ForgetFingers();
         tips = new(kind, ActualWidth > 600 && Theme.TextScale <= 1.3, OwnKeyName, () => CloseTips(seen: true)) { Margin = new Thickness(0, IsSmall ? 0 : BarHeight, 0, 0) };
+        // As the card says. The wheel closes it, and until the key is up no turn does anything.
+        tips.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            e.Handled = true;
+            if (tips == null || !session.TurnedOverTips()) return;
+            hasIdleWheel = true;
+            CloseTips(seen: true);
+        }), true);
         isPushed = false;
         Children.Add(tips);
         ShowBar();
@@ -248,7 +261,7 @@ sealed partial class SessionView : Grid
     }
 
     /// Something else comes in front of the picture.
-    public void Uncover() { ForgetFingers(); HideList(); CloseControls(); CloseTips(seen: false); ShowCaptions(); }
+    public void Uncover() { wheelDrag.Forget(); ForgetFingers(); HideList(); CloseControls(); CloseTips(seen: false); ShowCaptions(); }
 
     void ShowIcon() => (tune.Foreground, tune.Background) = controls != null ? (Theme.Text, Theme.Fill) : (Theme.Soft, Theme.Clear);
 
@@ -339,13 +352,14 @@ sealed partial class SessionView : Grid
 
     void WindowChanged(AppWindow sender, AppWindowChangedEventArgs change) { if (change.DidPresenterChange) Place(); }
     /// Nothing may stay pressed there when this PC's keyboard goes elsewhere.
-    void Activated(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState == WindowActivationState.Deactivated) { pressed.Clear(); ForgetFingers(); session.ReleaseAll(); HideList(); } else ShowHints(); }
+    void Activated(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState == WindowActivationState.Deactivated) { ForgetButtons(); ForgetFingers(); session.ReleaseAll(); HideList(); } else ShowHints(); }
 
     void Place()
     {
         var isFull = window.IsFull;
         wait.Margin = arrow.Margin = panel.Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0);
         full.Content = isFull ? "Exit full screen" : "Full screen";
+        PlaceList();
         ShowHints();
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
         controls?.Place(captions.Width.Value);
@@ -398,7 +412,7 @@ sealed partial class SessionView : Grid
             if (HasAll && MayPush && point.Position.Y < Edge && (window.IsFull || point.Position.Y >= 0) && session.Zoom <= 1) Push(true);
             else if (point.Position.Y > Away) Push(false);
             // With one button held, the others are told here.
-            if (!Press(point, isMove: true)) PointThere(point.Position);
+            if (!Press(point, isMove: true) && !Drag(point.Position)) PointThere(point.Position);
             mouse = point.Position;
             Glide();
         };
@@ -425,15 +439,19 @@ sealed partial class SessionView : Grid
             e.Handled = true;
         };
         // After a release this comes too, and then it says nothing new. Otherwise Windows took the mouse away, and nobody tells when the button is let go.
-        panel.PointerCaptureLost += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) FingerUp(e.GetCurrentPoint(panel), isCancelled: true); else if (pressed.Count > 0) LoseMouse(); };
+        panel.PointerCaptureLost += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) FingerUp(e.GetCurrentPoint(panel), isCancelled: true); else if (pressed.Count > 0 || wheelDrag.IsDown) LoseMouse(); };
         panel.PointerCanceled += (_, e) => { if (IsFinger(e.GetCurrentPoint(panel))) { FingerUp(e.GetCurrentPoint(panel), isCancelled: true); return; } LoseMouse(); };
         panel.PointerWheelChanged += (_, e) =>
         {
+            if (hasIdleWheel &= session.HasIdleWindowsKey) { e.Handled = true; return; }
             var point = e.GetCurrentPoint(panel);
             var wheel = point.Properties;
             // A wheel turns in whole notches of three lines; a touchpad moves by pixels.
             var (delta, isPrecise) = (wheel.MouseWheelDelta / 120.0, wheel.MouseWheelDelta % 120 != 0);
-            if (!wheel.IsHorizontalMouseWheel && Zooming.IsMeant(session.HoldsZoomKeys, e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control), session.HoldsControl))
+            var holdsKey = session.TakeZoomKey();
+            // A touchpad also goes a little sideways, and that would send the key there.
+            if (holdsKey && wheel.IsHorizontalMouseWheel) { e.Handled = true; return; }
+            if (!wheel.IsHorizontalMouseWheel && Zooming.IsMeant(holdsKey, e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control), session.HoldsControl))
             {
                 session.ZoomTo(zooming.Turn(delta, session.Zoom, TimeSpan.FromMilliseconds(Environment.TickCount64)), point.Position.X, point.Position.Y);
                 // The pointer that a finger left goes along with the picture. The mouse hasn't moved.
@@ -448,7 +466,8 @@ sealed partial class SessionView : Grid
         };
     }
 
-    void LoseMouse() { mouse = null; pressed.Clear(); inHand.Clear(); session.ReleaseAll(); }
+    void ForgetButtons() { pressed.Clear(); wheelDrag.Forget(); }
+    void LoseMouse() { mouse = null; ForgetButtons(); inHand.Clear(); session.ReleaseAll(); }
 
     /// `isMove`: Windows says it with a movement. That may be a second button, or the same press once more, because something in the window changed.
     /// Told again, it must not press on a display that came meanwhile.
@@ -470,9 +489,22 @@ sealed partial class SessionView : Grid
         };
         if (button < 0 || isMove && down && inHand.Contains((byte)button)) return false;
         // The first one of a new press. If the end of the last one was never told, it is over now.
-        if (!isMove && down) inHand.Clear();
-        if (down) { inHand.Add((byte)button); pressed.Add((byte)button); }
-        else { inHand.Remove((byte)button); if (!pressed.Remove((byte)button)) return true; }
+        if (!isMove && down) { inHand.Clear(); wheelDrag.Forget(); }
+        if (down) inHand.Add((byte)button); else inHand.Remove((byte)button);
+        if (button == Wheel && !down && wheelDrag.IsDown)
+        {
+            var isClick = wheelDrag.LetGo();
+            if (isClick) { WheelThere(true); WheelThere(false); }
+            PointThere(point.Position);
+            return true;
+        }
+        // While the picture is moved, the other computer hears of nothing.
+        if (down && wheelDrag.Moves) return true;
+        // Two buttons at once are the other computer's, in the order they were pressed.
+        if (down && wheelDrag.LetGo()) { pressed.Add(Wheel); WheelThere(true); }
+        var waits = down && button == Wheel && session.Zoom > 1 && pressed.Count == 0;
+        if (!down && !pressed.Remove((byte)button)) return true;
+        if (down && !waits) pressed.Add((byte)button);
         if (down)
         {
             var (time, at) = (point.Timestamp, point.Position);
@@ -480,7 +512,24 @@ sealed partial class SessionView : Grid
             last = ((byte)button, time, at, again ? last.Count + 1 : 1);
         }
         var (x, y) = session.Spot(point.Position.X, point.Position.Y);
-        session.Button(x, y, (byte)button, down, Math.Max(last.Count, 1));
+        if (waits) wheelDrag.Press(point.Position.X, point.Position.Y, (x, y));
+        else session.Button(x, y, (byte)button, down, Math.Max(last.Count, 1));
+        return true;
+    }
+
+    /// What waited, at the place where it was pressed.
+    void WheelThere(bool down) => session.Button(wheelDrag.Spot.X, wheelDrag.Spot.Y, Wheel, down, Math.Max(last.Count, 1));
+
+    /// Whether the wheel is pressed for us. The picture goes along with the mouse then.
+    bool Drag(Windows.Foundation.Point at)
+    {
+        if (!wheelDrag.IsDown) return false;
+        var (dx, dy) = wheelDrag.To(at.X, at.Y);
+        if (!wheelDrag.Moves) return true;
+        // Also with the Windows key still held from the zoom before.
+        session.TakeZoomKey();
+        last = default;
+        session.Move(dx, dy);
         return true;
     }
 
@@ -494,7 +543,7 @@ sealed partial class SessionView : Grid
 
     void Glide()
     {
-        if (isGliding || session.Zoom <= 1 || mouse is not { } at) return;
+        if (isGliding || wheelDrag.IsDown || session.Zoom <= 1 || mouse is not { } at) return;
         if (Zooming.Push(at.X, panel.ActualWidth) == 0 && Zooming.Push(at.Y, panel.ActualHeight) == 0) return;
         (isGliding, glided) = (true, Stopwatch.GetTimestamp());
         CompositionTarget.Rendering += Glided;
@@ -513,7 +562,7 @@ sealed partial class SessionView : Grid
         var seconds = Stopwatch.GetElapsedTime(glided).TotalSeconds;
         if (seconds < 0.001) return;
         glided = Stopwatch.GetTimestamp();
-        if (mouse is not { } at || session.Zoom <= 1 || controls != null || tips != null || list != null || Ui.InFront != null) { StopGliding(); return; }
+        if (mouse is not { } at || wheelDrag.IsDown || session.Zoom <= 1 || controls != null || tips != null || list != null || Ui.InFront != null) { StopGliding(); return; }
         // After a pause it goes on where it was, without a jump.
         seconds = Math.Min(seconds, 0.05);
         var moved = session.Move(Zooming.Push(at.X, panel.ActualWidth) * seconds, Zooming.Push(at.Y, panel.ActualHeight) * seconds);
