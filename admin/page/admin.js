@@ -1,6 +1,8 @@
 'use strict'
 const main = document.getElementById('main')
-const nav = document.getElementById('nav')
+const header = document.getElementById('top')
+const card = document.getElementById('card')
+const root = document.documentElement
 const NAMES = { google: 'Google', apple: 'Apple' }
 const HAPPENED = {
   firstSignIn: 'First sign-in', signedIn: 'Signed in', signedOut: 'Signed out', signedOutEverywhere: 'Signed out everywhere', passkeyAdded: 'Passkey added', passkeyRemoved: 'Passkey removed',
@@ -19,12 +21,19 @@ function el(name, about, ...inside) {
   one.append(...inside.filter(part => part != null && part !== false))
   return one
 }
-const date = time => new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+/** "today, 15:01", "yesterday, 09:12" or "29 Dec, 18:05". */
+function when(time) {
+  const [then, now] = [new Date(time), new Date()]
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(then).setHours(0, 0, 0, 0)) / 86400000)
+  const day = ['today', 'yesterday'][days] || then.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(then.getFullYear() !== now.getFullYear() && { year: 'numeric' }) })
+  return day + ', ' + then.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+}
+const When = time => when(time).replace(/^[ty]/, letter => letter.toUpperCase())
 
 async function ask(path, body) {
   const answer = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
   const says = await answer?.json().catch(() => ({})) ?? {}
-  if (!answer?.ok) throw Object.assign(new Error(says.error), { why: WHY[says.error] || (answer ? 'That didn’t work.' : 'The server doesn’t answer.') })
+  if (!answer?.ok) throw Object.assign(new Error(says.error), { why: WHY[says.error] || (answer ? 'That didn’t work.' : 'The dashboard can’t be reached.') })
   return says
 }
 
@@ -50,15 +59,46 @@ async function makePasskey(question) {
 let wrong = { '?no': 'That sign-in can’t open this page.', '?later': WHY.provider, '?busy': WHY.tooMany }[location.search] || ''
 if (location.search) history.replaceState(null, '', '/')
 
-// Google and Apple have rules for these buttons: their own mark, only their colours, these words, and the same size for both.
-function through(provider, work) {
-  const one = button('Continue with ' + NAMES[provider], work, provider)
-  one.prepend(el('img', { src: { google: '/google.png', apple: '/apple.svg' }[provider], alt: '' }))
+/* ---------- Small parts ---------- */
+
+function drawing(size, path, kind) {
+  const [all, line] = ['svg', 'path'].map(name => document.createElementNS('http://www.w3.org/2000/svg', name))
+  all.setAttribute('viewBox', `0 0 ${size} ${size}`)
+  all.setAttribute('aria-hidden', 'true')
+  all.setAttribute('class', kind)
+  line.setAttribute('d', path)
+  all.append(line)
+  return all
+}
+const ICONS = { chev: 'M7 4l5 5-5 5', arrow: 'M3 9h12M10 4l5 5-5 5', menu: 'M3 6h12M3 12h12', out: 'M6 12l6.5-6.5M7 5h6v6' }
+const icon = (name, more = '') => drawing(18, ICONS[name], 'i ' + more)
+const finger = () => drawing(24, 'M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4M14 13.12c0 2.38 0 6.38-1 8.88M17.29 21.02c.12-.6.43-2.3.5-3.02M2 12a10 10 0 0 1 18-6M2 16h.01M21.8 16c.2-2 .131-5.354 0-6M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2M8.65 22c.21-.66.45-1.32.57-2M9 6.8a6 6 0 0 1 9 5.2v2', 'finger')
+// The real sizes, so that nothing jumps while a picture comes.
+const SIZES = { mac: [563, 436], iphone: [417, 510], android: [237, 496], windows: [560, 456], website: [387, 300], server: [614, 284], signer: [418, 184] }
+function device(name, height) {
+  const [width, high] = SIZES[name]
+  const all = el('span', { class: 'dev' }, el('img', { width, height: high, src: `/img/${name}.webp`, alt: '' }))
+  all.style.height = height + 'px'
+  all.style.width = Math.round(height * width / high) + 'px'
+  return all
+}
+/** Both are there, and only the one for this look is shown and fetched. */
+const logo = (name, [width, height], kind = '') => ['light', 'dark'].map(theme => el('img', { loading: 'lazy', width, height, class: `${kind} on-${theme}`, src: `/img/${name}-${theme}.webp`, alt: '' }))
+const dot = (words, kind = '') => el('span', { class: 'dot ' + kind }, words)
+const row = (words, note, end, start) => el('div', { class: 'row' }, start, el('div', {}, el('b', {}, words), note && el('small', {}, note)), end)
+const go = (to, words, note) => el('a', { class: 'row', href: '#/' + to }, el('div', {}, el('b', {}, words), note && el('small', {}, note)), icon('chev', 'chev'))
+const part = (name, more, ...rows) => el('section', {}, el('div', { class: 'label' }, el('h2', {}, name), more), el('div', { class: 'group' }, ...rows))
+
+function button(words, work, kind = 'link') {
+  const one = el('button', { type: 'button', class: kind }, words)
+  one.onclick = () => run(work, one)
   return one
 }
-function button(words, work, kind) {
-  const one = el('button', { type: 'button', class: kind || '' }, words)
-  one.onclick = () => run(work, one)
+// Google and Apple have rules for these buttons: their own mark, only their colours, and the same size for both.
+function through(provider, work) {
+  const one = button('', work, provider)
+  one.setAttribute('aria-label', 'Continue with ' + NAMES[provider])
+  one.append(el('img', { src: { google: '/google.png', apple: '/apple.svg' }[provider], width: 22, height: 22, alt: '' }))
   return one
 }
 async function run(work, one) {
@@ -66,27 +106,30 @@ async function run(work, one) {
   wrong = ''
   try {
     await work()
+    if (one) one.disabled = false
   } catch (error) {
-    wrong = error.why || (error.name === 'NotAllowedError' ? 'The passkey wasn’t used.' : error.name === 'InvalidStateError' ? 'This device already has a passkey for this page.' : 'That didn’t work.')
+    wrong = error.why || (error.name === 'NotAllowedError' ? 'The passkey wasn’t used. Try again.' : error.name === 'InvalidStateError' ? 'This device already has a passkey for this page.' : 'That didn’t work.')
     await show()
   }
 }
-const said = () => wrong && el('p', { class: 'bad', role: 'alert' }, wrong)
-function put(title, start, ...parts) {
-  main.replaceChildren(...[...start, el('h1', { tabIndex: -1 }, title), ...parts].filter(Boolean))
-  document.title = title === 'Tiptop' ? title : title + ', Tiptop'
+const said = () => el('p', { class: 'said', role: 'alert' }, wrong)
+
+/* ---------- Before somebody is in, and between ---------- */
+
+function door(title, note, ...parts) {
+  shown = null
+  header.hidden = true
+  closeCard()
+  main.className = 'door'
+  const isFirst = title === 'Tiptop'
+  main.replaceChildren(...(isFirst ? logo('logo', [760, 665], 'logo') : [finger()]), el('h1', { tabIndex: -1 }, title), ...(note ? [el('p', { class: 'note' }, note)] : []),
+    ...parts.filter(one => one?.matches?.('.codes')), el('div', { class: 'in' }, ...parts.filter(one => one && !one.matches('.codes')), said()))
+  document.title = isFirst ? title : title + ', Tiptop'
   if (!wrong) main.querySelector('h1').focus()
 }
-/** Before somebody is in, and between: one quiet card in the middle. */
-function door(title, ...parts) {
-  shown = null
-  nav.hidden = true
-  main.className = 'door'
-  put(title, [el('img', { class: 'icon', src: '/icon.svg', alt: '' })], el('div', { class: 'card' }, ...[said(), ...parts].filter(Boolean)))
-}
 function typed(words, name, work, more) {
-  const field = el('input', { autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true, ...more })
-  const form = el('form', {}, el('label', {}, words, field), el('button', { type: 'submit' }, name))
+  const field = el('input', { class: 'field', autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true, ...more })
+  const form = el('form', {}, el('label', {}, words, field), el('button', { type: 'submit', class: 'main' }, name))
   form.onsubmit = event => { event.preventDefault(); run(() => work(field.value), form.lastChild) }
   return form
 }
@@ -98,11 +141,11 @@ async function leave(provider) {
 
 function recovery(codes) {
   wrong = ''
-  door('Your recovery codes', el('p', {}, 'If you lose your second step, one of these lets you set up a new one. Each works once. Keep them somewhere safe: they are shown only now.'),
-    el('div', { class: 'codes' }, ...codes.map(code => el('code', {}, code))), button('I have kept them', show, 'main'))
+  door('Keep these codes safe', 'If you lose your passkeys, each of these helps once. You see them only now.',
+    el('div', { class: 'codes', translate: false }, ...codes.map(code => el('code', {}, code))), button('I kept them', show, 'main'))
 }
 function authenticator(made) {
-  door('Your authenticator app', el('p', {}, 'Scan this, or type the key. Then type the code that the app shows.'),
+  door('Your authenticator app', 'Scan this, or type the key. Then type the code that the app shows.',
     el('img', { class: 'key', src: 'data:image/png;base64,' + made.picture, alt: 'The key as a picture' }), el('code', {}, made.secret),
     codeField(async code => { const done = await ask('code', { code }); done.recovery ? recovery(done.recovery) : await show() }))
 }
@@ -110,12 +153,11 @@ function authenticator(made) {
 function half(me) {
   const stop = button('Not now', async () => { await ask('out', {}); await show() })
   if (me.mustSetUp) {
-    return door('One more step', el('p', {}, 'Signing in here always takes a second step. With a passkey, a fingerprint or a look is enough from now on.'),
-      me.passkey && el('p', {}, 'Then remove the passkey you lost, under “Your sign-in”.'),
+    return door('One more step', 'Make a passkey. From then on a fingerprint or a look is enough.' + (me.passkey ? ' Then remove the one you lost, at your sign-in.' : ''),
       button('Make a passkey', async () => recovery((await makePasskey(await ask('setup', { what: 'addPasskey' }))).recovery), 'main'),
       me.role !== 'super' && !me.passkey && button('Use an authenticator app', async () => authenticator(await ask('setup', { what: 'addCode' }))), stop)
   }
-  door('Second step', me.passkey && button('Use your passkey', async () => { await ask('second', { passkey: await usePasskey(await ask('second/ask', {})) }); await show() }, 'main'),
+  door('Second step', '', me.passkey && button('Use your passkey', async () => { await ask('second', { passkey: await usePasskey(await ask('second/ask', {})) }); await show() }, 'main'),
     me.code && codeField(async code => { await ask('second', { code }); await show() }),
     me.recovery && el('details', {}, el('summary', {}, 'I’ve lost it'), typed('One of your recovery codes', 'Continue', async code => { await ask('second', { recovery: code }); await show() })), stop)
 }
@@ -126,119 +168,288 @@ function act(what, done) {
     const question = await ask('ask', what)
     const go = async proof => done(await ask('do', { do: what, proof }))
     if (!question.code) return go({ passkey: await usePasskey(question) })
-    door('Is it you?', codeField(code => go({ code })), button('Not now', show))
+    door('Is it you?', '', codeField(code => go({ code })), button('Not now', show))
   }
 }
 
-function yourSignIn(me) {
-  const row = (words, soft, work, name) => el('div', { class: 'row' }, el('div', {}, el('p', {}, words), soft && el('p', { class: 'soft' }, soft)), work && button(name || 'Remove', work))
-  return [
-    el('section', { class: 'card' }, el('h2', {}, 'Passkeys'), ...me.passkeys.map(one => row(one.name, 'Since ' + date(one.made), act({ what: 'removePasskey', id: one.id }, show))),
-      button('Add a passkey', act({ what: 'addPasskey' }, async question => { await makePasskey(question); await show() }))),
-    el('section', { class: 'card' }, el('h2', {}, 'Other second steps'),
-      // It doesn't sign a super admin in, so there is none to set up.
-      me.code ? row('Authenticator app', '', act({ what: 'removeCode' }, show)) : me.role !== 'super' && row('Authenticator app', 'Not set up', act({ what: 'addCode' }, authenticator), 'Set up'),
-      row('Recovery codes', me.recoveryLeft + ' left', act({ what: 'newRecovery' }, made => recovery(made.recovery)), 'Make new ones')),
-    el('section', { class: 'card' }, el('h2', {}, 'Sign in with'), ...Object.keys(NAMES).map(provider => me.ways.includes(provider)
-      ? row(NAMES[provider], '', act({ what: 'removeWay', provider }, show)) : row(NAMES[provider], 'Not added', act({ what: 'addWay', provider }, made => { location.href = made.to }), 'Add'))),
-    el('section', { class: 'card' }, el('h2', {}, 'Signed in'), ...me.sessions.map(one => row(one.browser, one.isThis ? 'This one' : 'Last used ' + date(one.used))),
-      button('Sign out', async () => { await ask('out', {}); await show() }), button('Sign out everywhere', async () => { await ask('out/everywhere', {}); await show() })),
-    el('section', { class: 'card' }, el('h2', {}, 'What happened'), ...me.log.map(one => row(HAPPENED[one.what] || one.what, [NAMES[one.about] || one.about, date(one.at)].filter(Boolean).join(', ')))),
-  ]
+/* ---------- What the pages say ---------- */
+
+const PLATFORMS = {
+  mac: { name: 'Mac', height: 176 },
+  iphone: { name: 'iPhone and iPad', height: 206, store: 'Apple', testers: 'TestFlight' },
+  android: { name: 'Android', height: 200, store: 'Google', testers: 'Google’s internal test' },
+  windows: { name: 'Windows', height: 184, store: 'Microsoft' },
+}
+const IDS = Object.keys(PLATFORMS)
+/** A second version of the same day is "1.26.1231 (2)" in the text and "1.26.1231" everywhere else. */
+const plain = name => name.split(' ')[0]
+
+/** What we know of one platform. Only what somebody told us: what nobody told us says so. */
+function known(id) {
+  const { new: news, testers, everybody, stores } = board
+  const newest = news[0]?.version
+  if (id === 'mac') {
+    // The list for testers stays behind when everybody has something newer, and then they take that.
+    const has = testers && everybody ? (testers.build > everybody.build ? testers : everybody) : testers || everybody
+    // The name alone doesn't tell two versions of one day apart. The build that went to the stores does.
+    const sent = [stores?.iphone, stores?.android].find(one => one?.version === newest)
+    const isNewest = one => Boolean(newest && one && one.name === plain(newest) && (sent ? one.build >= sent.build : newest === one.name))
+    return { testers: has?.name, build: has?.build, testersNote: has ? 'Early list, build ' + has.build : 'No answer', all: everybody?.name, allNote: everybody ? 'Download on the website' : 'No answer',
+      hasNewest: isNewest(has), isOut: isNewest(everybody), canRelease: Boolean(testers && everybody && testers.build > everybody.build) }
+  }
+  if (id === 'windows') return { testersNone: 'None yet', testersNote: 'No test version for Windows', allNote: 'Only Microsoft can say' }
+  const one = stores?.[id]
+  return { testers: one && plain(one.version), testersNone: stores ? 'Not known here yet' : 'No answer', testersNote: one ? `${PLATFORMS[id].testers}, build ${one.build}` : stores ? 'None of the last releases went there' : '',
+    allNote: `Only ${PLATFORMS[id].store} can say`, hasNewest: Boolean(newest && one?.version === newest) }
 }
 
-const PAGES = {
-  releases: ['Releases', 'M10 13V3M6 7l4-4 4 4M3 12v5h14v-5'],
-  tests: ['Tests', 'M4 10.5l4 4 8-9'],
-  server: ['Server', 'M3 4h14v5H3zM3 11h14v5H3zM6 6.5h.01M6 13.5h.01'],
-  signin: ['Your sign-in', 'M10 9a3 3 0 100-6 3 3 0 000 6M4 17c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5'],
-}
-const wanted = () => { const name = location.hash.replace(/^#\/?/, ''); return Object.hasOwn(PAGES, name) ? name : 'releases' }
-/** Which page stands there, or null while the door does. What it was drawn from, and what the server last said. */
-let shown = null, drawn = '', board = null
+const isSilent = () => !board.new.length && !board.everybody && !board.testers && !board.stores
+const signerIs = ({ signer } = board) => !signer ? 'unknown' : signer.stopped ? 'stopped' : Date.now() - Date.parse(signer.time) < 26 * 3600 * 1000 ? 'awake' : 'silent'
 
-function picture(path) {
-  const make = name => document.createElementNS('http://www.w3.org/2000/svg', name)
-  const [all, line] = [make('svg'), make('path')]
-  all.setAttribute('viewBox', '0 0 20 20')
-  all.setAttribute('aria-hidden', 'true')
-  line.setAttribute('d', path)
-  all.append(line)
-  return all
+/** The runs of one change together. The newest of each kind comes first and is the one that counts. */
+function changes() {
+  const all = new Map()
+  for (const run of board.runs) {
+    const key = [run.kind === 'Release', run.merged, run.title].join()
+    if (!all.has(key)) all.set(key, [])
+    if (!all.get(key).some(other => other.kind === run.kind)) all.get(key).push(run)
+  }
+  return [...all.values()]
+}
+const KINDS = { CI: 'Mac, iPhone, Android or server', Windows: 'Windows' }
+const list = names => names.join(', ').replace(/, ([^,]*)$/, ' and $1')
+/** How a change is doing, and the run that decides it. */
+function result(runs) {
+  // GitHub calls a release failed when one of several tries was. What counts is what went out.
+  const shipped = runs[0].kind === 'Release' && runs[0].status === 'completed' && board.stores?.runs.find(one => one.id === runs[0].id)
+  if (shipped) return [!shipped.missing.length ? dot('Passed') : dot(shipped.missing.includes('Mac') ? 'Nothing went out' : list(shipped.missing) + ' didn’t go out', 'bad'), runs[0]]
+  const failed = runs.find(run => ['failure', 'timed_out', 'startup_failure'].includes(run.result))
+  if (failed) return [dot(KINDS[failed.kind] ? KINDS[failed.kind] + ' failed' : 'Failed', 'bad'), failed]
+  const goesOn = runs.find(run => run.status !== 'completed')
+  if (goesOn) return [dot(goesOn.status === 'in_progress' ? 'Running' : 'Waiting for a machine', 'away'), goesOn]
+  const stopped = runs.find(run => run.result === 'cancelled')
+  if (stopped) return [dot('Stopped', 'away'), stopped]
+  return [runs.some(run => run.result === 'success') ? dot('Passed') : dot('Not needed', 'away'), runs[0]]
+}
+
+/* ---------- Pages ---------- */
+
+/** The middle of Releases: the devices, and which version is where. */
+function stage(at, now, choose) {
+  const side = (name, version, none, note) => el('div', {}, el('h3', {}, name), el('strong', { class: version ? '' : 'none' }, version || none), el('small', {}, note))
+  // The devices are for the pointer only: the keyboard and a screen reader have the row above.
+  return [el('div', { class: 'stage', 'aria-hidden': true }, ...IDS.map((one, i) => {
+    const each = el('button', { type: 'button', tabIndex: -1 }, device(one, Math.round(PLATFORMS[one].height * 1.24)))
+    each.dataset.at = (i - at + 4) % 4
+    each.onclick = () => choose(one)
+    return each
+  })), el('div', { class: 'versus num' }, side('Testers', now.testers, now.testersNone || 'No answer', now.testersNote), icon('arrow'),
+    side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote))]
+}
+
+const PAGES = { home: 'Home', releases: 'Releases', server: 'Server', you: 'Your sign-in' }
+const hero = (title, note, ...more) => el('section', { class: 'hero' }, el('h1', { tabIndex: -1 }, title), el('p', {}, note), ...more)
+
+const DRAW = {
+  home(me) {
+    const [silent, newest] = [isSilent(), board.new[0] && plain(board.new[0].version)]
+    const now = Object.fromEntries(IDS.map(id => [id, known(id)]))
+    const some = IDS.filter(id => now[id].hasNewest)
+    const isShipping = board.runs.some(run => run.kind === 'Release' && run.merged && run.status !== 'completed')
+    const [title, note] = silent ? ['Can’t see the versions', 'No answer. We try again every five minutes.'] : !newest ? ['Can’t see the newest version', 'No answer. We try again every five minutes.']
+      : some.length ? [newest + ' is with testers', now.mac.isOut ? 'Everybody has it on the Mac.' : 'Try it on your devices first.']
+        : [newest + ' isn’t with testers yet', isShipping ? 'It’s on its way.' : 'See below what waits.']
+    const says = (version, none) => el('dd', { class: version ? '' : 'soft' }, version || (none || 'No answer').replace(' here yet', ''))
+    const devices = IDS.map(id => el('a', { href: '#/releases/' + id }, el('span', { class: 'place' }, device(id, PLATFORMS[id].height)), el('b', {}, PLATFORMS[id].name),
+      el('dl', { class: 'num' }, el('dt', {}, 'Testers'), says(now[id].testers, now[id].testersNone), el('dt', {}, 'Everybody'), says(now[id].all, id === 'mac' ? '' : 'Not known'))))
+    const signer = signerIs()
+    const names = { mac: 'Mac', iphone: 'iPhone, iPad', android: 'Android' }
+    // The same window as behind "Release…". There the owner sees why it waits.
+    const waits = (words, note) => {
+      if (!isMac || me.role !== 'super' || !['awake', 'stopped'].includes(signer)) return go('releases/mac', words, note)
+      const one = el('button', { type: 'button', class: 'row' }, el('div', {}, el('b', {}, words), el('small', {}, note)), icon('chev', 'chev'))
+      one.onclick = signerWindow
+      return one
+    }
+    const needs = !newest ? [] : ['mac', 'iphone', 'android'].filter(id => (id === 'mac' ? board.testers && board.everybody : board.stores) && !now[id].hasNewest).map(id =>
+      (id === 'mac' ? waits : go.bind(null, 'releases/' + id))(`${PLATFORMS[id].name} testers don’t have ${newest}`, id !== 'mac' ? (isShipping ? 'It’s on its way' : 'It wasn’t sent') : { stopped: 'The signer has stopped', awake: 'It waits on your Mac', silent: 'No sign of life from the signer', unknown: 'We can’t see the signer right now' }[signer]))
+    if (newest && some.length && !now.mac.isOut) needs.unshift(go('releases/' + some[0], `Try ${newest} on your devices`, list(some.flatMap(id => names[id].split(', ')))))
+    if (signer === 'silent' || signer === 'stopped' && now.mac.hasNewest) needs.push(go('server', signer === 'silent' ? 'No sign of life from the signer' : 'The signer has stopped', 'New Mac versions wait'))
+    const tests = changes()[0]
+    const running = [['server', board.server?.works], ['website', board.website]].filter(([, works]) => !works).map(([name]) => name)
+    return [hero(title, note), el('nav', { class: 'line', 'aria-label': 'Versions' }, ...devices), el('div', { class: 'two' },
+      part('Needs you', null, ...(needs.length ? needs : [row(el('span', { class: 'soft' }, board.missing.length ? 'We can’t tell everything right now' : 'Nothing right now'))])),
+      part('Running', el('a', { class: 'link', href: '#/server' }, 'Show all'), row('Server and website', running.length === 1 ? `The ${running[0]} doesn’t answer` : '', running.length ? dot('No answer', 'bad') : dot('Working')),
+        row('Tests of the newest change', '', tests ? result(tests)[0] : dot('No answer', 'bad'))))]
+  },
+  releases(me, id) {
+    const at = Math.max(0, IDS.indexOf(id)), [now, news] = [known(IDS[at]), board.new[0]]
+    const choose = one => { history.replaceState(null, '', '#/releases/' + one); draw() }
+    const choice = el('div', { class: 'choice', role: 'group', 'aria-label': 'Platform' }, ...IDS.map(one => {
+      const each = el('button', { type: 'button', 'aria-pressed': one === IDS[at] }, PLATFORMS[one].name)
+      each.onclick = () => choose(one)
+      return each
+    }))
+    return [el('div', { class: 'hero' }, el('h1', { tabIndex: -1, class: 'mid' }, 'Releases'), choice, ...stage(at, now, choose),
+      el('div', { class: 'act' }, ...release(me, IDS[at], now))),
+    news && el('section', { class: 'group news' }, el('h2', {}, 'What’s new in ' + plain(news.version)),
+      el('div', { class: 'cols' }, ...news.groups.map(group => el('div', {}, el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point))))))) ]
+  },
+  server() {
+    const { server, website, signer } = board, is = signerIs()
+    const [title, note] = !server?.works ? ['The server doesn’t answer', website ? 'The website does.' : 'The website doesn’t either.'] : !website ? ['The website doesn’t answer', 'The server does.']
+      : { stopped: ['The signer has stopped', 'New Mac versions wait. The server and the website work.'], silent: ['No sign of life from the signer', 'New Mac versions wait. The server and the website work.'],
+          unknown: ['The server works', 'We can’t see the signer right now.'], awake: ['Everything works', 'Server, website and signer.'] }[is]
+    const machine = (picture, height, name, state, soft) => el('div', {}, el('span', { class: 'place' }, device(picture, height)), el('b', {}, name), state, el('small', {}, soft))
+    const works = good => good ? dot('Working') : dot('No answer', 'bad')
+    return [hero(title, note), el('div', { class: 'shelf' }, machine('website', 150, 'Website', works(website), 'tiptop.biskremer.com'),
+      machine('server', 142, 'Server', works(server?.works), server?.works ? `Answers in ${(server.ms / 1000).toFixed(1)} seconds, build ${server.build.slice(0, 7)}` : ''),
+      machine('signer', 92, 'Signer', { stopped: dot('Stopped', 'bad'), awake: dot('Awake'), silent: dot('No sign of life', 'bad'), unknown: dot('No answer', 'bad') }[is], signer ? 'Last heard ' + when(signer.time) : 'On your Mac')),
+    el('div', { class: 'stack' }, part('Tests', el('span', { class: 'soft small' }, 'Each line is one change'), ...(board.runs.length ? changes().slice(0, 10).map(runs => {
+      const [state, run] = result(runs)
+      const isShip = run.kind === 'Release'
+      const one = row(isShip ? 'Shipping: all apps' : run.title, When(runs[0].start) + (isShip ? '' : run.merged ? ', after the merge' : ', before the merge'), el('div', { class: 'runs' }, state,
+        el('a', { class: 'soft', href: 'https://github.com/BiskremMuhammad/tiptop-remote/actions/runs/' + Number(run.id), target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open at GitHub' }, icon('out'))))
+      one.classList.add('test')
+      return one
+    }) : [row(el('span', { class: 'soft' }, 'No answer'))])))]
+  },
+  you(me) {
+    const again = async () => { await show() }
+    const theme = root.dataset.theme
+    const looks = el('div', { class: 'choice', role: 'group', 'aria-label': 'Appearance' }, ...[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([name, words]) => {
+      const one = el('button', { type: 'button', 'aria-pressed': theme === name }, words)
+      one.onclick = () => {
+        root.dataset.theme = name
+        try { localStorage.setItem('look', name) } catch { /* Then it lasts until the page is closed. */ }
+        looks.querySelectorAll('button').forEach(other => other.setAttribute('aria-pressed', other === one))
+      }
+      return one
+    }))
+    return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Your sign-in'), el('p', {}, `${ROLES[me.role] || me.role}, ${me.email}`)), button('Sign out', async () => { await ask('out', {}); await again() })),
+      el('div', { class: 'two' }, el('div', { class: 'stack' },
+        part('Passkeys', button('Add', act({ what: 'addPasskey' }, async question => { await makePasskey(question); await again() })), ...me.passkeys.map(one => row(one.name, 'Since ' + when(one.made), button('Remove', act({ what: 'removePasskey', id: one.id }, again))))),
+        part('If you lose them', null, row('Recovery codes', me.recoveryLeft + ' left', button('Make new ones', act({ what: 'newRecovery' }, made => recovery(made.recovery)))),
+          // It doesn't sign a super admin in, so there is none to set up.
+          me.code ? row('Authenticator app', 'Set up', button('Remove', act({ what: 'removeCode' }, again))) : me.role !== 'super' && row('Authenticator app', 'Not set up', button('Set up', act({ what: 'addCode' }, authenticator)))),
+        part('Sign in with', null, ...Object.keys(NAMES).map(provider => me.ways.includes(provider) ? row(NAMES[provider], 'Added', button('Remove', act({ what: 'removeWay', provider }, again)))
+          : row(NAMES[provider], 'Not added', button('Add', act({ what: 'addWay', provider }, made => { location.href = made.to })))))),
+      el('div', { class: 'stack' }, part('Look', null, row('Appearance', 'Only in this browser', looks)),
+        part('Signed in', button('Sign out everywhere', async () => { await ask('out/everywhere', {}); await again() }), ...me.sessions.map(one => row(one.browser, one.isThis ? 'This one' : 'Last used ' + when(one.used)))),
+        part('What happened', null, ...me.log.map(one => row(HAPPENED[one.what] || one.what, [When(one.at), NAMES[one.about] || one.about].filter(Boolean).join(', '))))))]
+  },
+}
+const ROLES = { super: 'Super admin', admin: 'Admin', support: 'Support', viewer: 'Viewer' }
+
+/* ---------- Releasing ---------- */
+
+/** The signer's own window on the owner's Mac. Everything that counts happens there: it says what goes out, asks for the finger and decides. This page tells it nothing. */
+const SIGNER = 'http://localhost:47201/?window'
+// An iPad calls itself a Mac, but has fingers.
+const isMac = /^Mac/.test(navigator.platform) && !navigator.maxTouchPoints
+
+function release(me, id, now) {
+  const says = words => [el('p', { class: 'soft' }, words)]
+  if (id === 'windows') return says('Windows goes out by hand, at Microsoft.')
+  if (id !== 'mac') return says(now.testers ? `Releasing from here doesn’t work yet. It goes out by hand, at ${PLATFORMS[id].store}.` : 'Nothing to release yet.')
+  if (!now.testers || !now.all) return says('We can’t see the versions right now.')
+  if (!now.canRelease) return says(now.hasNewest || !board.new[0] ? 'Everybody has what the testers have.' : plain(board.new[0].version) + ' isn’t with the testers yet.')
+  if (me.role !== 'super') return says('Only super admins release.')
+  const one = el('button', { type: 'button', class: 'main' }, 'Release…')
+  one.onclick = () => askRelease(now)
+  return [one]
+}
+/** Only after a press by a person. */
+function signerWindow() {
+  window.open(SIGNER, '_blank', 'popup,noopener,noreferrer,width=420,height=600')
+  openCard(el('div', { class: 'ask' }, el('h2', {}, 'Go on in the small window'), el('p', {}, 'Nothing opened? Release from your Mac.'), el('div', { class: 'end' }, closer('Done', 'main'))))
+}
+function askRelease(now) {
+  if (!isMac) return openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, 'Release on your Mac'), el('p', {}, 'Open this page there. It asks for Touch ID.'), el('div', { class: 'end' }, closer('Done', 'main'))))
+  const step = (number, words, note) => row(words, note, null, el('span', { class: 'n' }, number))
+  const start = el('button', { type: 'button', class: 'main' }, 'Continue')
+  start.onclick = signerWindow
+  openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, `Release ${now.testers} to everybody?`), el('p', {}, 'Mac, build ' + now.build),
+    el('div', { class: 'group' }, step('1', 'You say yes', 'With Touch ID, in a small window on your Mac'), step('2', 'Your Mac checks and signs it', 'It says no when something is still open'), step('3', 'Everybody gets it', 'Their Macs update by themselves')),
+    el('div', { class: 'end' }, start, closer('Not now'))))
+}
+
+/* ---------- Cards ---------- */
+
+function openCard(inside, kind = '') {
+  card.className = kind
+  card.replaceChildren(...[inside].flat())
+  if (!card.open) card.showModal()
+}
+const closeCard = () => { if (card.open) card.close() }
+function closer(words, kind = 'link') {
+  const one = el('button', { type: 'button', class: kind }, words)
+  one.onclick = closeCard
+  return one
+}
+card.onclick = event => { if (event.target === card || event.target.closest('a')) closeCard() }
+
+/* ---------- Showing ---------- */
+
+const wanted = () => { const [name, id] = location.hash.replace(/^#\/?/, '').split('/'); return [Object.hasOwn(PAGES, name) ? name : 'home', id] }
+/** Which page stands there, or null while the door does. Who looks, what it was drawn from, what the server last said and why it says nothing. */
+let shown = null, who = null, drawn = '', board = null, silence = ''
+
+function frame() {
+  const [tabs, face] = [Object.entries(PAGES).filter(([name]) => name !== 'you'), () => el('span', { class: 'face', 'aria-hidden': true }, who.email[0].toUpperCase())]
+  const current = name => name === shown && { 'aria-current': 'page' }
+  const menu = el('button', { type: 'button', class: 'burger', 'aria-label': 'Menu' }, icon('menu'))
+  menu.onclick = () => openCard([...tabs.map(([name, words]) => el('a', { class: 'row', href: '#/' + name, ...current(name) }, el('div', {}, el('b', {}, words)))),
+    el('a', { class: 'row', href: '#/you', ...current('you') }, face(), el('div', {}, el('b', {}, PAGES.you), el('small', {}, who.email)))], 'menu')
+  header.hidden = false
+  header.replaceChildren(el('a', { class: 'brand', href: '#/home' }, ...logo('logo-small', [138, 116]), 'Tiptop Dashboard'),
+    el('nav', { class: 'tabs', 'aria-label': 'Pages' }, ...tabs.map(([name, words]) => el('a', { href: '#/' + name, ...current(name) }, words))),
+    el('a', { class: 'me', href: '#/you', 'aria-label': PAGES.you, ...current('you') }, 'You', face()), menu)
 }
 
 function inside(me) {
-  shown = wanted()
-  nav.hidden = false
-  nav.replaceChildren(el('div', { class: 'brand' }, el('img', { src: '/icon.svg', alt: '' }), 'Tiptop Admin'),
-    ...Object.entries(PAGES).map(([name, [words, path]]) => el('a', { href: '#/' + name, ...(name === shown && { 'aria-current': 'page' }) }, picture(path), words)))
-  main.className = shown === 'signin' ? 'narrow' : ''
-  put(PAGES[shown][0], [said()], el('p', { class: 'soft small', id: 'fresh' }, shown === 'signin' ? me.email : ''), el('div', { id: 'body' }, ...(shown === 'signin' ? yourSignIn(me) : [])))
-  wrong = drawn = ''
+  const isNew = shown !== wanted()[0]
+  who = me
+  shown = wanted()[0]
+  drawn = ''
+  frame()
+  main.className = isNew ? 'new' : ''
+  document.title = (shown === 'home' ? '' : PAGES[shown] + ', ') + 'Tiptop Dashboard'
   draw()
+  if (isNew && !wrong) main.querySelector('h1').focus({ preventScroll: true })
+  wrong = ''
   look()
 }
 
-const part = (...inside) => el('section', { class: 'card' }, ...inside)
-const place = (words, says, soft) => el('div', { class: 'place' }, el('b', {}, words), el('span', {}, says), soft && el('span', { class: 'soft small' }, soft))
-const points = news => news.groups.flatMap(group => [el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point)))])
-const version = (one, build) => one ? one.name + (build ? ' (' + one.build + ')' : '') : 'No answer'
-
-const DRAW = {
-  releases({ new: news, everybody, testers, signer }) {
-    const [newest, ...older] = news
-    // A name can come again with a higher build, so the number under both is what counts.
-    const isTested = testers && testers.build > (everybody?.build || 0)
-    const [kind, says] = !newest ? ['soft', 'No answer'] : isTested && testers.name === newest.version ? ['run', 'With testers'] : everybody?.name === newest.version ? ['ok', 'Everybody has it']
-      : signer?.stopped ? ['soft', 'Built and held back'] : ['soft', 'Not with testers yet']
-    const both = isTested && testers.name === everybody?.name
-    return [el('div', { class: 'two' },
-      part(el('p', { class: 'soft small' }, 'Newest version'), newest && el('p', { class: 'big' }, newest.version), el('p', { class: kind }, says), ...(newest ? points(newest) : [])),
-      part(el('h2', {}, 'Who has what'), place('Mac, everybody', version(everybody, both)), place('Mac, testers', version(isTested ? testers : everybody, both)))),
-    older.length > 0 && el('h2', { class: 'over' }, 'Older versions'),
-    older.length > 0 && part(...older.map(one => el('details', {}, el('summary', {}, one.version), ...points(one))))]
-  },
-  tests({ runs }) {
-    const KINDS = { CI: 'Mac, iPhone, Android, server', Windows: 'Windows', Release: 'All apps' }
-    const word = run => run.status !== 'completed' ? (run.status === 'in_progress' ? ['run', 'Running'] : ['soft', 'Waiting for a machine'])
-      : { success: ['ok', 'Passed'], failure: ['bad', 'Failed'], timed_out: ['bad', 'Took too long'], cancelled: ['soft', 'Stopped, a newer one replaced it'] }[run.result] || ['soft', 'Not needed']
-    const changes = new Map()
-    for (const run of runs) {
-      const key = [run.kind === 'Release', run.merged, run.title].join()
-      if (!changes.has(key)) changes.set(key, [])
-      // The newest of each kind comes first and is the one that counts.
-      if (!changes.get(key).some(other => other.kind === run.kind)) changes.get(key).push(run)
-    }
-    return [el('p', { class: 'soft' }, 'Each line is one change. GitHub builds the app and tries it on its own machines.'),
-      part(...[...changes.values()].slice(0, 12).map(([first, ...more]) => el('div', { class: 'change' },
-        el('div', {}, el('h3', {}, first.kind === 'Release' ? 'Shipping: all apps' : first.title),
-          el('p', { class: 'soft small' }, (first.kind === 'Release' ? 'Release' : first.merged ? 'Tested again after the merge' : 'Before the merge') + ', ' + date(first.start))),
-        el('div', { class: 'chips' }, ...[first, ...more].sort((a, b) => a.kind.localeCompare(b.kind)).map(run => {
-          const [kind, says] = word(run)
-          return el('a', { class: 'chip', href: 'https://github.com/BiskremMuhammad/tiptop-remote/actions/runs/' + Number(run.id), target: '_blank', rel: 'noreferrer' }, el('b', {}, KINDS[run.kind]), ' ', el('span', { class: kind }, says))
-        }))))), !runs.length && el('p', { class: 'soft' }, 'No answer')]
-  },
-  server({ server, website, signer }) {
-    const awake = signer && Date.now() - Date.parse(signer.time) < 26 * 3600 * 1000
-    const one = (words, isGood, says, soft) => part(el('h2', {}, words), el('p', { class: 'big ' + (isGood ? 'ok' : 'bad') }, says), soft && el('p', { class: 'soft' }, soft))
-    return [el('div', { class: 'three' },
-      one('Tiptop server', server?.works, server?.works ? 'Working' : 'No answer', server?.works && 'Answers in ' + server.ms + ' milliseconds. Build ' + server.build.slice(0, 7)),
-      one('Website', website, website ? 'Working' : 'No answer', 'tiptop.biskremer.com'),
-      one('Signer', awake && !signer.stopped, !awake ? 'No answer' : signer.stopped ? 'Stopped' : 'Awake', signer && 'Last sign of life ' + date(signer.time)))]
-  },
+const SOURCES = { everybody: 'Mac versions', testers: 'Mac versions', stores: 'iPhone and Android testers', new: 'What’s new', runs: 'Tests', signer: 'Signer' }
+/** When it last looked, and what gave no answer then. */
+function looked() {
+  if (shown === 'you' || !board?.at) return ''
+  const missing = [...new Set(board.missing.map(name => SOURCES[name]))]
+  const says = board.missing.length === Object.keys(SOURCES).length ? 'Nothing answered.' : missing.length ? 'No answer: ' + missing.join(', ') + '.' : ''
+  return [`Looked ${when(board.at)}.`, silence, says].filter(Boolean).join(' ')
 }
-
-const SOURCES = { everybody: 'versions for everybody', testers: 'versions for testers', new: 'what is new', runs: 'tests', signer: 'signer' }
 function draw() {
-  if (!DRAW[shown]) return
+  if (!shown) return
   const fresh = document.getElementById('fresh')
-  if (!board?.at) return void (fresh.textContent = 'Loading')
-  fresh.textContent = 'Looked at ' + date(board.at) + (board.missing.length ? '. No answer: ' + board.missing.map(name => SOURCES[name]).join(', ') : '')
+  const line = looked()
+  const now = JSON.stringify([shown, wanted()[1], shown === 'you' ? who : { ...board, at: board?.at && 1 }, board ? '' : silence])
   // Only what changed is drawn again, so the keyboard's place isn't lost.
-  const now = JSON.stringify({ ...board, at: 0 })
-  if (now === drawn) return
+  if (now === drawn && fresh) return void (fresh.textContent = line)
+  const wasReleases = drawn.startsWith('["releases"')
   drawn = now
-  document.getElementById('body').replaceChildren(...DRAW[shown](board).filter(Boolean))
+  const parts = (shown === 'you' || board?.at ? DRAW[shown](who, wanted()[1]) : [silence ? el('div', { class: 'middle' }, hero('No answer', silence, button('Try again', look, 'main'))) : hero('One moment', 'We’re looking.')]).filter(Boolean)
+  const [stage, next] = [main.querySelector('.stage'), parts[0].querySelector('.stage')]
+  if (wasReleases && stage && next) {
+    // The devices glide, and the choice above them keeps the keyboard.
+    next.childNodes.forEach((one, i) => { stage.childNodes[i].dataset.at = one.dataset.at })
+    parts[0].querySelectorAll('.choice button').forEach((one, i) => main.querySelectorAll('.choice button')[i].setAttribute('aria-pressed', one.getAttribute('aria-pressed')))
+    for (const name of ['.versus', '.act']) main.querySelector(name).replaceWith(parts[0].querySelector(name))
+    main.querySelector('.news')?.remove()
+    if (parts[1]) main.firstChild.after(parts[1])
+    return void (fresh.textContent = line)
+  }
+  main.replaceChildren(...(wrong ? [said()] : []), ...parts, el('p', { class: 'fresh soft small', id: 'fresh' }, line))
 }
 
 let next
@@ -249,25 +460,26 @@ async function look() {
   if (!document.hidden) {
     try {
       board = await ask('board')
-      draw()
+      silence = ''
     } catch (error) {
       if (error.message === 'out' && shown) return show()
-      const fresh = document.getElementById('fresh')
-      if (DRAW[shown] && fresh) fresh.textContent = error.why
+      silence = error.why
     }
+    draw()
   }
   clearTimeout(next)
   next = setTimeout(look, board?.at ? 30000 : 2000)
 }
 addEventListener('hashchange', () => { if (shown) show().then(() => scrollTo(0, 0)) })
+addEventListener('scroll', () => root.classList.toggle('scrolled', scrollY > 8), { passive: true })
 document.addEventListener('visibilitychange', () => { if (!document.hidden) look() })
 
 async function show() {
   const me = await ask('me').catch(error => ({ state: 'broken', why: error.why }))
   if (me.state === 'in') return inside(me)
   if (me.state === 'half') return half(me)
-  if (me.state === 'broken') { wrong = me.why; return door('Tiptop', button('Try again', show)) }
-  door('Tiptop', button('Use a passkey', async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'main'),
-    el('p', { class: 'or' }, 'or'), ...me.ways.map(provider => through(provider, () => leave(provider))))
+  if (me.state === 'broken') { wrong = me.why; return door('Tiptop', '', button('Try again', show, 'main')) }
+  door('Tiptop', '', button('Use a passkey', async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'main'),
+    el('p', { class: 'soft small or' }, 'Or continue with'), el('div', { class: 'ways' }, ...me.ways.map(provider => through(provider, () => leave(provider)))))
 }
 show()
