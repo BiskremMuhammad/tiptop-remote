@@ -468,7 +468,7 @@ await Test("Zoom: its steps and words, what the wheel does, and how fast an edge
     Same(("Fit", "Fit", "165\u00A0%"), (ZoomSteps.Words(1), ZoomSteps.Words(1.004), ZoomSteps.Words(1.65)));
     Same(("Zoom, fit", "Zoom, 165 percent"), (ZoomSteps.Spoken(1), ZoomSteps.Spoken(1.65)));
 
-    // Both keys; a pinch; Ctrl really held; Ctrl held and Windows doesn't know; nothing.
+    // The Windows key; a pinch; Ctrl really held; Ctrl held and Windows doesn't know; nothing.
     Same("True True False False False", string.Join(' ', Zooming.IsMeant(true, false, true), Zooming.IsMeant(false, true, false), Zooming.IsMeant(false, true, true), Zooming.IsMeant(false, false, true), Zooming.IsMeant(false, false, false)));
     var zooming = new Zooming();
     static TimeSpan At(double seconds) => TimeSpan.FromSeconds(seconds);
@@ -485,6 +485,30 @@ await Test("Zoom: its steps and words, what the wheel does, and how fast an edge
 
     Same("1200 1200 700 200 0 0 -700 -1200 -1200", string.Join(' ', ((double[])[-5, 0, 16, 31.999, 32, 400, 784, 800, 900]).Select(at => Math.Round(Zooming.Push(at, 800)))));
     Same(0.0, Zooming.Push(0, 40));
+    return Task.CompletedTask;
+});
+await Test("The wheel pressed on a zoomed picture: a click, or it moves the picture", () =>
+{
+    var drag = new WheelDrag();
+    Same((0.0, 0.0), drag.To(50, 50));
+    Same(false, drag.LetGo());
+    drag.Press(100, 100, (0.5, 0.25));
+    Same((0.0, 0.0), drag.To(104, 100));
+    Same((0.5, 0.25), drag.Spot);
+    Same(true, drag.LetGo());
+    Same(false, drag.IsDown);
+    // Moved, also back to where it began.
+    drag.Press(100, 100, (0.5, 0.25));
+    drag.To(102, 100);
+    Same((5.0, -3.0), drag.To(105, 97));
+    Same((-5.0, 3.0), drag.To(100, 100));
+    Same(true, drag.Moves);
+    Same(false, drag.LetGo());
+    // Something came in between.
+    drag.Press(100, 100, (0.5, 0.25));
+    drag.Forget();
+    Same((0.0, 0.0), drag.To(200, 200));
+    Same(false, drag.LetGo());
     return Task.CompletedTask;
 });
 static string Acts(IEnumerable<Act> acts) => string.Join(", ", acts.Select(act => act.Does switch

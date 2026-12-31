@@ -331,8 +331,8 @@ static partial class Demo
         foreach (var (key, code, down) in keys)
         {
             MustBeInFront(Native.GetForegroundWindow() == window.Handle);
-            // The right Alt and the right Ctrl are the left ones with a mark.
-            keybd_event(key, code, (down ? 0u : 2u) | (key is 0xA3 or 0xA5 ? 1u : 0), 0);
+            // The right Alt and the right Ctrl are the left ones with a mark, and the Windows key has it too.
+            keybd_event(key, code, (down ? 0u : 2u) | (key is 0xA3 or 0xA5 or 0x5B ? 1u : 0), 0);
             await Task.Delay(40);
         }
         await Task.Delay(700);
@@ -741,7 +741,7 @@ static partial class Demo
     /// Everything that zooms, and everything that looks like it but is the other computer's. With the real mouse and real keys.
     static async Task Closer(MainWindow window, AppModel model, string look)
     {
-        const byte control = 0x11, alt = 0x12;
+        const byte control = 0x11, alt = 0x12, windows = 0x5B;
         var session = model.Viewer.Session!;
         var view = Find<SessionView>(window).Single();
         var (wide, high) = (view.ActualWidth, view.ActualHeight);
@@ -782,11 +782,16 @@ static partial class Demo
         await Mouse(window, middle.X, middle.Y, Wheel(-1));
         await Strike(window, (alt, 0x38, false));
         Must(Heard().Contains("scroll 0 -3 held 4") && Is(1.5), "and with Alt");
-        var before = session.Spot(middle.X, middle.Y - bar);
         await Strike(window, (control, 0x1D, true), (alt, 0x38, true));
-        await Mouse(window, middle.X, middle.Y, Wheel(1));
+        await Mouse(window, middle.X, middle.Y, Wheel(-1));
         await Strike(window, (alt, 0x38, false), (control, 0x1D, false));
-        Must(!Heard().Contains("scroll") && Is(1.65), $"with both it is ours, 1.1 closer ({session.Zoom})");
+        Must(Heard().Contains("scroll 0 -3 held 6") && Is(1.5), "and with both");
+        var before = session.Spot(middle.X, middle.Y - bar);
+        await Strike(window, (windows, 0x5B, true));
+        await Mouse(window, middle.X, middle.Y, Wheel(1));
+        await Strike(window, (windows, 0x5B, false));
+        Must(Heard() == "" && Is(1.65), $"with the Windows key it is ours, 1.1 closer, and nobody hears of the key ({session.Zoom})");
+        Must(Native.GetForegroundWindow() == window.Handle, "no Start menu here either");
         var after = session.Spot(middle.X, middle.Y - bar);
         Must(Math.Abs(before.X - after.X) < 0.002 && Math.Abs(before.Y - after.Y) < 0.002, "and what is under the mouse stays there");
         // A key that the hook doesn't know goes to Windows alone. So Windows says Ctrl and the hook holds none, as with a pinch.
@@ -818,6 +823,16 @@ static partial class Demo
         await Still();
         await Mouse(window, wide - 10, middle.Y, (0x4, 0));
         Must(session.Spot(wide, 0).X > 0.998 && Heard() == "button 0 down x1 held 0, button 0 up x1 held 0", "also while it drags, and only the drag goes there");
+        // The wheel pressed.
+        await Mouse(window, middle.X, middle.Y);
+        start = session.Spot(middle.X, middle.Y - bar);
+        await Mouse(window, middle.X, middle.Y, (0x20, 0));
+        await Mouse(window, middle.X + 60, middle.Y + 40);
+        await Mouse(window, middle.X + 60, middle.Y + 40, (0x40, 0));
+        var held = session.Spot(middle.X + 60, middle.Y + 40 - bar);
+        Must(Heard() == "" && Math.Abs(held.X - start.X) < 0.002 && Math.Abs(held.Y - start.Y) < 0.002, "dragged with the wheel, the picture stays under the mouse, and none of it goes there");
+        await Mouse(window, middle.X, middle.Y, (0x20, 0), (0x40, 0));
+        Must(Heard() == "button 2 down x1 held 0, button 2 up x1 held 0", "a click with it does");
         // Dragged up onto the bar: it goes on while the button is held, and stands still once that is let go there.
         await Mouse(window, middle.X, middle.Y, (0x2, 0));
         await Mouse(window, middle.X, bar / 2);

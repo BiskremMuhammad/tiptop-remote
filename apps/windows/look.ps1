@@ -196,6 +196,8 @@ See 'round-hint' @('--look', 'light') 'press:Settings wait:900 press:Experience 
 See 'round-slow' @('--look', 'dark') 'press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 press:Open open late:300 shot:small-slow wait:4500 silent:Slow_connection press:Controls wait:700 press:Leave wait:1500'
 See 'fingers-small' @('--look', 'light', '--touch', '--fingers') 'over small wait:700 press:Open open press:Controls wait:700 shot:controls-touch-small press:Mouse press:Tips wait:700 shot:tips-mouse-small press:Leave wait:1500'
 See 'tips-no-touchpad' @('--look', 'light', '--tips') 'over press:Open open shot:tips-no-touchpad press:Leave wait:1500'
+# All five lines in the smallest window, below the round button: nothing scrolls.
+See 'tips-small' @('--look', 'light', '--touchpad') 'press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 small wait:700 press:Open open press:Controls wait:700 press:Tips wait:700 shot:tips-small press:Controls wait:700 press:Leave wait:1500'
 See 'controls-small' @('--look', 'light') 'over small wait:700 press:Open open report:1 press:Controls,_files_to_save wait:700 shot:controls-small press:Leave wait:1500'
 # Whoever leaves while something about files is on the screen or under way: all of it goes away later, on a page that is gone.
 See 'leaving' @('--look', 'light') 'press:Open open moving:there press:Leave wait:9000 press:Open open moving:here shot:files-saving press:Leave wait:9000'

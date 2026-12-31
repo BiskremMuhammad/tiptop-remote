@@ -34,7 +34,7 @@ sealed partial class SessionView
         session.HasList = true;
         CloseControls();
         CloseTips(seen: true);
-        pressed.Clear();
+        ForgetButtons();
         ForgetFingers();
         list = new(Lines(), session.Displays, session.Pictures, window.UsesFingers, HideList, ByKey) { Margin = new Thickness(0, HasAll ? 0 : BarHeight, 0, 0) };
         Children.Add(list);

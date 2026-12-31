@@ -13,8 +13,8 @@ static class Theme
 {
     public static readonly SolidColorBrush Base = new(), Text = new(), Soft = new(), Line = new(), Fill = new(), Button = new(),
         ButtonText = new(), Panel = new(), Accent = new(), Raised = new(), GoogleLine = new(), AppleFill = new(), AppleText = new(), Online = new(Hex(0x6FA36B)), White = new(Hex(0xFFFFFF)), Selection = new(Hex(0x9F5437)), GoogleText = new(Hex(0x1F1F1F)), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
-    /// Over another computer's picture, and the card on it. See `SeeThrough`.
-    public static readonly SolidColorBrush Cover = new(), Quiet = new();
+    /// Over another computer's picture, around the card with the tips. See `SeeThrough`.
+    public static readonly SolidColorBrush Cover = new();
     /// Of a switch that is off.
     public static readonly SolidColorBrush Track = new();
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
@@ -72,8 +72,7 @@ static class Theme
     public static void SeeThrough()
     {
         var isSolid = !system.AdvancedEffectsEnabled || Native.IsHighContrast();
-        static Color Part(Color color, double strength) => Color.FromArgb((byte)Math.Round(strength * 255), color.R, color.G, color.B);
-        (Cover.Color, Quiet.Color) = (Part(Base.Color, isSolid ? 0.94 : 0.8), Part(Panel.Color, isSolid ? 1 : 0.9));
+        Cover.Color = Color.FromArgb((byte)Math.Round((isSolid ? 0.94 : 0.35) * 255), Base.Color.R, Base.Color.G, Base.Color.B);
     }
 
     /// Windows switched between light and dark. It says so on a thread of its own.

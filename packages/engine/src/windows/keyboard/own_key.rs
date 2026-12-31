@@ -16,7 +16,6 @@ use windows::Win32::{
 };
 
 use super::{ALT_GR_CONTROL, CAPS_LOCK, Pressed, Target, usage};
-use crate::message::Key;
 
 /// Which key it is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, uniffi::Enum)]
@@ -229,6 +228,7 @@ impl Target {
             .iter()
             .chain(&self.windows)
             .chain(&self.dropped)
+            .chain(&self.windows_key)
             .any(|key| {
                 (MODIFIERS.contains(key) || NARRATOR.contains(key)) && *key != self.own.held
             });
@@ -314,18 +314,7 @@ impl Target {
     }
 
     fn send_own(&mut self, down: bool, caps_lock: bool) {
-        let usage = self.own.held;
-        if down {
-            self.held.insert(usage);
-        } else {
-            self.held.remove(&usage);
-        }
-        (self.send)(Pressed::Key(Key {
-            usage: self.change(usage),
-            down,
-            is_repeat: false,
-            modifiers: self.modifiers(caps_lock),
-        }));
+        self.tell(self.own.held, down, caps_lock);
     }
 
     /// This key was let go over another window. If it was ours, it is up now.

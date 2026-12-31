@@ -16,7 +16,9 @@ use windows::Win32::{
     System::Threading::GetCurrentThreadId,
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
-        Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL},
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, GetKeyState, VK_CAPITAL, VK_LBUTTON, VK_RBUTTON,
+        },
         WindowsAndMessaging::*,
     },
 };
@@ -41,6 +43,7 @@ pub enum Pressed {
 
 const CAPS_LOCK: u16 = 0x39;
 const T: u16 = 0x17;
+const WINDOWS_KEYS: [u16; 2] = [0xE3, 0xE7];
 /// The Control that Windows presses along with AltGr. It has no usage, so this stands for it.
 const ALT_GR_CONTROL: (u32, u16) = (0x21D, u16::MAX);
 
@@ -59,6 +62,11 @@ struct Target {
     last: Instant,
     alt_is_command: bool,
     own: Own,
+    /// The Windows key that is down and was pressed alone. As long as `held` hasn't got it, the other computer doesn't know: it may be for
+    /// our zoom.
+    windows_key: Option<u16>,
+    /// It was. Let go now, it says nothing there, or the Start menu would open.
+    is_spent: bool,
     send: Box<dyn Fn(Pressed) + Send>,
 }
 
@@ -87,6 +95,8 @@ impl KeyboardHook {
             last: Instant::now(),
             alt_is_command,
             own: Own::new(),
+            windows_key: None,
+            is_spent: false,
             send: Box::new(send),
         });
         let (tell, started) = mpsc::channel();
@@ -133,9 +143,9 @@ impl KeyboardHook {
             .map_or(0, |target| target.modifiers(is_caps_lock_on()))
     }
 
-    /// Ctrl and Alt are held, as they are printed and nothing else with them: the wheel zooms then.
-    pub fn is_zoom_held() -> bool {
-        target().as_ref().is_some_and(Target::is_zoom_held)
+    /// Whether the Windows key is held and nothing else with it: what the mouse does now is ours then, and that press of the key too.
+    pub fn take_zoom_key() -> bool {
+        target().as_mut().is_some_and(Target::take_zoom_key)
     }
 
     /// Since the last key that went to the other computer. Windows may not count those as use of this PC.
@@ -171,6 +181,7 @@ impl KeyboardHook {
     pub fn forget_held() {
         if let Some(target) = &mut *target() {
             target.forget_own_key();
+            target.windows_key = None;
             target.held.clear();
         }
     }
@@ -201,10 +212,11 @@ impl KeyboardHook {
         }
     }
 
-    /// Before a click or the wheel goes to the other computer: with our own key held it is one with that key.
+    /// Before a click or the wheel goes to the other computer: with our own key or the Windows key held it is one with that key.
     pub fn go_through() {
         if let Some(target) = &mut *target() {
             target.go_through(is_caps_lock_on());
+            target.tell_windows_key(is_caps_lock_on());
         }
     }
 }
@@ -226,6 +238,13 @@ fn target() -> std::sync::MutexGuard<'static, Option<Target>> {
 fn is_caps_lock_on() -> bool {
     let state = unsafe { GetKeyState(VK_CAPITAL.0.into()) };
     state & 1 != 0
+}
+
+/// A drag there needs to know at once what is held with it. Without the wheel, whose drag may be ours.
+fn is_dragging() -> bool {
+    [VK_LBUTTON, VK_RBUTTON]
+        .iter()
+        .any(|button| unsafe { GetAsyncKeyState(button.0.into()) } < 0)
 }
 
 unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -291,6 +310,7 @@ unsafe extern "system" fn on_switch(
 ) {
     if let Some(target) = &mut *target() {
         target.forget_own_key();
+        target.windows_key = None;
         target.held.clear();
         target.windows.clear();
         target.dropped.clear();
@@ -313,6 +333,14 @@ impl Target {
         }
         if self.is_windows_own(usage, down) {
             return false;
+        }
+        if WINDOWS_KEYS.contains(&usage)
+            && let Some(is_ours) = self.hold_back(usage, down, caps_lock)
+        {
+            return is_ours;
+        }
+        if down {
+            self.tell_windows_key(caps_lock);
         }
         // Pressed before this window was in front, such as the Enter that opened it: its release belongs there too.
         if !down && !self.held.contains(&usage) {
@@ -357,6 +385,9 @@ impl Target {
         let altgr = (code == ALT_GR_CONTROL.0).then_some(ALT_GR_CONTROL.1);
         if !down && let Some(usage) = usage(code, extended).or(altgr) {
             self.own_key_passed_by(usage);
+            if self.windows_key == Some(usage) {
+                self.windows_key = None;
+            }
             self.windows.remove(&usage);
             self.dropped.remove(&usage);
         }
@@ -375,6 +406,7 @@ impl Target {
     /// Lets go of everything there. What is still down here does nothing more until it is pressed anew.
     fn release(&mut self) {
         self.dropped.append(&mut self.held);
+        self.dropped.extend(self.windows_key.take());
         self.own_key_released();
         (self.send)(Pressed::LostTrack);
     }
@@ -383,7 +415,7 @@ impl Target {
         if self.alt_is_command == on {
             return;
         }
-        if !self.held.is_empty() {
+        if !self.held.is_empty() || self.windows_key.is_some() {
             self.release();
         }
         self.alt_is_command = on;
@@ -399,12 +431,57 @@ impl Target {
             && ![0xE3, 0xE4, 0xE6, 0xE7, T].into_iter().any(has)
     }
 
-    /// Only the left Alt, as above: with the right one and Ctrl many keyboards write letters.
-    fn is_zoom_held(&self) -> bool {
-        let has = |usage| self.held.contains(&usage);
-        has(0xE2)
-            && (has(0xE0) || has(0xE4))
-            && ![0xE1, 0xE3, 0xE5, 0xE6, 0xE7].into_iter().any(has)
+    /// The Windows key alone, as it is printed. It waits for what follows. Nothing: it is a key like any other now.
+    fn hold_back(&mut self, usage: u16, down: bool, caps_lock: bool) -> Option<bool> {
+        if down && self.windows_key.is_none() && self.held.is_empty() && !is_dragging() {
+            (self.windows_key, self.is_spent) = (Some(usage), false);
+            self.last = Instant::now();
+            return Some(true);
+        }
+        if self.windows_key != Some(usage) {
+            return None;
+        }
+        if down {
+            return (!self.held.contains(&usage)).then_some(true);
+        }
+        // Alone and nothing came: a usual tap, only later.
+        if !self.is_spent {
+            self.tell_windows_key(caps_lock);
+        }
+        self.windows_key = None;
+        (!self.held.contains(&usage)).then_some(true)
+    }
+
+    /// Something for the other computer follows, so the Windows key goes ahead of it.
+    fn tell_windows_key(&mut self, caps_lock: bool) {
+        if let Some(usage) = self.windows_key
+            && !self.held.contains(&usage)
+        {
+            self.tell(usage, true, caps_lock);
+        }
+    }
+
+    fn take_zoom_key(&mut self) -> bool {
+        let is_alone = self
+            .windows_key
+            .is_some_and(|key| self.held.iter().all(|held| *held == key));
+        self.is_spent |= is_alone;
+        is_alone
+    }
+
+    /// A key that was held back is pressed there, or let go.
+    fn tell(&mut self, usage: u16, down: bool, caps_lock: bool) {
+        if down {
+            self.held.insert(usage);
+        } else {
+            self.held.remove(&usage);
+        }
+        (self.send)(Pressed::Key(Key {
+            usage: self.change(usage),
+            down,
+            is_repeat: false,
+            modifiers: self.modifiers(caps_lock),
+        }));
     }
 
     fn change(&self, usage: u16) -> u16 {
@@ -453,6 +530,8 @@ mod tests {
             last: Instant::now(),
             alt_is_command: false,
             own: Own::new(),
+            windows_key: None,
+            is_spent: false,
             send: Box::new(move |pressed| {
                 let _ = send.send(match pressed {
                     Pressed::Key(key) => Some((key.usage, key.down)),
@@ -570,30 +649,117 @@ mod tests {
         }
     }
 
+    const LEFT_WINDOWS: u32 = 0x5B;
+
     #[test]
-    fn only_ctrl_and_the_left_alt_zoom() {
+    fn only_a_windows_key_alone_zooms() {
         for (keys, zooms) in [
-            (&[(CONTROL, false), (ALT, false)][..], true),
-            (&[(ALT, false), (CONTROL, true)], true),
+            (&[(LEFT_WINDOWS, true)][..], true),
+            (&[(0x5C, true)], true),
+            (&[], false),
             (&[(CONTROL, false)], false),
             (&[(ALT, false)], false),
-            (&[(CONTROL, false), (ALT, true)], false),
-            (&[(0x21D, false), (ALT, true)], false),
-            (&[(CONTROL, false), (ALT, false), (SHIFT, false)], false),
-            (&[(CONTROL, false), (ALT, false), (0x5B, true)], false),
+            (&[(CONTROL, false), (ALT, false)], false),
+            (&[(LEFT_WINDOWS, true), (0x5C, true)], false),
+            (&[(LEFT_WINDOWS, true), (SHIFT, false)], false),
+            (&[(CONTROL, false), (LEFT_WINDOWS, true)], false),
         ] {
-            let (mut target, sent) = listening();
-            // As they are printed, whatever Alt works as.
+            let (mut target, _sent) = listening();
+            // As it is printed, whatever Alt works as.
             target.set_alt_is_command(true);
             for (code, extended) in keys {
-                target.take(*code, *extended, true, false);
+                assert!(target.take(*code, *extended, true, false));
             }
-            assert_eq!(target.is_zoom_held(), zooms, "{keys:?}");
-            // They still go there, so nothing is missing when the wheel isn't turned.
-            assert!(sent.try_iter().all(|key| key.is_some_and(|(_, down)| down)));
+            assert_eq!(target.take_zoom_key(), zooms, "{keys:?}");
             target.switch(false);
-            assert!(!target.is_zoom_held());
+            assert!(!target.take_zoom_key());
         }
+    }
+
+    #[test]
+    fn a_windows_key_that_zoomed_never_arrives_and_any_other_does() {
+        const DOWN: Option<(u16, bool)> = Some((0xE3, true));
+        const UP: Option<(u16, bool)> = Some((0xE3, false));
+        let (mut target, sent) = listening();
+        let windows = |target: &mut Target, down| {
+            assert!(target.take(LEFT_WINDOWS, true, down, false), "not here");
+        };
+        let is_free = |target: &Target| {
+            target.windows_key.is_none() && target.held.is_empty() && target.dropped.is_empty()
+        };
+        // Held and turned: nobody hears of it.
+        windows(&mut target, true);
+        windows(&mut target, true);
+        assert!(target.take_zoom_key() && target.take_zoom_key());
+        assert_eq!(target.modifiers(false), 0);
+        windows(&mut target, false);
+        assert_eq!(sent.try_iter().count(), 0);
+        assert!(is_free(&target));
+
+        // The next one is a tap again.
+        windows(&mut target, true);
+        windows(&mut target, false);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [DOWN, UP]);
+        assert!(is_free(&target));
+
+        // With a letter it goes there first, also after a zoom. Once the letter is up, it zooms again.
+        for zooms in [false, true] {
+            windows(&mut target, true);
+            assert!(!zooms || target.take_zoom_key());
+            assert!(target.take(A, false, true, false));
+            assert!(!target.take_zoom_key());
+            assert!(target.take(A, false, false, false));
+            assert!(target.take_zoom_key());
+            windows(&mut target, false);
+            let all = [DOWN, Some((0x04, true)), Some((0x04, false)), UP];
+            assert_eq!(sent.try_iter().collect::<Vec<_>>(), all);
+            assert!(is_free(&target));
+        }
+
+        // A click with it.
+        windows(&mut target, true);
+        target.tell_windows_key(false);
+        target.tell_windows_key(false);
+        assert_eq!(target.modifiers(false), modifier::COMMAND);
+        windows(&mut target, false);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [DOWN, UP]);
+
+        // With another key before it, it is a usual one at once.
+        assert!(target.take(SHIFT, false, true, false));
+        windows(&mut target, true);
+        assert_eq!(sent.try_iter().last(), Some(DOWN));
+        windows(&mut target, false);
+        assert!(target.take(SHIFT, false, false, false));
+        assert!(is_free(&target));
+    }
+
+    #[test]
+    fn whatever_comes_in_between_a_windows_key_has_to_be_pressed_anew() {
+        let changes: [fn(&mut Target); 3] = [
+            Target::release,
+            |target| {
+                target.switch(false);
+                target.switch(true);
+            },
+            |target| target.set_alt_is_command(!target.alt_is_command),
+        ];
+        for change in changes {
+            let (mut target, sent) = listening();
+            assert!(target.take(LEFT_WINDOWS, true, true, false));
+            change(&mut target);
+            assert!(!target.take_zoom_key());
+            for down in [true, false] {
+                assert!(target.take(LEFT_WINDOWS, true, down, false));
+            }
+            assert_eq!(sent.try_iter().collect::<Vec<_>>(), [None]);
+            assert!(target.held.is_empty() && target.dropped.is_empty());
+        }
+        // Let go over another window.
+        let (mut target, sent) = listening();
+        assert!(target.take(LEFT_WINDOWS, true, true, false));
+        target.pass_by(LEFT_WINDOWS, true, false);
+        assert!(!target.take_zoom_key());
+        assert_eq!(sent.try_iter().count(), 0);
     }
 
     #[test]
@@ -639,6 +805,8 @@ mod tests {
             last: Instant::now(),
             alt_is_command: true,
             own: Own::new(),
+            windows_key: None,
+            is_spent: false,
             send: Box::new(move |pressed| {
                 if let Pressed::Key(key) = pressed {
                     let _ = send.send((key.usage, key.down, key.is_repeat, key.modifiers));

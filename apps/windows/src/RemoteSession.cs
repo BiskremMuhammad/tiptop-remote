@@ -152,8 +152,9 @@ sealed class RemoteSession : Observable, ScreenEvents
     /// The way back: where such a place is drawn.
     public (double X, double Y) Point(double x, double y) => screen != null && !isOver && screen.Point(x, y) is var point ? (point.X, point.Y) : (0, 0);
 
-    /// As they are printed, whatever Alt works as. Windows itself doesn't know, because these keys go to the other computer.
-    public bool HoldsZoomKeys => screen?.IsZoomHeld() ?? false;
+    /// Whether the Windows key is held alone, as it is printed, whatever Alt works as. If so, that press of it is ours: letting it go opens no
+    /// Start menu there. Windows itself doesn't know, because the keys go to the other computer.
+    public bool TakeZoomKey() => screen?.TakeZoomKey() ?? false;
     public bool HoldsControl => (Modifiers & 2) != 0;
 
     public void Pointer(double x, double y) { if (takesKeys) session.Pointer(x, y); }
