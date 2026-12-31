@@ -13,11 +13,11 @@ set -euo pipefail
 # What a platform doesn't read. Without a list it reads everything.
 unread() {
     case $1 in
-    apple) echo '^apps/(windows|android)/|\.md$';;
-    android) echo '^apps/(windows|apple)/|^apps/(mac|ios)/(Sources|Tests)/|\.md$';;
+    apple) echo '^admin/|^apps/(windows|android)/|\.md$';;
+    android) echo '^admin/|^apps/(windows|apple)/|^apps/(mac|ios)/(Sources|Tests)/|\.md$';;
     # licences.py looks into three files of the apps.
-    rust) echo '^apps/(android|apple)/|^apps/(mac|ios|windows)/(?!project\.yml$|build\.ps1$)|^packages/RemoteKit/(?!Package\.swift$)|^design/|\.md$';;
-    container) echo '^apps/|^packages/(RemoteKit|protocol)/|^licences/|^design/|\.md$';;
+    rust) echo '^admin/|^apps/(android|apple)/|^apps/(mac|ios|windows)/(?!project\.yml$|build\.ps1$)|^packages/RemoteKit/(?!Package\.swift$)|^design/|\.md$';;
+    container) echo '^admin/|^apps/|^packages/(RemoteKit|protocol)/|^licences/|^design/|\.md$';;
     windows) echo "${UNREAD:?}";;
     # What Windows reads, but doesn't draw. Nothing can check this list, so only what is sure stands here.
     pictures) echo "${UNREAD:?}"'|^(packages|server|licences)/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^Makefile$|^apps/windows/tests/|^\.github/(?!once|workflows/windows\.yml$)';;

@@ -1,0 +1,22 @@
+# The admin page, beside Tiptop's server and apart from it: its own network, its own data. See README.md here.
+name: tiptop-admin
+services:
+  admin:
+    container_name: tiptop-admin
+    image: ${IMAGE:?}
+    restart: unless-stopped
+    user: "65532:65532" # Also what the files in the volume belong to.
+    env_file: admin.env
+    ports: ["127.0.0.1:8791:8080"]
+    volumes: ["data:/data"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    pids_limit: 128
+    logging: { driver: local, options: { max-size: 10m, max-file: "3" } }
+volumes:
+  data: { name: tiptop_admin_data } # Compose would call it tiptop-admin_data, and the scripts wouldn't find it.

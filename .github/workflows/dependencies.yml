@@ -1,6 +1,6 @@
 name: Dependencies
 on:
-  pull_request: { paths: [Cargo.lock] }
+  pull_request: { paths: [Cargo.lock, admin/Cargo.lock] }
   schedule: [{ cron: "23 6 * * 1" }]
   workflow_dispatch:
 permissions: { contents: read }
@@ -15,14 +15,22 @@ jobs:
       - run: cargo install --locked cargo-audit@0.23.0
       - name: All of it, every Monday. When this fails, GitHub emails the owner
         if: github.event_name != 'pull_request'
-        run: cargo audit
+        run: |
+          bad=0
+          for lock in Cargo.lock admin/Cargo.lock; do cargo audit --file "$lock" || bad=1; done
+          exit $bad
       # A problem that main has too isn't the pull request's fault.
       - name: Only what this pull request brings in
         if: github.event_name == 'pull_request'
         run: |
           # "checked" is there even without problems. If there is nothing at all, the check itself didn't work, and grep fails.
           problems() { (cargo audit --json --file "$1" || true) | jq -r '"checked", (.vulnerabilities.list[] | "\(.package.name): \(.advisory.id) \(.advisory.title)")' | grep .; }
-          git show HEAD^1:Cargo.lock > "$RUNNER_TEMP/main.lock"
-          problems "$RUNNER_TEMP/main.lock" > "$RUNNER_TEMP/main"
-          problems Cargo.lock > "$RUNNER_TEMP/here"
-          if grep -vxFf "$RUNNER_TEMP/main" "$RUNNER_TEMP/here"; then exit 1; fi
+          new=
+          for lock in Cargo.lock admin/Cargo.lock; do
+            # The first time there is none on main.
+            git show "HEAD^1:$lock" > "$RUNNER_TEMP/main.lock" || cp Cargo.lock "$RUNNER_TEMP/main.lock"
+            problems "$RUNNER_TEMP/main.lock" > "$RUNNER_TEMP/main"
+            problems "$lock" > "$RUNNER_TEMP/here"
+            if grep -vxFf "$RUNNER_TEMP/main" "$RUNNER_TEMP/here"; then new=1; fi
+          done
+          [ -z "$new" ]
