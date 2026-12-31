@@ -190,6 +190,23 @@ if [ ! -e run/started-6 ] && ! pgrep -f "open-again.*$work" >/dev/null; then say
 ./leave-behind "$PWD/run/Try.app" 5 "identifier \"$id\""
 if until_true test -e run/started-6; then say ok "ours is"; else say no "ours is"; fi
 
+# Sparkle's helper hangs while it prepares. Sparkle has no limit for that. A big one, so that there is time to stop the helper.
+cp -R build-6 build-big && mkdir build-big/Try.app/Contents/Resources && head -c 200000000 /dev/urandom >build-big/Try.app/Contents/Resources/big && codesign -f -s - build-big/Try.app 2>/dev/null
+zip_of big Try-big.zip; rm -rf build-big; feed 6 Try-big.zip ours.key ours.key
+no_helper() { ! pgrep -f "/Autoupdate $id " >/dev/null; }
+start manual hangs
+until_true says "$found dot" || true; touch run/press
+if until_true says failed && [ -e run/hung ] && grep -q "takes too long" run/log && until_true no_helper && sleep 1 && says failed && ! gone; then say ok "preparing has a limit"; else say no "preparing has a limit"; fi
+touch run/press
+if until_true says 'ready("0.0.6") dot'; then say ok "and trying again works"; else say no "and trying again works"; fi
+stop_ready
+start hangs
+if until_true test -e run/hung && until_true grep -q "takes too long" run/log && until_true no_helper && sleep 1 && says "$found dot"; then say ok "also when it loads by itself"; else say no "also when it loads by itself"; fi
+touch run/press
+if until_true says 'ready("0.0.6") dot'; then say ok "and it can be pressed then"; else say no "and it can be pressed then"; fi
+stop_ready
+feed 6 Try-6.zip ours.key ours.key; rm site/Try-big.zip
+
 # Something that can't be removed lies beside the file.
 touch slow; start away
 until_true fetched .zip || true

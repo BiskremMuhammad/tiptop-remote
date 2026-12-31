@@ -98,6 +98,9 @@ final class Updates: NSObject {
     @ObservationIgnored private var wasReplaced = false
     /// Somebody quit the app, or the Mac ends. Then it stays closed.
     @ObservationIgnored private var isLeaving = false
+    /// Preparing takes seconds, but Sparkle would wait for its helper for ever. After this long the helper is ended.
+    @ObservationIgnored private let patience: TimeInterval
+    @ObservationIgnored private var tooLong: Timer?
     @ObservationIgnored private var missedLook = false
     /// The row already says what went wrong, and Sparkle ends that look only afterwards.
     @ObservationIgnored private var wasTold = false
@@ -125,12 +128,12 @@ final class Updates: NSObject {
     @ObservationIgnored private var anHour: Timer?
 
     /// Nil in a copy that wasn't made for people: it has no update key, and nothing may replace it.
-    init?(wait: TimeInterval = 30, pace: @escaping (Bool) -> Pace = Pace.usual, check: UpdateCheck = .ours, tester: TestVersions = TestVersions(), testers: @escaping () async -> Data? = { await TestVersions.load() },
+    init?(wait: TimeInterval = 30, patience: TimeInterval = 5 * 60, pace: @escaping (Bool) -> Pace = Pace.usual, check: UpdateCheck = .ours, tester: TestVersions = TestVersions(), testers: @escaping () async -> Data? = { await TestVersions.load() },
           isBusy: @escaping () -> Bool, isAway: @escaping (TimeInterval) -> Bool = Updates.nobodyIsHere) {
         guard let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String, !key.isEmpty,
               let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, !feed.isEmpty else { return nil }
         (self.wait, self.pace, self.check, self.isBusy, self.isAway) = (wait, pace, check, isBusy, isAway)
-        (self.tester, self.testers) = (tester, testers)
+        (self.tester, self.testers, self.patience) = (tester, testers, patience)
         super.init()
         isTester = tester.number != nil
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
@@ -162,7 +165,7 @@ final class Updates: NSObject {
     /// For looking at a state: nothing is fetched, and no button does anything.
     init(showing state: State, isWaiting: Bool = false, isTester: Bool = false, asked: String? = nil, isBusy: @escaping () -> Bool = { false }) {
         (self.wait, self.pace, self.check, self.isBusy, self.isAway) = (0, Pace.usual, .ours, isBusy, { _ in false })
-        (tester, testers) = (TestVersions(), { nil })
+        (tester, testers, patience) = (TestVersions(), { nil }, 0)
         super.init()
         (self.state, self.isWaiting, self.isTester, self.asked) = (state, isWaiting, isTester, asked)
     }
@@ -388,9 +391,24 @@ final class Updates: NSObject {
     }
 
     private func gaveUp() {
+        tooLong?.invalidate()
         // Otherwise the next one would go in at once, as if somebody had pressed for that one.
         if isInstalling { wasAsked = false }
         (begin, stopLoading, install, isInstalling, wasBusy) = (nil, nil, nil, false, true)
+    }
+
+    /// Without its helper Sparkle gives up by itself, and the next try begins from the start. Nothing was put in yet. A helper that hangs would also stop the next start of the app.
+    private func giveUpPreparing() {
+        guard !wasReplaced, let id = Bundle.main.bundleIdentifier else { return }
+        NSLog("The update didn't work: preparing it takes too long")
+        for part in ["updater", "progress"] {
+            let end = Process()
+            (end.executableURL, end.arguments) = (URL(filePath: "/bin/launchctl"), ["remove", "\(id)-sparkle-\(part)"])
+            do { try end.run() } catch { NSLog("Sparkle's helper can't be ended: %@", error.localizedDescription) }
+        }
+        guard case .preparing = state else { return }
+        brokeOff = true
+        show(.failed)
     }
 
     private func nothingNew(_ error: any Error) {
@@ -464,7 +482,11 @@ extension Updates: SPUUpdaterDelegate {
             return takeAway()
         }
         let signature = (item.propertiesDictionary["enclosure"] as? [String: Any])?["sparkle:edSignature"] as? String
-        guard let refusal = check.refusal(length: item.contentLength, signature: signature, key: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String) else { return }
+        guard let refusal = check.refusal(length: item.contentLength, signature: signature, key: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String) else {
+            tooLong?.invalidate()
+            tooLong = Timer.scheduledTimer(withTimeInterval: patience, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.giveUpPreparing() } }
+            return
+        }
         NSLog("The update was refused: %@", refusal)
         wasRefused = true
         takeAway()
@@ -480,6 +502,7 @@ extension Updates: SPUUpdaterDelegate {
 
     /// One was loaded by itself and checked. When the app is quit first, Sparkle puts it in then.
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        tooLong?.invalidate()
         (install, wasAsked, takesNext) = (immediateInstallHandler, false, false)
         show(.ready(item.displayVersionString))
         waitForTheMoment()
@@ -587,6 +610,7 @@ extension Updates: SPUUserDriver {
     func showExtractionReceivedProgress(_ progress: Double) {}
 
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        tooLong?.invalidate()
         install = { reply(.install) }
         show(.ready(version))
         waitForTheMoment()
