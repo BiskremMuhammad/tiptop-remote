@@ -99,11 +99,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sender.terminate(nil)
                 // Only gets here when something else said no meanwhile, such as an update that waits.
                 host.staysOn()
+                Updates.current?.staysOpen()
                 isLocking = false
             }
         }
         return .terminateCancel
     }
+    func applicationWillTerminate(_ notification: Notification) { if !isMacEnding { Updates.current?.willEnd() } }
     private var isLocking = false
     /// Logging out, restarting and shutting down close everything themselves, and must not be held up.
     private var isMacEnding: Bool {

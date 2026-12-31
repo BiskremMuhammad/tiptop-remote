@@ -93,6 +93,11 @@ final class Updates: NSObject {
     /// It failed while it was loading. "Try again" goes on with that.
     @ObservationIgnored private var brokeOff = false
     @ObservationIgnored private var isInstalling = false
+    /// The new version went in although nobody here said so: Sparkle's helper took this app for one that had ended. It can't go on like that, because
+    /// the system doesn't know a running app any more whose files are gone. So it ends at once, also when somebody is connected, and opens again.
+    @ObservationIgnored private var wasReplaced = false
+    /// Somebody quit the app, or the Mac ends. Then it stays closed.
+    @ObservationIgnored private var isLeaving = false
     @ObservationIgnored private var missedLook = false
     /// The row already says what went wrong, and Sparkle ends that look only afterwards.
     @ObservationIgnored private var wasTold = false
@@ -187,11 +192,29 @@ final class Updates: NSObject {
 
     /// Between "put it in" and the end of the app somebody may have come in. Then it waits again.
     var mayQuit: Bool {
+        if !isInstalling, !wasReplaced {
+            if isAskedByHelper { wasReplaced = !isLeaving } else { isLeaving = true }
+        }
         guard isInstalling, isBusy() else { return true }
         isInstalling = false
         isWaiting = wasAsked
         waitForTheMoment()
         return false
+    }
+
+    /// Sparkle's helper wants this app to end, and not a person. That can arrive before Sparkle says why.
+    private var isAskedByHelper: Bool {
+        guard let sender = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value else { return false }
+        return NSRunningApplication(processIdentifier: sender)?.bundleIdentifier == "org.sparkle-project.Sparkle.Updater"
+    }
+
+    /// It didn't end after all.
+    func staysOpen() { isLeaving = false }
+
+    /// The last thing before the end.
+    func willEnd() {
+        guard wasReplaced else { return }
+        OpenAgain.afterwards(build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "", requirement: check.requirement)
     }
 
     /// A link from outside, which anybody can send. All it does is ask, one question at a time and never while somebody is connected or signs in.
@@ -461,6 +484,15 @@ extension Updates: SPUUpdaterDelegate {
         show(.ready(item.displayVersionString))
         waitForTheMoment()
         return true
+    }
+
+    /// It goes in now. If that wasn't us, the app has to end, and the helper may not see it this time either.
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        guard !isInstalling, !isLeaving else { return }
+        NSLog("The new version went in by itself, so the app opens again")
+        wasReplaced = true
+        // Again, should a question on the screen hold it.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in MainActor.assumeIsolated { NSApp.terminate(nil) } }
     }
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) { nothingNew(error) }

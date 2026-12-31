@@ -1,6 +1,6 @@
 #!/bin/bash
 # make test-updates: a changed, foreign or older version is refused, and a good one waits until nobody is busy. By itself and by hand.
-# With the app's own Updates.swift, UpdateCheck.swift, TestVersions.swift and Info.plist, throwaway keys, and a server on this Mac only.
+# With the app's own Updates.swift, UpdateCheck.swift, TestVersions.swift, OpenAgain.swift and Info.plist, throwaway keys, and a server on this Mac only.
 # $1: Sparkle, with its bin. $2: a folder to build in.
 set -euo pipefail
 sparkle=$1 work=$2 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,10 +19,11 @@ trap finish EXIT
 framework=$(find "$sparkle" -type d -name Sparkle.framework -path '*macos*' | head -1); [ -n "$framework" ] || framework=$sparkle/Sparkle.framework
 cp "$here/updates.swift" main.swift
 swiftc -swift-version 5 -target "$(uname -m)-apple-macos14" -F "$(dirname "$framework")" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-    -o try "$here/../Sources/Updates.swift" "$here/../Sources/UpdateCheck.swift" "$here/../Sources/TestVersions.swift" main.swift
+    -o try "$here/../Sources/Updates.swift" "$here/../Sources/UpdateCheck.swift" "$here/../Sources/TestVersions.swift" "$here/../Sources/OpenAgain.swift" main.swift
 export DYLD_FRAMEWORK_PATH=$(dirname "$framework")
 ours=$(./try keys "$work/ours.key") theirs=$(./try keys "$work/theirs.key")
 unset DYLD_FRAMEWORK_PATH
+printf '#!/bin/bash\nDYLD_FRAMEWORK_PATH=%q exec ./try again "$@"\n' "$(dirname "$framework")" >leave-behind && chmod +x leave-behind
 
 # While there is a file "half", a new version breaks off in the middle. While there is "slow", it stops there and goes on afterwards. With "broken", the list can't be had.
 cat >server.py <<'PY'
@@ -76,7 +77,8 @@ gone() { ! kill -0 "$app" 2>/dev/null; }
 # $1: how its name ends.
 fetched() { grep -qE "GET /[^ ]*$1 " server.log; }
 # What has to become true. A busy Mac may take its time, so the limit is only there for what never comes.
-until_true() { local end=$((SECONDS + 300)); until "$@"; do [ $SECONDS -lt $end ] || { keep "$*"; return 1; }; sleep 0.2; done; }
+# The state of an app that is gone doesn't change any more.
+until_true() { local end=$((SECONDS + 300)); until "$@"; do [ $SECONDS -lt $end ] && ! { [ "$1" = says ] && [ -n "$app" ] && gone; } || { keep "$*"; return 1; }; sleep 0.2; done; }
 # What was going on, for whoever looks into it. It stays after the test, until the next one.
 keep() { local to; mkdir -p "$stuck"; to="$stuck/$(ls "$stuck" | wc -l | tr -d ' ')"; mkdir "$to"; echo "$1" >"$to/waited for"; cp run/log run/state server.log site/mac.xml "$to/" 2>/dev/null || true; echo "       what was going on is in $to"; }
 start() {
@@ -168,6 +170,25 @@ if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; th
 touch run/press
 if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "with that it goes in and starts"; else say no "with that it goes in and starts"; fi
 stop
+
+# Sparkle's helper doesn't see the running app. So it puts the new version in without waiting for anybody, and opens nothing.
+by_itself="went in by itself"
+start unseen
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ] && grep -q "$by_itself" run/log && until_true gone; then say ok "put in without asking: it opens again"; else say no "put in without asking: it opens again"; fi
+stop
+start manual unseen joins
+until_true says "$found dot" || true; touch run/press
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ] && grep -q "$by_itself" run/log && until_true gone; then say ok "also by hand, and when somebody has just come in"; else say no "also by hand, and when somebody has just come in"; fi
+stop
+start
+until_true says 'ready("0.0.6") dot' || true; touch run/quit
+if until_true gone && until_true is_in && sleep 8 && [ ! -e run/started-6 ]; then say ok "whoever quits it finds it closed"; else say no "whoever quits it finds it closed"; fi
+stop
+rm -rf run && mkdir run && cp -R build-6/Try.app run/
+./leave-behind "$PWD/run/Try.app" 5 'identifier "com.example.other"'; sleep 5
+if [ ! -e run/started-6 ] && ! pgrep -f "open-again.*$work" >/dev/null; then say ok "an app of somebody else isn't opened, and nothing stays behind"; else say no "an app of somebody else isn't opened, and nothing stays behind"; fi
+./leave-behind "$PWD/run/Try.app" 5 "identifier \"$id\""
+if until_true test -e run/started-6; then say ok "ours is"; else say no "ours is"; fi
 
 # Something that can't be removed lies beside the file.
 touch slow; start away

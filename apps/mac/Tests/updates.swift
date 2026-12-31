@@ -4,6 +4,7 @@ import CryptoKit
 // For updates.sh. With "keys" it makes a key that is thrown away after the test. Otherwise it is a small app around the real `Updates.swift`,
 // and files in the folder it lies in say what goes on: `busy`, `away`, `away-120` (for so many seconds), `manual` (the switch is off), and `late`: somebody comes in while the app
 // is already quitting. With `strict` the new version must be signed by us as in the real app, and otherwise only be this test app. `press` presses the button once. `front` brings the app to the front and `wake` wakes the Mac, as far as it can tell.
+// `quit` is a person who quits. With `unseen` Sparkle's helper doesn't find the running app, and with `joins` somebody comes in while a new version is prepared.
 // `link` is opened, `yes` answers its question, and `stop` is the button of a tester.
 // It looks again as in the real app, or with `often` every few seconds, and with `short` it rests only six seconds in between. It writes down which build started, and in `state` what the row would say.
 
@@ -22,6 +23,12 @@ if arguments.count == 3, arguments[1] == "signed" {
     exit(isOurs ? 0 : 1)
 }
 
+// "again", an app, its build and a requirement: only leaves behind what opens it again, and ends.
+if arguments.count == 5, arguments[1] == "again" {
+    OpenAgain.afterwards(URL(filePath: arguments[2]), build: arguments[3], requirement: arguments[4])
+    exit(0)
+}
+
 let folder = Bundle.main.bundleURL.deletingLastPathComponent()
 let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as! String
 func has(_ file: String) -> Bool { FileManager.default.fileExists(atPath: folder.appending(path: file).path) }
@@ -34,6 +41,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         }
         return Updates.current?.mayQuit == false ? .terminateCancel : .terminateNow
     }
+    func applicationWillTerminate(_ notification: Notification) { Updates.current?.willEnd() }
 }
 
 MainActor.assumeIsolated {
@@ -42,8 +50,16 @@ MainActor.assumeIsolated {
     if build != "5" { exit(0) }
     // Into the log at once, which is a file here.
     setvbuf(stdout, nil, _IOLBF, 0)
+    // The system knows an app by the name it has while it registers. Sparkle's helper then looks for the right one, and doesn't find it.
+    let id = Bundle.main.bundleIdentifier!, about = unsafeBitCast(CFBundleGetInfoDictionary(CFBundleGetMainBundle()), to: CFMutableDictionary.self)
+    func call(_ name: String) { CFDictionarySetValue(about, Unmanaged.passRetained("CFBundleIdentifier" as CFString).toOpaque(), Unmanaged.passRetained(name as CFString).toOpaque()) }
+    if has("unseen") { call("\(id).unseen") }
     let app = NSApplication.shared, delegate = Delegate()
     app.delegate = delegate
+    if has("unseen") {
+        call(id)
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { print("IT IS SEEN"); exit(1) }
+    }
     let check = UpdateCheck(app: "Try.app", requirement: has("strict") ? UpdateCheck.ours.requirement : "identifier \"\(Bundle.main.bundleIdentifier!)\"")
     guard let updates = Updates(wait: 0.5, pace: { isFirst in
         var pace = Updates.Pace.usual(isFirst: isFirst)
@@ -71,6 +87,11 @@ MainActor.assumeIsolated {
                 try! FileManager.default.removeItem(at: folder.appending(path: "yes"))
                 updates.join(asked)
             }
+            if has("quit") {
+                try! FileManager.default.removeItem(at: folder.appending(path: "quit"))
+                NSApp.terminate(nil)
+            }
+            if has("joins"), case .preparing = updates.state { try! FileManager.default.moveItem(at: folder.appending(path: "joins"), to: folder.appending(path: "busy")) }
             if has("stop") {
                 try! FileManager.default.removeItem(at: folder.appending(path: "stop"))
                 updates.stopTesting()
