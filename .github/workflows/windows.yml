@@ -15,7 +15,7 @@ concurrency:
 env:
   # What Windows doesn't read, so a pull request with nothing else skips it. From apps/mac it reads project.yml and the pictures of the devices.
   # Every job below deletes these files first. So whoever lets Windows read one of them gets a red check, and takes it off this list.
-  UNREAD: '^apps/(android|ios|apple)/|^apps/mac/(Sources|Tests)/|^packages/RemoteKit/|\.md$'
+  UNREAD: '^admin/|^apps/(android|ios|apple)/|^apps/mac/(Sources|Tests)/|^packages/RemoteKit/|\.md$'
 
 jobs:
   # Whether there is a reason to test Windows, and one to take the pictures: see once.sh. When in doubt, all of it runs.

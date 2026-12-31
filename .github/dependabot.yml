@@ -3,8 +3,10 @@ version: 2
 updates:
   # The images our server is built from, and the one tiptop-verify runs. The first two make a new build of the server, because its name comes from the Dockerfile too.
   - package-ecosystem: docker
-    directories: [/server, /server/deploy]
+    directories: [/server, /server/deploy, /admin]
     schedule: { interval: weekly }
+    # The admin page is built in the same images, or its checks refuse it.
+    groups: { images: { patterns: ["*"] } }
   # Comes with the server's image of the same version, or CI refuses it.
   - package-ecosystem: rust-toolchain
     directory: /
