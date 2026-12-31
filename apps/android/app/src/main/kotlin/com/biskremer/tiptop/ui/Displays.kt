@@ -45,14 +45,14 @@ import com.biskremer.tiptop.screen.SmallPictures
 
 /**
  * Which display one sees: the label and one shape for each, as they stand on the desk. Only for two or more. `shown`: the one on the screen.
- * `inRow`: all equally big, for the column on a phone on its side. `high`: the most the shapes may take.
+ * `inRow`: all equally big, for the column on a phone on its side.
  */
 @Composable
-fun DisplayPicker(displays: List<Display>, shown: UInt?, pictures: SmallPictures<ImageBitmap>, modifier: Modifier = Modifier, inRow: Boolean = false, high: Float = 96f, choose: (Display) -> Unit) = Column(modifier.semantics { contentDescription = "Displays"; isTraversalGroup = true }) {
+fun DisplayPicker(displays: List<Display>, shown: UInt?, pictures: SmallPictures<ImageBitmap>, modifier: Modifier = Modifier, inRow: Boolean = false, choose: (Display) -> Unit) = Column(modifier.semantics { contentDescription = "Displays"; isTraversalGroup = true }) {
     DisposableEffect(pictures) { pictures.opened(); onDispose { pictures.closed() } }
     Box(Modifier.heightIn(min = 20.dp).clearAndSetSemantics {}, Alignment.CenterStart) { Text("Displays", size = Theme.small, weight = FontWeight.Medium, color = Theme.colors.soft, lines = 1) }
     BoxWithConstraints(Modifier.padding(top = if (inRow) 4.dp else 8.dp).then(if (inRow) Modifier.width(rowWidth(displays.size).dp) else Modifier.fillMaxWidth())) {
-        val spots = if (inRow) DisplayShapes.rows(displays, maxWidth.value) else DisplayShapes.spots(displays, maxWidth.value, high)
+        val spots = if (inRow) DisplayShapes.rows(displays, maxWidth.value) else DisplayShapes.spots(displays, maxWidth.value, 96f)
         // From the left in every language: this is the real desk.
         Box(Modifier.align(Alignment.Center).size(spots.maxOf { it.right }.dp, spots.maxOf { it.bottom }.dp)) {
             for ((index, display) in displays.withIndex()) Shape(index, display.id == shown, pictures.all[display.id], spots[index], Modifier.align(AbsoluteAlignment.TopLeft)) { choose(display) }

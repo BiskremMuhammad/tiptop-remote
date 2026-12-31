@@ -2,6 +2,9 @@ package com.biskremer.tiptop.screen
 
 import android.view.InputDevice
 import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * The one key of a connected keyboard that is Tiptop's own. Held with a letter it does something here. Held alone for half a second it shows
@@ -18,6 +21,8 @@ class OwnKey(private val key: () -> Int?, private val hands: Hands, private val 
         fun can(letter: Char): Boolean
         fun act(letter: Char)
         fun list(shows: Boolean)
+        /** This letter was picked from the list, which goes by itself now. Just before `act`, which waits for nothing. */
+        fun light(letter: Char)
         /** Call `waited` in half a second, or don't any more. */
         fun clock(runs: Boolean)
     }
@@ -28,11 +33,15 @@ class OwnKey(private val key: () -> Int?, private val hands: Hands, private val 
         /** The same, after one of our letters. The list doesn't come any more. */
         Used,
         Listed,
+        /** The list is on its way out. What isn't ours still goes nowhere. */
+        Leaving,
         /** The computer has it. */
         Through,
     }
 
-    private var phase = Phase.Up
+    private var phase by mutableStateOf(Phase.Up)
+    /** The list is there or on its way out, and our key is still held: no press is for the computer. */
+    val keepsPresses get() = phase == Phase.Listed || phase == Phase.Leaving
     /** The one that is down. What counts may change meanwhile, with the language of the keyboard. */
     private var held = 0
     private val modifiers = mutableSetOf<Int>()
@@ -67,11 +76,10 @@ class OwnKey(private val key: () -> Int?, private val hands: Hands, private val 
             kept += key
             if (phase == Phase.Waiting) { hands.clock(false); phase = Phase.Used }
             if (!hands.can(letter!!)) return true
-            if (phase == Phase.Listed) { phase = Phase.Used; hands.list(false) }
-            hands.act(letter)
+            if (phase == Phase.Listed) choose(letter) else hands.act(letter)
             return true
         }
-        if (phase == Phase.Listed) { kept += key; return true }
+        if (keepsPresses) { kept += key; return true }
         goThrough()
         return false
     }
@@ -92,8 +100,15 @@ class OwnKey(private val key: () -> Int?, private val hands: Hands, private val 
     /** A click or a scroll is on its way to the computer. */
     fun clicked() { if (phase == Phase.Waiting || phase == Phase.Used) goThrough() }
 
-    /** Something was picked from the list, or it was closed. */
-    fun picked() { if (phase == Phase.Listed) { phase = Phase.Used; hands.list(false) } }
+    /** A press on the list. Only as long as it is really there. */
+    fun picked(letter: Char) { if (phase == Phase.Listed && hands.can(letter)) choose(letter) }
+    private fun choose(letter: Char) { phase = Phase.Leaving; hands.light(letter); hands.act(letter) }
+
+    /** A press beside the list. */
+    fun closed() { if (phase == Phase.Listed) { phase = Phase.Leaving; hands.list(false) } }
+
+    /** Nothing of the list can be seen any more. */
+    fun gone() { if (phase == Phase.Leaving) phase = Phase.Used }
 
     /** From here on nobody says any more what is let go. */
     fun forget() { close(); modifiers.clear(); kept.clear() }
