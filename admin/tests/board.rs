@@ -37,8 +37,8 @@ async fn world() -> (Places, Arc<AtomicU32>, Arc<AtomicU32>) {
     let runs = json!({ "workflow_runs": [run(1, "CI", ours), run(2, "CI", "stranger/tiptop-remote"), run(3, "Look from outside", ours), run(4, "Release", ours)] }).to_string();
     let signer = json!({ "user": { "login": "tiptop-signer-biskremer[bot]" }, "body": json!({ "time": "2026-12-31T12:00:00Z", "stops": ["secret#1"], "lifted": [] }).to_string() }).to_string();
     let releases = json!({ "workflow_runs": [run(5, "Release", "stranger/tiptop-remote"), run(4, "Release", ours)] }).to_string();
-    let jobs = json!({ "jobs": [{ "name": "testflight", "conclusion": "success", "completed_at": "2026-12-31T12:08:00Z", "runner_name": "secret" },
-        { "name": "google-play", "conclusion": "failure", "completed_at": "2026-12-31T12:08:00Z" }] });
+    let jobs = json!({ "jobs": [{ "name": "proof", "conclusion": "success" }, { "name": "testflight", "conclusion": "success", "runner_name": "secret" },
+        { "name": "google-play", "conclusion": "failure" }] });
     let last = "<https://api.example.com/commits?per_page=1&page=1723>; rel=\"last\"";
     let app = Router::new()
         .route(
@@ -121,7 +121,7 @@ async fn who_is_signed_in_sees_only_what_is_on_the_list() {
     assert_eq!(
         board,
         json!({ "at": 0, "missing": ["testers"], "everybody": { "name": "1.2.3", "build": 7 }, "testers": null,
-            "stores": { "iphone": { "version": "1.2.3 (2)", "build": 1723, "at": "2026-12-31T12:08:00Z" }, "android": null },
+            "stores": { "iphone": { "version": "1.2.3 (2)", "build": 1723 }, "android": null, "runs": [{ "id": 4, "missing": ["Android"] }] },
             "new": [{ "version": "1.2.3", "groups": [{ "name": "Fixed", "points": ["A thing", "Another"] }] }],
             "runs": [{ "id": 1, "kind": "CI", "title": "A <b>title</b>", "merged": true, "status": "completed", "result": "success",
                 "start": "2026-12-31T12:00:00Z", "end": "2026-12-31T12:09:00Z" },
