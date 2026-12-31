@@ -63,7 +63,7 @@ function askTester() {
   field.oninput = check
   field.onkeydown = event => { if (event.key === 'Enter' && !send.disabled) send.click() }
   send.disabled = true
-  asking(el('h2', {}, 'Add a tester'), el('label', {}, 'Email', field), choice, el('div', { class: 'end' }, said(), send, closer('Cancel')))
+  asking(el('h2', {}, 'Add a tester'), !own.isOpen && el('p', { class: 'small' }, 'For now only the first super admins. Others can come once our privacy page says that we keep testers’ addresses.'), el('label', {}, 'Email', field), choice, el('div', { class: 'end' }, said(), send, closer('Cancel')))
 }
 
 async function testerCard(one) {

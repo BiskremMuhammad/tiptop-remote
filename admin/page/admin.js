@@ -14,7 +14,7 @@ const WHY = {
   no: 'That didn’t work.', out: 'You’re signed out. Sign in again.', tooMany: 'Too many tries. Wait a few minutes.', provider: 'Google or Apple can’t be reached. Try again later.',
   last: 'This is the last one, so it stays.', full: 'You have too many passkeys. Remove one first.', passkeyFirst: 'Here you need a passkey.',
   notYours: 'Your role can’t do that.', yourself: 'Another super admin has to do that.', theirPasskeyFirst: 'They need a passkey first.', already: 'They’re in the team already.',
-  alreadyTests: 'They’re a tester already.', tooManyTesters: 'There are too many testers.', noPlatform: 'Choose what they test.',
+  alreadyTests: 'They’re a tester already.', tooManyTesters: 'There are too many testers.', noPlatform: 'Choose what they test.', notYet: 'Not yet. First our privacy page has to say that we keep testers’ addresses.',
   noAddress: 'That isn’t an email address.', notHere: 'That isn’t there any more.',
 }
 

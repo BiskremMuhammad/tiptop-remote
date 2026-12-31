@@ -2,7 +2,7 @@
 //! It writes to nobody and to no store: for the Mac our website's list has to follow, and at the stores a person does it.
 use crate::{
     App,
-    config::mailbox,
+    config::{Config, mailbox},
     fail::{Fail, Result},
     login::is_address,
     secret::{Cookie, random},
@@ -42,11 +42,21 @@ impl Platform {
 // MARK: Changing. Whoever calls these has checked the fresh passkey and the role.
 
 /// Adds somebody, or changes on what they test. Without any platform they are removed.
-pub fn set(db: &Transaction, by: &User, email: &str, on: &[Platform], is_new: bool) -> Result<()> {
+pub fn set(
+    db: &Transaction,
+    config: &Config,
+    by: &User,
+    email: &str,
+    on: &[Platform],
+    is_new: bool,
+) -> Result<()> {
     let email = email.trim().to_ascii_lowercase();
     let tester = mailbox(&email);
     if !is_address(&email) {
         return Err(Fail::NO_ADDRESS);
+    }
+    if !config.takes_testers && !on.is_empty() && !config.first.contains(&tester) {
+        return Err(Fail::NOT_YET);
     }
     let count = |sql: &str| Ok::<i64, Fail>(db.query_row(sql, [&tester], |row| row.get(0))?);
     let is_there = count("SELECT count(*) FROM testers WHERE mailbox = ?1")? > 0;
@@ -252,6 +262,6 @@ pub async fn testers(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<
                 tester["on"][platform] = on;
             }
         }
-        Ok(Json(json!({ "testers": testers, "isListOnline": online.is_some() })))
+        Ok(Json(json!({ "testers": testers, "isListOnline": online.is_some(), "isOpen": app.config.takes_testers })))
     })
 }

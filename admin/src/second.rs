@@ -551,11 +551,11 @@ pub async fn act(
                 json!({})
             }
             What::AddTester { email, on } => {
-                testers::set(db, &user, &email, &on, true)?;
+                testers::set(db, &app.config, &user, &email, &on, true)?;
                 json!({})
             }
             What::SetTester { email, on } => {
-                testers::set(db, &user, &email, &on, false)?;
+                testers::set(db, &app.config, &user, &email, &on, false)?;
                 json!({})
             }
             What::TesterDone { email, on } => {

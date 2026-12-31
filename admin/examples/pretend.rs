@@ -66,6 +66,7 @@ async fn main() {
     }];
     config.places.list = format!("{there}/list");
     config.list_lives = std::time::Duration::ZERO;
+    config.takes_testers = std::env::var_os("TESTERS").is_some();
     // Only to be seen: its button leads to the real Apple, which doesn't know us.
     config.providers.push(Provider::apple("pretend".into()));
     config.first = vec!["sam@gmail.com".into()];

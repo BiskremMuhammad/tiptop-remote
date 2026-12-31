@@ -32,6 +32,8 @@ impl Fail {
     /// Somebody with this address tests already.
     pub const ALREADY_TESTS: Fail = Fail(StatusCode::CONFLICT, "alreadyTests");
     pub const TOO_MANY_TESTERS: Fail = Fail(StatusCode::CONFLICT, "tooManyTesters");
+    /// The privacy page doesn't speak of testers yet.
+    pub const NOT_YET: Fail = Fail(StatusCode::CONFLICT, "notYet");
     pub const NO_PLATFORM: Fail = Fail(StatusCode::BAD_REQUEST, "noPlatform");
     pub const NO_ADDRESS: Fail = Fail(StatusCode::BAD_REQUEST, "noAddress");
     pub const BUSY: Fail = Fail(StatusCode::TOO_MANY_REQUESTS, "tooMany");
