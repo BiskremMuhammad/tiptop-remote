@@ -103,7 +103,7 @@ The app looks about once an hour at `https://updates.tiptop.biskremer.com/mac.xm
 - **A bad release:** put the last `mac.xml` back at once, so nobody else gets it. Those who have it need a new release with a higher number, because an older one is refused.
 - **It opens again after every update.** Sparkle's helper does that, but only if it sees the running app. If it doesn't, it puts the new version in at once and opens nothing. Then the app ends by itself, also when somebody is connected, because its files are gone, and leaves a small program behind (`OpenAgain.swift`) that opens the app at its own place if it is signed by us, and ends. Whoever quits Tiptop finds it closed.
 - **Preparing has a limit** of five minutes, because Sparkle has none. Then the app ends Sparkle's helper, says that the update didn't work, and "Try again" begins from the start. If it was loading by itself, it tries that version again after a day, or when somebody presses.
-- **After a change** to `Updates.swift`, `UpdateCheck.swift`, `OpenAgain.swift`, the `SU…` lines in `project.yml` or Sparkle's version: `make test-updates`. A new Sparkle also changes `licences/licences.py` and `licences/texts/Sparkle.txt`.
+- **After a change** to `Updates.swift`, `UpdateCheck.swift`, `OpenAgain.swift`, `UpdateMenu.swift`, the `SU…` lines in `project.yml` or Sparkle's version: `make test-updates`. A new Sparkle also changes `licences/licences.py` and `licences/texts/Sparkle.txt`.
 
 ## The wire protocol
 

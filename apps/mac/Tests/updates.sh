@@ -20,7 +20,11 @@ framework=$(find "$sparkle" -type d -name Sparkle.framework -path '*macos*' | he
 cp "$here/updates.swift" main.swift
 swiftc -swift-version 5 -target "$(uname -m)-apple-macos14" -F "$(dirname "$framework")" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
     -o try "$here/../Sources/Updates.swift" "$here/../Sources/UpdateCheck.swift" "$here/../Sources/TestVersions.swift" "$here/../Sources/OpenAgain.swift" main.swift
+mkdir menu && cp "$here/update-menu.swift" menu/main.swift
+swiftc -swift-version 5 -D DEBUG -target "$(uname -m)-apple-macos14.4" -F "$(dirname "$framework")" -framework Sparkle \
+    -o menu/try "$here/../Sources/Updates.swift" "$here/../Sources/UpdateCheck.swift" "$here/../Sources/TestVersions.swift" "$here/../Sources/OpenAgain.swift" "$here/../Sources/UpdateMenu.swift" menu/main.swift
 export DYLD_FRAMEWORK_PATH=$(dirname "$framework")
+menu/try 2>/dev/null || menu=1
 ours=$(./try keys "$work/ours.key") theirs=$(./try keys "$work/theirs.key")
 unset DYLD_FRAMEWORK_PATH
 printf '#!/bin/bash\nDYLD_FRAMEWORK_PATH=%q exec ./try again "$@"\n' "$(dirname "$framework")" >leave-behind && chmod +x leave-behind
@@ -95,7 +99,7 @@ stop() { kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; app=;
 # After "ready": Sparkle's helper puts the new version in as soon as the app is gone. The next test must not begin in the middle of that.
 is_in() { [ "$(installed 2>/dev/null)" = 6 ]; }
 stop_ready() { stop; until_true is_in || result=1; }
-result=0
+result=${menu:-0}
 say() { if [ "$1" = ok ]; then echo "ok     $2"; else echo "FAILED $2"; keep "$2"; [ ! -f run/log ] || grep STATE run/log || true; tail -5 run/log; result=1; fi; }
 # $1: what it is. $2: what Sparkle has to say about it, so that a test that never got that far doesn't pass. $3: a file for the app.
 # Sparkle's helper puts in what it has as soon as the app is gone, so this looks once more after that.
