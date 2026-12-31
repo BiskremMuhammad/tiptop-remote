@@ -1,0 +1,34 @@
+/* Insights: first the answer in words, then the picture. */
+.answer{position:relative}
+.answer h2{font-size:20px;letter-spacing:-.01em;line-height:1.25;margin:4px 0;text-wrap:balance}
+.answer .link{position:absolute;inset-inline-end:-8px;top:-4px}
+.answer:has(.link){padding-inline-end:64px}
+.lead{margin:8px 0 40px;display:grid;gap:16px}
+.lead h2{font-size:28px;letter-spacing:-.018em}
+.two+.tale{margin-top:24px}
+.later{margin-top:40px;text-align:center}
+.even{align-items:stretch}
+.tale{padding:20px;display:grid;gap:16px;align-content:start}
+.tale tbody small{display:block}
+.later+.fresh{margin-top:8px}
+.tale .bad{color:var(--accent);font-weight:500}
+.uptime{display:flex;gap:4px;height:28px;align-items:flex-end}
+.uptime li{flex:1;max-width:48px;height:100%;border-radius:4px;background:var(--online);opacity:.6}
+.uptime .gap{height:60%;background:var(--accent);opacity:1}
+.uptime .unseen{background:none;box-shadow:inset 0 0 0 1.5px var(--soft)}
+.ends{display:flex;justify-content:space-between;margin-top:-8px}
+.chart{position:relative;height:176px;border-radius:14px}
+.chart svg{display:block}
+.chart text{fill:var(--soft);font-size:13px}
+.chart path{fill:none;stroke:var(--line)}
+.chart .is{stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.chart .hair{stroke:var(--soft)}
+.chart circle{fill:var(--accent);stroke:var(--panel);stroke-width:2}
+.tip{position:absolute;top:0;display:grid;padding:8px 12px;border-radius:10px;background:var(--raised);box-shadow:0 4px 20px -8px var(--shadow);font-size:13px;width:max-content;pointer-events:none}
+.sheet{max-height:240px;overflow:auto}
+.bars{display:grid;gap:12px;font-size:13px}
+.bar{display:flex;align-items:center;gap:8px;margin-top:4px}
+.bar i{height:12px;min-width:4px;border-radius:0 4px 4px 0;background:var(--accent)}
+.bar b{font-weight:600}
+@media(max-width:760px){.lead h2{font-size:22px}.uptime{gap:2px}.tale th,.tale td{padding-inline:4px}.tale tbody th{padding-inline-start:0}}
+.unheard{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
