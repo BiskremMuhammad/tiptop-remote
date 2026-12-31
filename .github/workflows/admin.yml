@@ -1,0 +1,23 @@
+name: Admin page
+# A program of its own, so it has its own tests. Nothing here publishes it.
+on:
+  pull_request: { paths: [admin/**, design/icon/icon-small.svg, WHATS_NEW.md, rust-toolchain.toml, .github/workflows/admin.yml] }
+  push: { branches: [main], paths: [admin/**, design/icon/icon-small.svg, WHATS_NEW.md, rust-toolchain.toml, .github/workflows/admin.yml] }
+permissions: { contents: read }
+concurrency: { group: "admin-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  admin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults: { run: { working-directory: admin } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "~/.cargo/registry\nadmin/target", key: "admin-${{ hashFiles('admin/Cargo.lock', 'rust-toolchain.toml') }}" }
+      # The version in rust-toolchain.toml, which every later command takes by itself.
+      - run: rustup toolchain install --no-self-update
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
