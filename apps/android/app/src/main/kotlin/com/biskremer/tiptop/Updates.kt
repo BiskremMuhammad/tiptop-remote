@@ -42,6 +42,8 @@ class Updates(private val build: Int, private val memory: Memory, private val sc
     /** Nothing can be pressed yet, although it doesn't say so in the first second. */
     var isLooking by mutableStateOf(false); private set
     private var storeFailed = false
+    /** "Up to date" from a file that is behind. It is put right soon, so this doesn't stay for whoever comes back. */
+    private var isBrief = false
     private var wasPressed = false
     private var look: Job? = null
     private var turns: Job? = null
@@ -50,7 +52,7 @@ class Updates(private val build: Int, private val memory: Memory, private val sc
     /** `mayLook`: no computer is open. */
     fun inUse(isIt: Boolean, mayLook: () -> Boolean) {
         turns?.cancel()
-        if (!isIt) { look?.cancel(); return }
+        if (!isIt) { look?.cancel(); if (isBrief) say(Note.None); return }
         turns = scope.launch {
             var isFirst = true
             while (true) {
@@ -84,10 +86,16 @@ class Updates(private val build: Int, private val memory: Memory, private val sc
         look = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val slow = launch { delay(1000); note = Note.Checking }
             var says = Note.None
+            var isBehind = false
             try {
                 val answer = try { ask() } catch (stop: CancellationException) { throw stop } catch (_: Exception) { Answer.Useless }
                 says = when (answer) {
-                    is Answer.Read -> { val mine = mine(answer); newer = mine?.takeIf { it.build > build }?.name; if (mine != null && newer == null) Note.UpToDate else Note.None }
+                    is Answer.Read -> {
+                        val mine = mine(answer)
+                        newer = mine?.takeIf { it.build > build }?.name
+                        isBehind = mine == null
+                        if (newer == null && (mine != null || wasPressed)) Note.UpToDate else Note.None
+                    }
                     Answer.NoNetwork -> if (wasPressed) Note.NoInternet else Note.None
                     Answer.Useless -> if (wasPressed) Note.Failed else Note.None
                 }
@@ -95,18 +103,20 @@ class Updates(private val build: Int, private val memory: Memory, private val sc
                 slow.cancel()
                 isLooking = false
                 say(says)
+                isBrief = isBehind
             }
         }
     }
 
     /**
      * The one to compare with. Worked out anew from each file and never remembered: Google Play may have the public one before the file does.
-     * Null when this copy is newer than all in the file. Then nothing can be said about it.
+     * Null when this copy is newer than all in the file. Then it only answers a press.
      */
     private fun mine(answer: Answer.Read) = if (build <= answer.public.build) answer.public else answer.test?.takeIf { build <= it.build }
 
     private fun say(what: Note) {
         notes?.cancel()
+        isBrief = false
         note = what
         if (what == Note.UpToDate) notes = scope.launch { delay(HOUR); note = Note.None }
     }

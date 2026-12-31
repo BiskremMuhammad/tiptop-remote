@@ -136,9 +136,26 @@ class UpdatesTest {
         assertEquals("1.0.1900" to Note.None, said(1700, read(1900)))
     }
 
-    @Test fun `a copy newer than all in the file claims nothing`() {
-        assertEquals(null to Note.None, said(1700, read(1617)))
-        assertEquals(null to Note.None, said(1700, read(1303, 1617)))
+    @Test fun `a copy newer than all in the file only answers a press`() {
+        for (file in listOf(read(1617), read(1303, 1617))) {
+            answer = file; memory.lookedAt = -DAY
+            val updates = updates(1700).apply { front() }
+            assertEquals("By itself", Note.None, updates.note)
+            assertEquals(null to Note.UpToDate, said(1700, file))
+        }
+        assertEquals(null to Note.Failed, said(1700, Answer.Useless))
+    }
+
+    @Test fun `that answer goes when the app is left, or with the next look`() {
+        answer = read(1617)
+        val updates = updates(1700).apply { front(); check(); scope.runCurrent() }
+        assertEquals(Note.UpToDate, updates.note)
+        updates.away(); assertEquals(Note.None, updates.note)
+        updates.front(); updates.check(); scope.runCurrent(); assertEquals(Note.UpToDate, updates.note)
+        wait(61); assertEquals(Note.None, updates.note)
+        // The ordinary one stays for its hour.
+        answer = read(1700); updates.check(); scope.runCurrent()
+        updates.away(); assertEquals(Note.UpToDate, updates.note)
     }
 
     private companion object { const val DAY = 86_400_000L }

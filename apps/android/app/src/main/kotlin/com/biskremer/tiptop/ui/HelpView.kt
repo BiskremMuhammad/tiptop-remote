@@ -11,7 +11,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -88,18 +87,16 @@ private fun AppIcon() = Box(Modifier.size(72.dp).clip(RoundedCornerShape(16.dp))
 }
 
 @Composable
-private fun HelpRow(title: String, modifier: Modifier = Modifier, end: @Composable () -> Unit = {}) = Row(
+private fun HelpRow(title: String, modifier: Modifier = Modifier, end: String = "", sign: @Composable () -> Unit = {}) = Row(
     modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
 ) {
-    Text(title, Modifier.weight(1f), weight = FontWeight.Medium)
-    end()
+    WordsAndEnd(16.dp, Modifier.weight(1f), words = { Text(title, weight = FontWeight.Medium) }) { if (end.isNotEmpty()) Text(end, size = Theme.small, color = Theme.colors.soft) }
+    sign()
 }
 
 /** The newest one that is known, or how the look for it went. */
 @Composable
-private fun VersionRow(updates: Updates) = BoxWithConstraints {
-    // With large letters the button takes two lines, before the version has to break in the middle of a word.
-    val half = Modifier.widthIn(max = maxWidth / 2)
+private fun VersionRow(updates: Updates) {
     val newer = updates.newer
     val note = when (updates.note) {
         Updates.Note.NoInternet -> "No internet"
@@ -109,18 +106,17 @@ private fun VersionRow(updates: Updates) = BoxWithConstraints {
         else -> newer?.let { "$it is here" }
     }
     val isProblem = updates.note == Updates.Note.NoInternet || updates.note == Updates.Note.Failed
-    SettingRow("Version ${BuildConfig.VERSION_NAME}", note.orEmpty(), if (isProblem) Theme.colors.accent else Theme.colors.soft, isSaid = true) {
+    WordsAndEnd(20.dp, Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 60.dp), inside = 12.dp, words = {
+        SettingWords("Version ${BuildConfig.VERSION_NAME}", note.orEmpty(), noteColor = if (isProblem) Theme.colors.accent else Theme.colors.soft, isSaid = true)
+    }) {
         when {
-            isProblem -> LinkButton("Try again", half, action = updates::tryAgain)
-            newer != null -> LinkButton("Update", half, action = updates::open)
+            isProblem -> LinkButton("Try again", action = updates::tryAgain)
+            newer != null -> LinkButton("Update", action = updates::open)
             updates.note == Updates.Note.Checking -> Busy()
-            else -> LinkButton("Check for updates", half, action = updates::check)
+            else -> LinkButton("Check for updates", action = updates::check)
         }
     }
 }
-
-@Composable
-private fun EndWords(words: String) = Text(words, size = Theme.small, color = Theme.colors.soft)
 
 /** All of the row can be pressed. `leads`: out of the app, in the words for a screen reader, and with an arrow. Null: to a page in it, with a chevron. `named`: the row in those words. */
 @Composable
@@ -128,8 +124,7 @@ private fun HelpLink(title: String, end: String = "", leads: String? = null, nam
     val taps = remember { MutableInteractionSource() }
     val pressed by taps.collectIsPressedAsState()
     val turned = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-    HelpRow(title, Modifier.alpha(if (pressed) 0.6f else 1f).tap(label = leads?.let { "$named. $it" }, source = taps, action = action)) {
-        if (end.isNotEmpty()) EndWords(end)
+    HelpRow(title, Modifier.alpha(if (pressed) 0.6f else 1f).tap(label = leads?.let { "$named. $it" }, source = taps, action = action), end) {
         Box(Modifier.scale(turned, 1f)) { Icon(if (leads != null) Icon.Out else Icon.Chevron, 16.dp, Theme.colors.soft) }
     }
 }
