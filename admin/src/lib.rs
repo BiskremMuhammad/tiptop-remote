@@ -170,7 +170,9 @@ async fn front_door(State(app): State<Arc<App>>, request: Request, next: Next) -
     };
     let own = |name| HeaderName::from_static(name);
     for (name, value) in [
-        (CACHE_CONTROL, "no-store"),
+        // Nobody on the way keeps it or puts something into it.
+        (CACHE_CONTROL, "no-store, no-transform"),
+        (own("x-robots-tag"), "noindex, nofollow"),
         (CONTENT_SECURITY_POLICY, POLICY),
         (X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (REFERRER_POLICY, "no-referrer"),

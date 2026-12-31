@@ -74,7 +74,7 @@ async function run(work, one) {
 const said = () => wrong && el('p', { class: 'bad', role: 'alert' }, wrong)
 function put(title, start, ...parts) {
   main.replaceChildren(...[...start, el('h1', { tabIndex: -1 }, title), ...parts].filter(Boolean))
-  document.title = title === 'Tiptop Admin' ? title : title + ', Tiptop Admin'
+  document.title = title === 'Tiptop' ? title : title + ', Tiptop'
   if (!wrong) main.querySelector('h1').focus()
 }
 /** Before somebody is in, and between: one quiet card in the middle. */
@@ -266,8 +266,8 @@ async function show() {
   const me = await ask('me').catch(error => ({ state: 'broken', why: error.why }))
   if (me.state === 'in') return inside(me)
   if (me.state === 'half') return half(me)
-  if (me.state === 'broken') { wrong = me.why; return door('Tiptop Admin', button('Try again', show)) }
-  door('Tiptop Admin', button('Use a passkey', async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'main'),
+  if (me.state === 'broken') { wrong = me.why; return door('Tiptop', button('Try again', show)) }
+  door('Tiptop', button('Use a passkey', async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'main'),
     el('p', { class: 'or' }, 'or'), ...me.ways.map(provider => through(provider, () => leave(provider))))
 }
 show()

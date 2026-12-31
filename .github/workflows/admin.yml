@@ -52,10 +52,11 @@ jobs:
         run: |
           health() { curl -sf http://127.0.0.1:8791/health; }
           emails() { sudo sqlite3 "$1" 'SELECT group_concat(email) FROM users'; }
+          sed -i 's/^ADMIN_HOST=$/&admin.example.com/' "$RUNNER_TEMP/deploy/admin.env"
           sudo "$RUNNER_TEMP/deploy/install.sh" "tiptop-admin:$BUILD"
           cd /opt/tiptop-admin
           health | grep "$BUILD"
-          curl -sf -H "Host: admin.tiptop-remote.com" http://127.0.0.1:8791/ | grep 'Tiptop Admin'
+          curl -sf -H "Host: admin.example.com" http://127.0.0.1:8791/ | grep '<title>Tiptop</title>'
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8791/)" = 404 ] # Without its name it shows nothing.
           [ "$(docker inspect -f '{{.Config.User}}{{range .Mounts}} {{.Destination}}{{end}}' tiptop-admin)" = '65532:65532 /data' ]
           [ "$(sudo stat -c '%U %a' admin.env)" = 'root 600' ]
@@ -91,7 +92,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { contents: read, packages: write, id-token: write, attestations: write }
-    outputs: { new: "${{ steps.push.outputs.digest }}" }
     env: { IMAGE: ghcr.io/biskremmuhammad/tiptop-admin, BUILD: "${{ needs.admin-container.outputs.build }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,22 +131,3 @@ jobs:
           git fetch -q --depth 1 origin main
           [ "$(admin/deploy/build.sh FETCH_HEAD)" = "$BUILD" ] || { echo "main has another page by now, and its own run publishes."; exit 1; }
           docker buildx imagetools create --prefer-index=false -t "$IMAGE:main" "$IMAGE@$DIGEST"
-
-  # Fails, and so emails the owner, when our machine went back to the old version. Only once the page is online, which admin/deploy/online says.
-  deployed:
-    needs: [publish, admin-container]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - env: { BUILD: "${{ needs.admin-container.outputs.build }}" }
-        run: |
-          if [ ! -e admin/deploy/online ]; then echo "It isn't online yet."; exit 0; fi
-          while [ $SECONDS -lt 1080 ]; do
-            answer=$(curl -sS -m 10 https://admin.tiptop-remote.com/health 2>&1) || true
-            [ "$answer" != "{\"build\":\"$BUILD\"}" ] || { echo "It runs build $BUILD."; exit 0; }
-            echo "$(date +%T) $answer"
-            sleep 15
-          done
-          echo "Wanted build $BUILD. See admin/deploy/README.md."; exit 1

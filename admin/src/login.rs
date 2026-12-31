@@ -122,7 +122,7 @@ async fn come_back(
     };
     // The browser is still on its way from another site, and wouldn't send our strict cookies after a redirect. From a page of ours it does.
     let page = format!(
-        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={to}"><title>Tiptop Admin</title><p><a href="{to}">Go on</a>"#
+        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={to}"><title>Tiptop</title><p><a href="{to}">Go on</a>"#
     );
     (
         StatusCode::OK,

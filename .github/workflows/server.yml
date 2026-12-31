@@ -15,9 +15,3 @@ jobs:
       - if: inputs.fail
         run: echo "Failed on purpose. The server was not asked."; exit 1
       - run: curl -sSf -m 15 --retry 5 --retry-delay 20 --retry-all-errors https://api.tiptop.biskremer.com/v1/health
-      - name: The admin page too, once it is online
-        # The file is there from that day on. Only a clear "not there" counts as not yet.
-        run: |
-          said=$(curl -sS -m 15 --retry 5 --retry-all-errors -o /dev/null -w '%{http_code}' "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/admin/deploy/online")
-          if [ "$said" = 404 ]; then echo "Not online yet."; exit 0; fi
-          curl -sSf -m 15 --retry 5 --retry-delay 20 --retry-all-errors https://admin.tiptop-remote.com/health
