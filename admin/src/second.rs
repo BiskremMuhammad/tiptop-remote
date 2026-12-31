@@ -7,6 +7,7 @@ use crate::{
     login::{half, has_way, leave_for},
     secret::{Cookie, Hash, hash, random, text},
     store::{self, Id, User, now},
+    team::{self, Role},
 };
 use axum::{
     Json,
@@ -49,6 +50,23 @@ pub enum What {
     NewRecovery,
     AddWay { provider: String },
     RemoveWay { provider: String },
+    Invite { email: String, role: Role },
+    TakeBack { email: String },
+    SetRole { id: String, role: Role },
+    RemoveMember { id: String },
+}
+
+impl What {
+    /// About somebody else. Everything before it is about oneself.
+    fn is_team(&self) -> bool {
+        matches!(
+            self,
+            What::Invite { .. }
+                | What::TakeBack { .. }
+                | What::SetRole { .. }
+                | What::RemoveMember { .. }
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -195,6 +213,7 @@ fn begin(
     if let Some(before) = Cookie::Session.read(headers) {
         store::end_session(db, &before)?;
     }
+    team::end_old(db)?;
     let (cookie, browser) = (text(&random::<32>()), browser(headers));
     db.execute(
         "INSERT INTO sessions (hash, user, made, used, browser) VALUES (?1, ?2, ?3, ?3, ?4)",
@@ -403,6 +422,7 @@ fn settled(
         return Ok(Json(json!({})).into_response());
     }
     app.halves.take(&who.cookie);
+    team::settled(db, &who.user)?;
     db.execute("DELETE FROM sessions WHERE user = ?1", [who.user.id])?;
     let codes = new_recovery(db, &who.user)?;
     begin(db, &who.user, how, headers, json!({ "recovery": codes }))
@@ -423,6 +443,9 @@ pub async fn ask(
 ) -> Result<Json<Value>> {
     app.store.with(|db| {
         let (user, cookie) = session(db, &headers)?;
+        if what.is_team() && !user.is_super() {
+            return Err(Fail::NOT_YOURS);
+        }
         let known = passkeys(db, &user.id)?;
         if known.is_empty() {
             return Ok(Json(json!({ "code": true })));
@@ -445,6 +468,9 @@ pub async fn act(
 ) -> Result<Response> {
     app.store.with(|db| {
         let (user, cookie) = session(db, &headers)?;
+        if what.is_team() && !(user.is_super() && matches!(proof, Proof::Passkey(_))) {
+            return Err(Fail::NOT_YOURS);
+        }
         prove(&app, db, &user, &cookie, &what, proof)?;
         let answer = match what {
             What::AddPasskey => new_passkey(&app, db, &user, cookie)?,
@@ -481,7 +507,7 @@ pub async fn act(
                 if has_way(db, &user, &provider)? {
                     return Err(Fail::NO);
                 }
-                return leave_for(&app, &provider, Some(cookie));
+                return leave_for(&app, &provider, Some(cookie), None);
             }
             What::RemoveWay { provider } => {
                 if store::count(db, "ways", &user.id)? <= 1 {
@@ -496,6 +522,19 @@ pub async fn act(
                 }
                 store::note(db, &user, "wayRemoved", &provider)?;
                 end_others(db, &user, &cookie)?;
+                json!({})
+            }
+            What::Invite { email, role } => team::invite(db, &user, &email, role)?,
+            What::TakeBack { email } => {
+                team::take_back(db, &user, &email)?;
+                json!({})
+            }
+            What::SetRole { id, role } => {
+                team::set_role(db, &user, &id, role)?;
+                json!({})
+            }
+            What::RemoveMember { id } => {
+                team::remove(db, &user, &id)?;
                 json!({})
             }
         };

@@ -210,18 +210,29 @@ pub fn claim(
     {
         return Ok(None);
     }
+    let user = add_user(db, provider, subject, email, "super")?;
+    note(db, &user, "firstSignIn", provider)?;
+    Ok(Some(user))
+}
+
+pub fn add_user(
+    db: &Transaction,
+    provider: &str,
+    subject: &str,
+    email: &str,
+    role: &str,
+) -> Result<User> {
     let user = User {
         id: random(),
         email: email.into(),
-        role: "super".into(),
+        role: role.into(),
     };
     db.execute(
         "INSERT INTO users (id, email, role, made) VALUES (?1, ?2, ?3, ?4)",
         params![user.id, user.email, user.role, now()],
     )?;
     add_way(db, &user, provider, subject)?;
-    note(db, &user, "firstSignIn", provider)?;
-    Ok(Some(user))
+    Ok(user)
 }
 
 pub fn add_way(db: &Transaction, user: &User, provider: &str, subject: &str) -> Result<()> {

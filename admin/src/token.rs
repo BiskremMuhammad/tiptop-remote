@@ -38,6 +38,9 @@ struct Claims {
     email: Value,
     #[serde(default)]
     email_verified: Value,
+    /// The company whose own account this is, only from Google.
+    #[serde(default)]
+    hd: Value,
 }
 
 /// Never log this.
@@ -46,6 +49,8 @@ pub struct Person {
     pub subject: String,
     /// Only one that the provider confirmed.
     pub email: Option<String>,
+    /// The provider still knows that the address is theirs. Google does so only for Gmail and for companies that have their mail there: any other address it asked about once, maybe years ago.
+    pub is_vouched: bool,
 }
 
 impl Checker {
@@ -90,9 +95,14 @@ impl Checker {
                 && email.contains('@')
                 && email.bytes().all(|byte| byte.is_ascii_graphic())
         });
+        let has_company = claims.hd.as_str().is_some_and(|name| !name.is_empty());
+        let email = email.map(str::to_ascii_lowercase);
         Ok(Person {
+            is_vouched: email.as_ref().is_some_and(|email| {
+                self.provider.name != "google" || email.ends_with("@gmail.com") || has_company
+            }),
             subject: claims.sub,
-            email: email.map(str::to_ascii_lowercase),
+            email,
         })
     }
 
