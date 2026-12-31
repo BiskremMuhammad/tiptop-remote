@@ -29,7 +29,7 @@ private extension View {
         background {
             switch look {
             case .usual: Capsule(style: .circular).fill(Theme.raised).shadow(color: Theme.shadow, radius: 18, y: 8)
-            case .onTips: Capsule(style: .circular).fill(Theme.panel.opacity(0.8))
+            case .onTips: Capsule(style: .circular).fill(Theme.panel)
             case .main: Capsule(style: .circular).fill(Theme.button)
             }
         }
@@ -75,7 +75,7 @@ struct SmallButton: View {
             if controls.tips != nil {
                 Beneath(icon: CGRect(x: middle - wide / 2, y: Self.top(isOnSide), width: wide, height: high), isBeside: isOnSide, gap: isOnSide ? 8 : 6) {
                     Text("Controls and Leave").font(.system(size: Theme.body, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).padding(.horizontal, 14).padding(.vertical, 4)
-                        .background(Theme.panel.opacity(0.8), in: .capsule).accessibilityHidden(true)
+                        .background(Theme.panel, in: .capsule).accessibilityHidden(true)
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { below = $0 }
                 }
                 .allowsHitTesting(false).transition(.opacity)

@@ -114,7 +114,7 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **Shortcuts.** The list that shows while the shortcut key is held. The panel of Controls in the middle of the picture, 300 wide with a mouse, 320 to touch, 500 with two columns on a phone sideways. Displays first, there at most 64 high on a phone sideways. Then one row for each key, 44 with a mouse, 52 to touch, a `line` between them: the key in a cap of 30, `fill`, corner 10, `small`, semibold; 14 beside it its words in `body`. Rows can be pressed. No title.
 
-**Tips.** What the fingers or the mouse do, over the picture, see-through but not transparent: `base` at 76 % over a blur of 3, or 80 % where the picture can't be blurred. Title, lines and main button on a card in the middle: `panel` at 80 % (90 % without blur), corner 26, `float`, 24 inside. With less transparency or more contrast switched on: 94 %, and the card solid. Any press closes them. "Tips" in Controls shows them again. What scrolls there fades out itself, nothing is painted over the card.
+**Tips.** What the fingers or the mouse do, over the picture: `base` at 35 %, no blur. Title, lines and main button on a card in the middle: `panel`, solid, corner 26, `float`, 24 inside. With less transparency or more contrast switched on: `base` at 94 %. Any press closes them. "Tips" in Controls shows them again. What scrolls there fades out itself, nothing is painted over the card.
 
 **Field.** `fill`, corner 14, as high as the main button. With the keyboard in it: a 1.5 `accent` ring.
 

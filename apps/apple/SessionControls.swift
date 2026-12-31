@@ -402,12 +402,10 @@ struct Tips: View {
             switch self {
             case .touch: [(.tap, "Tap", "Click"), (.hold, "Hold", "Right click"), (.slide, "Slide", "Drag"), (.slideTwo, "Slide two fingers", "Scroll"), (.pinch, "Pinch", "Zoom")]
             case .mouse: [(.move, "Slide", "Move the pointer"), (.tap, "Tap", "Click"), (.tapTwo, "Tap with two", "Right click"), (.holdSlide, "Hold, then slide", "Drag"), (.slideTwo, "Slide two fingers", "Scroll"), (.pinch, "Pinch", "Zoom")]
-            case .zoom: [(.pinch, "Pinch on the trackpad", "Zoom"), (.controlOption, "Hold and scroll", "Zoom"), (.edge, "Push against an edge", "Move the picture")]
+            case .zoom: [(.pinch, "Pinch on the trackpad", "Zoom"), (.command, "Hold and scroll", "Zoom"), (.wheel, "Hold the wheel and drag", "Move the picture")]
             }
         }
     }
-    /// Of the picture below them.
-    static let blur: CGFloat = 3
     let kind: Kind, columns: Int
     /// The card stays this far away from the top, where the one button stands.
     var top: CGFloat = 0
@@ -426,14 +424,10 @@ struct Tips: View {
         let isSolid = isSolid || contrast == .increased, shape = RoundedRectangle(cornerRadius: Theme.corner.card), gap = columns > 2 ? 12 : Self.gap
         ZStack {
             // A press on it goes to the screen below, which closes the tips and keeps the press for itself.
-            Theme.base.opacity(isSolid ? 0.94 : 0.76).ignoresSafeArea().allowsHitTesting(false)
+            Theme.base.opacity(isSolid ? 0.94 : 0.35).ignoresSafeArea().allowsHitTesting(false)
             Clear(top: top) { ViewThatFits(in: .horizontal) { card(gap).fixedSize(horizontal: true, vertical: false); card(gap) }
                 .padding(columns > 2 ? 16 : 24)
-                .background {
-                    // Around the card only: it is see-through.
-                    shape.fill(.black).shadow(color: Theme.shadow, radius: 18, y: 8).mask { Rectangle().padding(-80).overlay { shape.blendMode(.destinationOut) }.compositingGroup() }
-                    shape.fill(Theme.panel.opacity(isSolid ? 1 : 0.8))
-                }
+                .background { shape.fill(Theme.panel).shadow(color: Theme.shadow, radius: 18, y: 8) }
                 .contentShape(shape).onTapGesture(perform: close).padding(12) }
         }
         .foregroundStyle(Theme.text)
@@ -486,7 +480,7 @@ private struct Clear: Layout {
 
 /// Fingertips and arrows, on a ground of 72 x 52. They don't turn round from right to left, because fingers don't.
 struct TipSign: View {
-    private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]), dots(CGPoint, CGPoint), key(String, CGFloat, wide: CGFloat = 34), frame(CGRect), pointer(CGPoint, CGFloat) }
+    private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]), dots(CGPoint, CGPoint), key(String, CGFloat, wide: CGFloat = 34), mouse, pointer(CGPoint, CGFloat) }
     private let parts: [Part]
     /// Only where the words don't say it: which keys.
     let spoken: String?
@@ -501,10 +495,10 @@ struct TipSign: View {
     static let slide = TipSign(.finger(20, 26), .line([points((33, 26), (53, 26)), points((47, 20), (53, 26), (47, 32))]))
     static let slideTwo = TipSign(.finger(27, 26), .finger(45, 26), .line([points((36, 15), (36, 5)), points((32.5, 8.5), (36, 5), (39.5, 8.5)), points((36, 37), (36, 47)), points((32.5, 43.5), (36, 47), (39.5, 43.5))]))
     static let pinch = TipSign(.finger(24, 36), .finger(48, 16), .line([points((15, 43), (9, 48)), points((9, 42), (9, 48), (15, 48)), points((57, 9), (63, 4)), points((57, 4), (63, 4), (63, 10))]))
-    static let controlOption = TipSign(.key("⌃", 0), .key("⌥", 38), spoken: "Control and Option")
+    static let command = TipSign(.key("⌘", 19), spoken: "Command")
     /// The one that counts.
     static func shortcuts(_ key: ShortcutKey) -> TipSign? { key.name.map { TipSign(.key($0, 0, wide: 72), spoken: key.spoken) } }
-    static let edge = TipSign(.frame(CGRect(x: 8, y: 6, width: 56, height: 40)), .line([points((44, 26), (54, 26)), points((50, 22), (54, 26), (50, 30))]), .pointer(CGPoint(x: 28, y: 18), 1))
+    static let wheel = TipSign(.mouse, .line([points((46, 26), (60, 26)), points((54, 20), (60, 26), (54, 32))]))
     static let move = TipSign(.finger(18, 34), .dots(CGPoint(x: 28, y: 30), CGPoint(x: 38, y: 24)), .pointer(CGPoint(x: 45, y: 12), 1.25))
     static let tapTwo = TipSign(.finger(27, 26), .finger(45, 26), .ring(27, 26, 12.5), .ring(45, 26, 12.5))
     static let holdSlide = TipSign(.finger(20, 26), .ring(20, 26, 14), .line([points((40, 26), (56, 26)), points((50, 20), (56, 26), (50, 32))]))
@@ -522,7 +516,9 @@ struct TipSign: View {
                     let cap = CGRect(x: x, y: 12, width: wide, height: 28)
                     canvas.stroke(Path(roundedRect: cap.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 7.25), with: .color(Theme.text), lineWidth: 1.5)
                     canvas.draw(Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text), at: CGPoint(x: cap.midX, y: cap.midY))
-                case .frame(let frame): canvas.stroke(Path(roundedRect: frame, cornerRadius: 6), with: .color(Theme.text), lineWidth: 1.7)
+                case .mouse:
+                    canvas.stroke(Path(roundedRect: CGRect(x: 12, y: 7, width: 26, height: 38), cornerRadius: 13), with: .color(Theme.text), lineWidth: 1.7)
+                    canvas.fill(Path(roundedRect: CGRect(x: 22, y: 13, width: 6, height: 12), cornerRadius: 3), with: .color(Theme.accent))
                 case .dots(let from, let to): canvas.stroke(Path { $0.addLines([from, to]) }, with: .color(Theme.text), style: .init(lineWidth: 1.7, lineCap: .round, dash: [1, 4]))
                 case .pointer(let at, let size):
                     let arrow = Self.arrow.applying(.init(scaleX: size, y: size)).offsetBy(dx: at.x, dy: at.y)

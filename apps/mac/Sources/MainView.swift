@@ -402,7 +402,7 @@ struct SessionView: View {
         let tips = isCovered ? nil : controls.tips
         ZStack(alignment: .top) {
             Color.black
-            RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
+            RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true)
                 .overlay { if let tips { Tips(kind: tips, columns: 1, top: isSmall && !hasBar ? max(below, round.maxY) : 0) { controls.closeTips() }.transition(.opacity) } }
                 .overlay { ShortcutLayer(session: session) }.padding(.top, isOver ? 0 : 40)
             SlowDisplay(displays: session.displays).frame(maxWidth: .infinity, maxHeight: .infinity)

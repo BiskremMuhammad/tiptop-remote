@@ -74,6 +74,8 @@ public struct KeyGate: Sendable {
 public struct ButtonGate: Sendable {
     private var down: Set<Int> = []
     public init() {}
+    /// Something is pressed over there.
+    public var isPressing: Bool { !down.isEmpty }
     public mutating func passes(_ button: Int, down isDown: Bool, isCovered: Bool) -> Bool {
         guard isDown else { return down.remove(button) != nil }
         guard !isCovered else { return false }

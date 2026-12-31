@@ -27,7 +27,7 @@ struct SessionView: View {
             let isWide = space.size.width > 600, edges: Edge.Set = isSmall && isWide && !onSide ? [.top, .bottom] : .bottom
             ZStack {
                 Color.black.ignoresSafeArea()
-                RemoteScreen(session: session, isCovered: isCovered, isMouse: isMouse).environment(\.isEnabled, true).ignoresSafeArea().blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
+                RemoteScreen(session: session, isCovered: isCovered, isMouse: isMouse).environment(\.isEnabled, true).ignoresSafeArea()
                 VStack(spacing: 0) {
                     if !onSide, !isSmall { bar(wide: isWide) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
