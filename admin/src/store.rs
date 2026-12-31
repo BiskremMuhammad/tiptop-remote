@@ -97,6 +97,12 @@ CREATE TABLE IF NOT EXISTS invitations (
     user BLOB UNIQUE REFERENCES users ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS invitations_by_maker ON invitations (maker);
+-- Our own look at the server every five minutes, for 90 days. No milliseconds: it gave no answer.
+CREATE TABLE IF NOT EXISTS looks (at INTEGER PRIMARY KEY, ms INTEGER) STRICT;
+-- What a run at GitHub shipped, so that each is asked for only once. Started again, it ends again.
+CREATE TABLE IF NOT EXISTS ships (run INTEGER PRIMARY KEY, ended TEXT NOT NULL, body TEXT NOT NULL) STRICT;
+-- How often each Mac version was loaded until that day, counted since 1970.
+CREATE TABLE IF NOT EXISTS downloads (day INTEGER NOT NULL, build INTEGER NOT NULL, loaded INTEGER NOT NULL, PRIMARY KEY (day, build)) STRICT;
 ";
 
 pub struct Store(Mutex<Connection>);

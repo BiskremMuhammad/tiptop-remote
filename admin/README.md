@@ -33,6 +33,15 @@ Versions, tests, and whether the server, the website and the signer answer. All 
 - **It can't release or stop anything.** "Release" for the Mac only opens the signer's own window on the owner's Mac, at one fixed address, and tells it nothing. The signer says what goes out, asks for the finger and decides.
 - **Pictures** in `page/img/` are twice as large as they are shown. Only they may stay in the browser, for an hour. "Appearance" is kept in the browser too, and nothing else.
 
+## Insights
+
+Every number says what it means, where it is from and how old it is (`src/insights.rs`, `page/insights.js`). What we don't know is said, never drawn as 0.
+
+- **Our own look at the server, every five minutes,** also when nobody watches, kept for 90 days. Without an answer it asks once more after 15 seconds. When the website doesn't answer either, it may be our own line, so the look isn't kept. We look from the same machine: when all of it is away, there is a hole, and a hole counts neither as up nor as down.
+- **Releases and downloads** come from GitHub once an hour, in 3 questions and 2 for each new release. The time runs from the merge until a version was handed to the store, or until the signer published it.
+- **A download isn't a person.** Our own tests and robots count too.
+- No account and no device is in it.
+
 The two sign-in buttons follow Google's and Apple's own rules: their mark, only their colours, the same size.
 
 ## Settings

@@ -253,7 +253,7 @@ function stage(at, now, choose) {
     side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote))]
 }
 
-const PAGES = { home: 'Home', releases: 'Releases', team: 'Team', server: 'Server', you: 'Your sign-in' }
+const PAGES = { home: 'Home', releases: 'Releases', insights: 'Insights', team: 'Team', server: 'Server', you: 'Your sign-in' }
 const maySee = name => name !== 'team' || who?.role === 'super'
 const hero = (title, note, ...more) => el('section', { class: 'hero' }, el('h1', { tabIndex: -1 }, title), el('p', {}, note), ...more)
 
@@ -302,6 +302,7 @@ const DRAW = {
     news && el('section', { class: 'group news' }, el('h2', {}, 'What’s new in ' + plain(news.version)),
       el('div', { class: 'cols' }, ...news.groups.map(group => el('div', {}, el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point))))))) ]
   },
+  insights: () => drawInsights(),
   team() {
     if (!team) return [el('div', { class: 'middle' }, hero('No answer', silence, button('Try again', show, 'main')))]
     const invite = el('button', { type: 'button', class: 'main' }, 'Invite')
@@ -505,8 +506,8 @@ card.onclick = event => { if (event.target === card || event.target.closest('a')
 const wanted = () => { const [name, id] = location.hash.replace(/^#\/?/, '').split('/'); return [Object.hasOwn(PAGES, name) && maySee(name) ? name : 'home', id] }
 /** Which page stands there, or null while the door does. Who looks, what it was drawn from, what the server last said and why it says nothing. */
 let shown = null, who = null, team = null, drawn = '', board = null, silence = ''
-/** These two don't show the board. */
-const OWN = { you: () => who, team: () => [team, silence] }
+/** These don't show the board. */
+const OWN = { insights: () => [numbers, silence], you: () => who, team: () => [team, silence] }
 
 function frame() {
   const tabs = Object.entries(PAGES).filter(([name]) => name !== 'you' && maySee(name))
@@ -572,7 +573,8 @@ async function look() {
   if (!shown) return
   if (!document.hidden) {
     try {
-      board = await ask('board')
+      if (shown === 'insights') await askInsights()
+      else board = await ask('board')
       silence = ''
     } catch (error) {
       if (error.message === 'out' && shown) return show()
@@ -581,7 +583,7 @@ async function look() {
     draw()
   }
   clearTimeout(next)
-  next = setTimeout(look, board?.at ? 30000 : 2000)
+  next = setTimeout(look, (shown === 'insights' ? numbers?.github.at : board?.at) ? 30000 : 2000)
 }
 // Also at the front door, where somebody may paste the link from an invitation.
 addEventListener('hashchange', () => { if (shown || main.querySelector('.logo')) show().then(() => scrollTo(0, 0)) })

@@ -57,6 +57,10 @@ pub struct Config {
     pub step_lives: Duration,
     /// Where the public things are that the page shows.
     pub places: Places,
+    /// Whether it looks by itself, every five minutes. Only the real one does.
+    pub looks: bool,
+    /// How long it waits before it asks a silent server once more.
+    pub try_again: Duration,
     /// Which build this is.
     pub build: String,
 }
@@ -70,6 +74,8 @@ impl Config {
             first: vec![],
             step_lives: Duration::from_secs(600),
             places: Places::default(),
+            looks: false,
+            try_again: Duration::from_secs(15),
             build: String::new(),
         }
     }
@@ -110,6 +116,7 @@ impl Config {
                     .into(),
             );
         }
+        config.looks = true;
         config.build = get("ADMIN_BUILD").unwrap_or_default();
         Ok(config)
     }
