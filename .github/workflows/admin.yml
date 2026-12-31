@@ -83,7 +83,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: admin, path: admin.tar.zst, retention-days: 7 }
 
-  # The image that was just tested. The machine fetches it by itself, and takes only what is signed here.
+  # The image that was just tested. The machine fetches it by itself, and takes only what is signed here. "Admin page" can't be a required check,
+  # because most pull requests don't start it. So this is what keeps a red one away: without both jobs green nothing is published or signed.
   publish:
     if: github.event_name == 'push'
     needs: [admin, container]

@@ -15,7 +15,10 @@ jobs:
       - run: cargo install --locked cargo-audit@0.23.0
       - name: All of it, every Monday. When this fails, GitHub emails the owner
         if: github.event_name != 'pull_request'
-        run: cargo audit && cargo audit --file admin/Cargo.lock
+        run: |
+          bad=0
+          for lock in Cargo.lock admin/Cargo.lock; do cargo audit --file "$lock" || bad=1; done
+          exit $bad
       # A problem that main has too isn't the pull request's fault.
       - name: Only what this pull request brings in
         if: github.event_name == 'pull_request'
