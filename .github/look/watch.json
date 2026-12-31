@@ -1,1 +1,13 @@
-{ "mac": "apps/mac/download.sha256", "builds": null, "signer": null }
+{
+  "mac": "apps/mac/download.sha256",
+  "builds": "release.yml",
+  "signer": {
+    "repo": "BiskremMuhammad/tiptop-updates",
+    "login": "tiptop-signer-biskremer[bot]",
+    "stoppers": [
+      { "repo": "BiskremMuhammad/tiptop-updates", "login": "BiskremMuhammad" },
+      { "repo": "BiskremMuhammad/tiptop-remote", "login": "tiptop-agents-biskremer[bot]" }
+    ],
+    "lists": ["https://updates.tiptop.biskremer.com/mac.xml", "https://updates.tiptop.biskremer.com/early.xml"]
+  }
+}

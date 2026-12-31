@@ -1,9 +1,12 @@
 #!/bin/bash
-# So that main doesn't test again what its pull request has just tested. For ci.yml and windows.yml.
+# So that nothing is tested twice, or without a reason. For ci.yml and windows.yml.
+# A pull request tests only the platforms that read a file it changes. The one that ships, so changes WHATS_NEW.md, tests everything.
+# main tests nothing, but for three things: what ships, a server that isn't online yet, and new libraries, because only main fills the caches.
+# Even then it leaves out what its pull request has just tested:
 # Each platform has a fingerprint of all files it reads. A run says in the name of its last job, "Tested: …", which fingerprints were green, and when.
 # On main a platform is left out only when the pull request that was merged, or the commit before, was green with the very same fingerprint within a day.
 # Whatever can't be told, it tests.
-#   look <workflow file> <platform>…   writes for each <platform>-key, and <platform>-was when it is tested already
+#   look <workflow file> <platform>…   writes for each <platform>-key, <platform>-was when it is tested already, and <platform>-rest when there is no reason to
 #   clean <platform>                   deletes what that platform says it doesn't read, before its tests. So a wrong list here makes them red.
 set -euo pipefail
 
@@ -12,12 +15,18 @@ unread() {
     case $1 in
     apple) echo '^apps/(windows|android)/|\.md$';;
     android) echo '^apps/(windows|apple)/|^apps/(mac|ios)/(Sources|Tests)/|\.md$';;
+    # licences.py looks into three files of the apps.
+    rust) echo '^apps/(android|apple)/|^apps/(mac|ios|windows)/(?!project\.yml$|build\.ps1$)|^packages/RemoteKit/(?!Package\.swift$)|^design/|\.md$';;
+    container) echo '^apps/|^packages/(RemoteKit|protocol)/|^licences/|^design/|\.md$';;
     windows) echo "${UNREAD:?}";;
+    # What Windows reads, but doesn't draw. Nothing can check this list, so only what is sure stands here.
+    pictures) echo "${UNREAD:?}"'|^(packages|server|licences)/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^Makefile$|^apps/windows/tests/|^\.github/(?!once|workflows/windows\.yml$)';;
     *) echo '(?!)';;
     esac
 }
+# $1: the platform. $2: the commit, if it isn't this one.
 key() {
-    git ls-tree -r -z HEAD | U=$(unread "$1") perl -0ne 'print unless (split /\t/, s/\0$//r, 2)[1] =~ /$ENV{U}/' | sha256sum | cut -c1-32
+    git ls-tree -r -z "${2:-HEAD}" | U=$(unread "$1") perl -0ne 'print unless (split /\t/, s/\0$//r, 2)[1] =~ /$ENV{U}/' | sha256sum | cut -c1-32
 }
 
 # The newest run of this workflow for a commit, and what it says was green. $1: the commit. $2: pull_request or push.
@@ -42,6 +51,19 @@ said() {
     gh api "$repo/actions/runs/$run/jobs?filter=latest&per_page=100" -q '.jobs[] | select(.conclusion == "success" and (.name | startswith("Tested: "))) | .name'
 }
 
+# Whether there is no reason to test this platform now. Whatever can't be told is one.
+rests() {
+    git rev-parse -q --verify HEAD^1 >/dev/null && git diff --quiet HEAD^1 HEAD -- WHATS_NEW.md || return 1
+    if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+        # It is checked out as it would be merged. The commit before that is main.
+        [ "${GITHUB_BASE_REF:-}" = main ] && git rev-parse -q --verify HEAD^2 >/dev/null && [ "$(key "$1")" = "$(key "$1" HEAD^1)" ]
+    else
+        # Exactly one merge came, or WHATS_NEW.md may have changed in another one of them.
+        [ "$GITHUB_EVENT_NAME $GITHUB_REF" = "push refs/heads/main" ] && [ "$(git rev-parse HEAD^1)" = "${BEFORE:-}" ] && [ -z "${SERVER_WAITS:-}" ] || return 1
+        [ "$1" = pictures ] || git diff --quiet HEAD^1 HEAD -- Cargo.lock rust-toolchain.toml
+    fi
+}
+
 case "${1:-}" in
 look)
     file=$2; shift 2
@@ -60,8 +82,10 @@ look)
         done
         echo "$platform-key=$key@$now"
         echo "$platform-was=$was"
-        echo "$platform: $([ -n "$was" ] && echo "the same files were green already" || echo "to be tested")" >&2
+        if [ -n "$was" ]; then echo "$platform: the same files were green already" >&2
+        elif rests "$platform"; then echo "$platform-rest=yes"; echo "$platform: no reason to test it now" >&2
+        else echo "$platform: to be tested" >&2; fi
     done;;
 clean) git ls-files -z | U=$(unread "$2") perl -0ne 'print if s/\0$//r =~ /$ENV{U}/' | xargs -0 rm -f -- ;;
-*) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 1;;
+*) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 1;;
 esac

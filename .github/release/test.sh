@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tries version.sh in a repository made for it.
+# Tries what release.yml uses, in repositories made for it.
 set -euo pipefail
 run=$(cd "$(dirname "$0")" && pwd)/version.sh
 try=$(mktemp -d)
@@ -56,6 +56,11 @@ no 'another server' env SERVER=https://api.example.org ./values.sh check
 no 'two ids that changed places' env GOOGLE_WEB="$GOOGLE_DESKTOP" GOOGLE_DESKTOP="$GOOGLE_WEB" ./values.sh check
 no 'one is empty' env GOOGLE_WEB= ./values.sh sum
 for bad in http://api.example.com https://api.example.com:8080 https://me@api.example.com 'https://api.example.com?x' https://api.example.com/ $'https://api.example.com\nGOOGLE_APPLE=x' "https://$(printf 'a%.0s' $(seq 130)).com"; do no "no server address: ${bad:0:40}" env SERVER="$bad" ./values.sh sum; done
+no 'no approved values for notifications' env FIREBASE_APP=1 FIREBASE_KEY=2 FIREBASE_PROJECT=3 FIREBASE_NUMBER=4 ./values.sh check firebase
+FIREBASE_APP=1 FIREBASE_KEY=2 FIREBASE_PROJECT=3 FIREBASE_NUMBER=4 ./values.sh sum firebase >firebase.sha256
+FIREBASE_APP=1 FIREBASE_KEY=2 FIREBASE_PROJECT=3 FIREBASE_NUMBER=4 ./values.sh check firebase >/dev/null && ./values.sh check >/dev/null && echo 'ok: the approved values for notifications, beside the others'
+no 'another project for notifications' env FIREBASE_APP=1 FIREBASE_KEY=2 FIREBASE_PROJECT=5 FIREBASE_NUMBER=4 ./values.sh check firebase
+no 'one for notifications is empty' env FIREBASE_APP=1 FIREBASE_KEY= FIREBASE_PROJECT=3 FIREBASE_NUMBER=4 ./values.sh check firebase
 printf '\x17%s\0' "$SERVER" >app; ./values.sh inside SERVER app >/dev/null && echo 'ok: it is in the app'
 no 'another one is missing in the app' ./values.sh inside 'SERVER GOOGLE_WEB' app
 printf '\x1b%s.org' "$SERVER" >app; no 'the app has a longer address' ./values.sh inside SERVER app
@@ -127,3 +132,6 @@ list 1.26.1230 1; says 'a version from before the file' 'there is no text' "$tel
 list 1.26.1230 2; says 'the list and the text name different versions' 'not for 1.26.1230' "$tell" publish
 list 1.26.1231 9; says 'a build that main never had' 'No commit' "$tell" publish
 echo >"$try/list"; says 'a list without a version' 'exactly one version' "$tell" publish
+
+# The jobs of release.yml that send to the stores.
+python3 "$(dirname "$run")/stores_test.py"
