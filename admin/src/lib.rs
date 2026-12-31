@@ -107,6 +107,13 @@ pub fn router(config: Config) -> Result<Router, String> {
                 include_str!("../page/admin.js"),
             ),
         )
+        .route(
+            "/icon.svg",
+            file(
+                "image/svg+xml",
+                include_str!("../../design/icon/icon-small.svg"),
+            ),
+        )
         .route("/health", get(health))
         .route("/in/google", post(login::google))
         .route("/in/apple", post(login::apple))

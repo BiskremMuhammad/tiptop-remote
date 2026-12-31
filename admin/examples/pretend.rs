@@ -53,6 +53,8 @@ async fn main() {
         page: format!("{there}/"),
         ..Provider::google("pretend".into())
     }];
+    // Only to be seen: its button leads to the real Apple, which doesn't know us.
+    config.providers.push(Provider::apple("pretend".into()));
     config.first = vec!["sam@gmail.com".into()];
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     println!("http://{}", listener.local_addr().unwrap());

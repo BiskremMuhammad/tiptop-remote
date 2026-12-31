@@ -21,3 +21,4 @@ img{width:12rem;height:12rem;border-radius:12px;background:#fff;image-rendering:
 code{font:.95rem/1.8 ui-monospace,monospace;word-break:break-all;user-select:all}
 /* Only so that a screen reader starts there. */
 h1:focus{outline:none}
+.icon{width:4.5rem;height:4.5rem;background:none;image-rendering:auto}

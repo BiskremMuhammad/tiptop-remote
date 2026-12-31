@@ -67,6 +67,7 @@ async function run(work, one) {
 function put(title, ...parts) {
   main.replaceChildren(el('h1', { tabIndex: -1 }, title), wrong && el('p', { class: 'bad', role: 'alert' }, wrong), ...parts.filter(Boolean))
   if (!wrong) main.firstChild.focus()
+  if (title === 'Tiptop Admin') main.prepend(el('img', { class: 'icon', src: '/icon.svg', alt: '' }))
 }
 function typed(words, name, work, more) {
   const field = el('input', { autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true, ...more })
@@ -133,7 +134,7 @@ async function show() {
   if (me.state === 'in') return inside(me)
   if (me.state === 'half') return half(me)
   if (me.state === 'broken') { wrong = me.why; return put('Tiptop Admin', button('Try again', show)) }
-  put('Tiptop Admin', button('Use a passkey', async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'main'),
+  put('Tiptop Admin', el('p', { class: 'soft' }, 'Sign in to go on.'), button('Use a passkey', async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'main'),
     ...me.ways.map(provider => button('Continue with ' + NAMES[provider], () => leave(provider))))
 }
 show()
