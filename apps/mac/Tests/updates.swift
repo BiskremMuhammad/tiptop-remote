@@ -4,7 +4,7 @@ import CryptoKit
 // For updates.sh. With "keys" it makes a key that is thrown away after the test. Otherwise it is a small app around the real `Updates.swift`,
 // and files in the folder it lies in say what goes on: `busy`, `away`, `away-120` (for so many seconds), `manual` (the switch is off), and `late`: somebody comes in while the app
 // is already quitting. With `strict` the new version must be signed by us as in the real app, and otherwise only be this test app. `press` presses the button once. `front` brings the app to the front and `wake` wakes the Mac, as far as it can tell.
-// `quit` is a person who quits. With `unseen` Sparkle's helper doesn't find the running app, and with `joins` somebody comes in while a new version is prepared.
+// `quit` is a person who quits. With `hangs` the helper stops while it prepares. With `unseen` Sparkle's helper doesn't find the running app, and with `joins` somebody comes in while a new version is prepared.
 // `link` is opened, `yes` answers its question, and `stop` is the button of a tester.
 // It looks again as in the real app, or with `often` every few seconds, and with `short` it rests only six seconds in between. It writes down which build started, and in `state` what the row would say.
 
@@ -61,7 +61,7 @@ MainActor.assumeIsolated {
         guard NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { print("IT IS SEEN"); exit(1) }
     }
     let check = UpdateCheck(app: "Try.app", requirement: has("strict") ? UpdateCheck.ours.requirement : "identifier \"\(Bundle.main.bundleIdentifier!)\"")
-    guard let updates = Updates(wait: 0.5, pace: { isFirst in
+    guard let updates = Updates(wait: 0.5, patience: has("hangs") ? 6 : 5 * 60, pace: { isFirst in
         var pace = Updates.Pace.usual(isFirst: isFirst)
         if has("often") { pace.every = 3...4 }
         if !has("real") { pace.pause = has("short") ? 6 : 0 }
@@ -70,6 +70,14 @@ MainActor.assumeIsolated {
     if has("manual") { updates.isAutomatic = false }
     let pace = Updates.Pace.usual(isFirst: updates.isFirst)
     print("PACE", Int(pace.every.lowerBound), Int(pace.every.upperBound), Int(pace.pause), Int(pace.quiet))
+    // Stops Sparkle's helper in the middle of its work, once. Sparkle says "preparing" a little before it starts it.
+    if has("hangs") {
+        let stop = Process(), words = """
+            until p=$(pgrep -f "/Autoupdate $1 "); do sleep 0.02; done; sleep 0.3; kill -STOP $p && mv "$2/hangs" "$2/hung"
+            """
+        (stop.executableURL, stop.arguments) = (URL(filePath: "/bin/bash"), ["-c", words, "hang", id, folder.path])
+        try! stop.run()
+    }
     var last = ""
     Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
         MainActor.assumeIsolated {
