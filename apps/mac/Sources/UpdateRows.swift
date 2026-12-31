@@ -20,7 +20,8 @@ struct UpdateRows: View {
 struct UpdateRow: View {
     let updates: Updates
 
-    private var note: String {
+    /// Also in the menu, while a computer is open.
+    var note: String {
         if updates.isWaiting { return "Waits until nobody is connected" }
         return switch updates.state {
         case .quiet: ""

@@ -132,9 +132,13 @@ stop
 if [ "$(grep -c '^FROM' server.log)" -ge 2 ] && ! grep '^FROM' server.log | grep -vqE '^FROM [^ ]+ Tiptop en Accept Accept-Encoding( Cache-Control)? Connection Host( Pragma)?$'; then
     say ok "it tells the website nothing about this Mac"; else grep '^FROM' server.log; say no "it tells the website nothing about this Mac"; fi
 
-start busy
-sleep 5
-if ! grep -q mac.xml server.log; then say ok "it doesn't look while somebody is busy"; else say no "it doesn't look while somebody is busy"; fi
+found='found("0.0.6")'
+start busy away often
+if until_true says "$found dot" && sleep 3 && ! fetched .zip; then say ok "it looks while somebody is connected and says that there is one, but loads nothing"; else say no "it looks while somebody is connected and says that there is one, but loads nothing"; fi
+feed 7 Try-6.zip ours.key ours.key
+if until_true says 'found("0.0.7") dot' && ! fetched .zip; then say ok "and what comes hours later"; else say no "and what comes hours later"; fi
+feed 6 Try-6.zip ours.key ours.key; stop
+start busy; until_true says "$found dot" || true
 rm run/busy
 if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; then say ok "it looks afterwards, and waits while somebody is at the Mac"; else say no "it looks afterwards, and waits while somebody is at the Mac"; fi
 touch run/busy run/away; sleep 4
@@ -151,11 +155,10 @@ if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and 
 stop
 
 # Somebody opens this Mac while a new version loads. The check would make the app stand still.
-found='found("0.0.6")'
 later="checked when nobody is connected"
 touch slow; start away
 until_true fetched .zip || true; touch run/busy; rm slow
-if until_true grep -q "$later" run/log && sleep 3 && says "$found" && [ "$(installed)" = 5 ]; then say ok "it isn't checked while somebody is connected"; else say no "it isn't checked while somebody is connected"; fi
+if until_true grep -q "$later" run/log && sleep 3 && says "$found dot" && [ "$(installed)" = 5 ]; then say ok "it isn't checked while somebody is connected"; else say no "it isn't checked while somebody is connected"; fi
 rm run/busy
 if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and it goes in afterwards, by itself"; else say no "and it goes in afterwards, by itself"; fi
 stop
@@ -164,7 +167,7 @@ stop
 start manual away
 if until_true says "$found dot" && sleep 3 && ! fetched .zip; then say ok "with the switch off it says that there is one, and loads nothing"; else say no "with the switch off it says that there is one, and loads nothing"; fi
 touch run/busy run/press
-if until_true says "waiting $found" && sleep 2 && ! fetched .zip; then say ok "pressed while somebody is connected, it waits"; else say no "pressed while somebody is connected, it waits"; fi
+if until_true says "waiting $found dot" && sleep 2 && ! fetched .zip; then say ok "pressed while somebody is connected, it waits"; else say no "pressed while somebody is connected, it waits"; fi
 rm run/busy
 if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; then say ok "then it loads, and doesn't restart without a second press"; else say no "then it loads, and doesn't restart without a second press"; fi
 touch run/press
@@ -226,7 +229,7 @@ stop
 touch slow; start manual
 until_true says "$found dot" || true; touch run/press
 until_true fetched .zip || true; touch run/busy; rm slow
-if until_true grep -q "$later" run/log && until_true says "waiting $found" && sleep 3 && says "waiting $found"; then say ok "loaded by hand while somebody is connected: it says that it waits"; else say no "loaded by hand while somebody is connected: it says that it waits"; fi
+if until_true grep -q "$later" run/log && until_true says "waiting $found dot" && sleep 3 && says "waiting $found dot"; then say ok "loaded by hand while somebody is connected: it says that it waits"; else say no "loaded by hand while somebody is connected: it says that it waits"; fi
 rm run/busy
 if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; then say ok "and it is ready afterwards"; else say no "and it is ready afterwards"; fi
 stop_ready
@@ -288,8 +291,8 @@ feed 6 Try-6.zip ours.key ours.key
 touch slow; start
 if until_true fetched .zip && until_true says "$found dot"; then say ok "the dot is there while one loads by itself"; else say no "the dot is there while one loads by itself"; fi
 rm slow
-if until_true says 'ready("0.0.6") dot' && touch run/busy && until_true says 'ready("0.0.6")' && rm run/busy && until_true says 'ready("0.0.6") dot' && [ "$(installed)" = 5 ]; then
-    say ok "and while it waits, but not while somebody is connected"; else say no "and while it waits, but not while somebody is connected"; fi
+if until_true says 'ready("0.0.6") dot' && touch run/busy run/away && sleep 3 && says 'ready("0.0.6") dot' && [ "$(installed)" = 5 ]; then
+    say ok "and while it waits, also for the end of a connection"; else say no "and while it waits, also for the end of a connection"; fi
 stop_ready
 
 feed 6 Try-6.zip ours.key ours.key; start manual often
@@ -298,7 +301,9 @@ must='<sparkle:criticalUpdate/>'; feed 6 Try-6.zip ours.key ours.key
 if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "one that must not wait goes in with the switch off, while somebody is at the Mac"; else say no "one that must not wait goes in with the switch off, while somebody is at the Mac"; fi
 stop
 for switch in manual ""; do
-    start $switch late
+    start $switch busy
+    if until_true says "$found dot" && sleep 3 && ! fetched .zip; then say ok "it isn't loaded while somebody is connected (${switch:-automatic})"; else say no "it isn't loaded while somebody is connected (${switch:-automatic})"; fi
+    stop; start $switch late
     if until_true test -e run/held && sleep 4 && [ "$(installed)" = 5 ] && kill -0 "$app"; then say ok "it cuts nobody off (${switch:-automatic})"; else say no "it cuts nobody off (${switch:-automatic})"; fi
     rm -f run/busy
     if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and goes in afterwards (${switch:-automatic})"; else say no "and goes in afterwards (${switch:-automatic})"; fi
