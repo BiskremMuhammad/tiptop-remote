@@ -137,7 +137,7 @@ private struct StatusMenu: View {
         if model?.isUnsaved == true { Text("Your last change isn’t saved yet") }
         Divider()
         if let updates, updates.isOffered {
-            if model?.isBusy == true { Text(UpdateRow(updates: updates).note) }
+            if model?.isBusy == true { Text(UpdateRow.words(updates.state)) }
             else if case .ready = updates.state { Button("Restart Tiptop", action: updates.press) }
             else { Button("Update Tiptop") { openWindow(id: "main"); NSApp.activate(); updates.wantsHelp = true } }
         }
