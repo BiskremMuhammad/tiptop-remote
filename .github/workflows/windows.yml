@@ -18,14 +18,14 @@ env:
   UNREAD: '^apps/(android|ios|apple)/|^apps/mac/(Sources|Tests)/|^packages/RemoteKit/|\.md$'
 
 jobs:
-  # Whether a pull request changes anything that Windows reads. On main: whether the very same files were green a short time ago, see once.sh.
-  # Everywhere else, and when in doubt, all of it runs.
+  # Whether there is a reason to test Windows, and one to take the pictures: see once.sh. When in doubt, all of it runs.
   look:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read, actions: read, pull-requests: read }
     outputs:
-      windows: ${{ steps.once.outputs.windows-was && 'no' || steps.look.outputs.windows }}
+      windows: ${{ (steps.once.outputs.windows-was || steps.once.outputs.windows-rest) && 'no' || 'yes' }}
+      pictures: ${{ (steps.once.outputs.windows-was || steps.once.outputs.windows-rest || steps.once.outputs.pictures-rest) && 'no' || 'yes' }}
       key: ${{ steps.once.outputs.windows-key }}
       was: ${{ steps.once.outputs.windows-was }}
     steps:
@@ -35,18 +35,9 @@ jobs:
       # All of that folder goes into the app, but a .md counts as unread.
       - name: No .md among the pictures of the devices
         run: "! git ls-files apps/mac/Resources/Devices | grep '\\.md$'"
-      - id: look
-        run: |
-          windows=yes
-          # A file that was moved counts at both places.
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = main ] && git rev-parse -q --verify HEAD^2 && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
-            others=$(grep -vE "$UNREAD" <<<"$files") || [ $? = 1 ] || others=unknown
-            [ -n "$others" ] || windows=no
-          fi
-          echo "windows=$windows" | tee -a "$GITHUB_OUTPUT"
       - id: once
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: .github/once.sh look windows.yml windows | tee -a "$GITHUB_OUTPUT"
+        env: { GH_TOKEN: "${{ github.token }}", BEFORE: "${{ github.event.before }}" }
+        run: .github/once.sh look windows.yml windows pictures | tee -a "$GITHUB_OUTPUT"
 
   engine:
     needs: look
@@ -127,10 +118,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Every screen, shared by four machines. look.ps1 deals the scenes out, and `app` checks that none is lost.
+  # Every screen, shared by four machines. look.ps1 deals the scenes out, and `app` checks that none is lost. Only when something changed that Windows
+  # draws, and when a version ships. `demo` tries in every case that the app can be built, and `package` that it opens.
   pictures:
-    needs: demo
-    if: ${{ !cancelled() && needs.demo.result == 'success' }}
+    needs: [look, demo]
+    if: ${{ !cancelled() && needs.demo.result == 'success' && needs.look.outputs.pictures != 'no' }}
     strategy:
       fail-fast: false
       matrix:
@@ -263,22 +255,25 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           WINDOWS: ${{ needs.look.outputs.windows }}
+          PICTURES: ${{ needs.look.outputs.pictures }}
         run: |
           want=success
           if [ "$WINDOWS" = no ]; then want=skipped; fi
-          echo "want=$want" >> "$GITHUB_OUTPUT"
+          pictures=$want
+          if [ "$PICTURES" = no ]; then pictures=skipped; fi
+          echo "pictures=$pictures" >> "$GITHUB_OUTPUT"
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e --arg want "$want" '.look.result == "success" and (del(.look) | length == 4 and all(.[]; .result == $want))' <<<"$NEEDS"
-      - if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
+          jq -e --arg want "$want" --arg pictures "$pictures" '.look.result == "success" and .pictures.result == $pictures and (del(.look, .pictures) | length == 3 and all(.[]; .result == $want))' <<<"$NEEDS"
+      - if: ${{ !cancelled() && steps.parts.outputs.pictures == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
+      - if: ${{ !cancelled() && steps.parts.outputs.pictures == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: "pictures-[1-4]", path: parts }
       - name: No scene is lost, and none ran twice
-        if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
+        if: ${{ !cancelled() && steps.parts.outputs.pictures == 'success' }}
         run: python3 apps/windows/look-together.py parts 4 pictures
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
+        if: ${{ !cancelled() && steps.parts.outputs.pictures == 'success' }}
         with:
           name: pictures
           path: pictures
@@ -286,8 +281,8 @@ jobs:
 
   # Says what was green, for main and for a release. It is only a name: no other job can write one.
   tested:
-    name: "Tested: windows ${{ needs.look.outputs.was || needs.app.result == 'success' && needs.package.result == 'success' && needs.look.outputs.key || 'no' }}"
-    needs: [look, package, app]
+    name: "Tested: windows ${{ needs.look.outputs.was || needs.app.result == 'success' && needs.package.result == 'success' && needs.pictures.result == 'success' && needs.look.outputs.key || 'no' }}"
+    needs: [look, pictures, package, app]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

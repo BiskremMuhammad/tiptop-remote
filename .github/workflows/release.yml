@@ -1,7 +1,7 @@
 name: Release
-# Ships only when a push to main brings a new version in WHATS_NEW.md: see "How we ship" in VERSIONING.md. It builds all four apps under one version, looks at them, and proves where they come from. Nothing is signed or sent here:
-# there is no step that could, and no key. The Mac app is taken from here and signed on a Mac of the owner's. The other three are a dry
-# run: they are only kept for three days, and Android gets no notifications and Windows no Google sign-in yet. By hand, it is a dry run for all four.
+# Ships only when a push to main brings a new version in WHATS_NEW.md: see "How we ship" in VERSIONING.md. It builds all four apps under one version, looks at them, and proves where they come from. Then the
+# last jobs sign iPhone and Android and send them to the testers: TestFlight's internal group and Google Play's internal test. Nothing here makes a version public. Only these jobs have keys.
+# The Mac app is taken from here and signed on a Mac of the owner's. Windows is a dry run, without Google sign-in. By hand, it is a dry run for all four.
 # No cache anywhere: what goes into a release is made new each time.
 on:
   # GitHub compares main before and after the push, however many commits are between. Any other merge starts nothing here.
@@ -23,7 +23,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs: { version: "${{ steps.number.outputs.version }}", build: "${{ steps.number.outputs.build }}", release: "${{ steps.changed.outputs.release }}" }
+    outputs: { version: "${{ steps.number.outputs.version }}", build: "${{ steps.number.outputs.build }}", release: "${{ steps.changed.outputs.release }}", text: "${{ steps.new.outputs.text }}" }
     steps:
       # The build number counts every commit, and the last release is a tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,10 +33,12 @@ jobs:
         run: .github/release/version.sh number | tee -a "$GITHUB_OUTPUT"
       # Everything waits for this job, so nothing is built when only an older text was corrected.
       - name: A new version, and what is new in it
+        id: new
         if: github.event_name == 'push'
         env: { BEFORE: "${{ github.event.before }}", VERSION: "${{ steps.number.outputs.version }}" }
         run: |
           .github/release/whats_new.py ship "$BEFORE" "$VERSION"
+          end=$(openssl rand -hex 16); { echo "text<<$end"; .github/release/whats_new.py text; echo "$end"; } >> "$GITHUB_OUTPUT"
           { echo "For TestFlight and Google Play:"; echo '```'; .github/release/whats_new.py text; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Whether anything in the apps changed since the last release
         id: changed
@@ -44,8 +46,10 @@ jobs:
 
   # The tests run once, in the pull request, or in CI and Windows on main. This only waits for what those two say about exactly this commit on main.
   # Everything is built meanwhile, and nothing leaves this run before it.
+  # By hand nothing is waited for: main doesn't test what doesn't ship, and without the proof nothing of it can be signed or sent.
   tested:
     needs: number
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions: { actions: read, contents: read }
@@ -131,10 +135,15 @@ jobs:
             echo "$app-sum=$(shasum -a 256 "out/$app.zip" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
             echo "$app=$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")" | tee -a "$GITHUB_OUTPUT"
           done
+      - name: The finished Mac app starts
+        timeout-minutes: 3
+        run: |
+          .github/release/starts.sh out/mac.zip
+          [ "$(shasum -a 256 out/mac.zip | cut -d ' ' -f 1)" = "${{ steps.is.outputs.mac-sum }}" ]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: mac, path: out/mac.zip, if-no-files-found: error, retention-days: 14 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: dry-run-ios, path: out/ios.zip, if-no-files-found: error, retention-days: 3 }
+        with: { name: ios, path: out/ios.zip, if-no-files-found: error, retention-days: 14 }
   apple-2:
     needs: [number, apple]
     if: ${{ always() && needs.number.result == 'success' && needs.apple.result != 'success' && !needs.apple.outputs.began }}
@@ -156,30 +165,52 @@ jobs:
     needs: number
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    outputs: { is: "${{ steps.is.outputs.is }}", sum: "${{ steps.is.outputs.sum }}" }
-    env: { VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
+    outputs: { is: "${{ steps.is.outputs.is }}", sum: "${{ steps.is.outputs.sum }}", notices: "${{ steps.notices.outputs.notices }}" }
+    env:
+      VERSION: ${{ needs.number.outputs.version }}
+      BUILD: ${{ needs.number.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: rustup toolchain install --no-self-update
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006" > /dev/null'
       - run: .github/release/version.sh stamp "$VERSION"
+      # The four for them stand in every finished app too. The key is a secret only so that no log shows it. When they are missing or not the approved ones,
+      # Android is built without them and not sent, and the Mac and the iPhone don't wait for it.
+      - name: Whether it gets notifications
+        id: notices
+        env:
+          FIREBASE_APP: ${{ vars.FIREBASE_APP }}
+          FIREBASE_KEY: ${{ secrets.FIREBASE_KEY }}
+          FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT }}
+          FIREBASE_NUMBER: ${{ vars.FIREBASE_NUMBER }}
+        run: |
+          notices=no
+          if apps/android/check-firebase.sh && .github/release/values.sh check firebase; then notices=yes; else echo "::warning::Android's values for notifications are missing or aren't the approved ones. So it isn't sent to Google Play."; fi
+          echo "notices=$notices" | tee -a "$GITHUB_OUTPUT"
       - name: Build it, unsigned
+        env: &firebase
+          FIREBASE_APP: ${{ steps.notices.outputs.notices == 'yes' && vars.FIREBASE_APP || '' }}
+          FIREBASE_KEY: ${{ steps.notices.outputs.notices == 'yes' && secrets.FIREBASE_KEY || '' }}
+          FIREBASE_PROJECT: ${{ steps.notices.outputs.notices == 'yes' && vars.FIREBASE_PROJECT || '' }}
+          FIREBASE_NUMBER: ${{ steps.notices.outputs.notices == 'yes' && vars.FIREBASE_NUMBER || '' }}
         run: |
           .github/release/values.sh check
           cd apps/android
-          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.build="$BUILD" -Ptiptop.apple=YES -Ptiptop.server="$SERVER" -Ptiptop.google.client="$GOOGLE_WEB"
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.build="$BUILD" -Ptiptop.apple=YES -Ptiptop.server="$SERVER" -Ptiptop.google.client="$GOOGLE_WEB" \
+            -Ptiptop.firebase.app="$FIREBASE_APP" -Ptiptop.firebase.key="$FIREBASE_KEY" -Ptiptop.firebase.project="$FIREBASE_PROJECT" -Ptiptop.firebase.number="$FIREBASE_NUMBER"
       - name: What the finished app says
         id: is
+        env: *firebase
         run: |
           mkdir out && cp apps/android/app/build/outputs/bundle/release/app-release.aab out/android.aab
-          .github/release/values.sh inside "SERVER GOOGLE_WEB" out/android.aab
+          .github/release/values.sh inside "SERVER GOOGLE_WEB$([ -z "$FIREBASE_APP" ] || echo " FIREBASE_APP FIREBASE_KEY FIREBASE_PROJECT FIREBASE_NUMBER")" out/android.aab
           echo "sum=$(sha256sum out/android.aab | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
           tool=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
           says=$("$tool" dump badging apps/android/app/build/outputs/apk/release/app-release-unsigned.apk)
           echo "is=$(sed -nE "s/^package:.* versionCode='([0-9]+)' versionName='([^']+)'.*/\2 \1/p" <<<"$says")" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: dry-run-android, path: out/android.aab, if-no-files-found: error, retention-days: 3 }
+        with: { name: android, path: out/android.aab, if-no-files-found: error, retention-days: 14 }
 
   windows:
     needs: number
@@ -225,7 +256,7 @@ jobs:
   # Everything after this needs it. So a build that fails can't leave the others with half a release. Whoever stops the run stops what comes after this.
   together:
     needs: [number, tested, apple, apple-2, apple-3, android, windows]
-    if: ${{ always() && needs.tested.result == 'success' && needs.android.result == 'success' && needs.windows.result == 'success' && (needs.apple.result == 'success' || needs.apple-2.result == 'success' || needs.apple-3.result == 'success') }}
+    if: ${{ always() && (needs.tested.result == 'success' || github.event_name == 'workflow_dispatch') && needs.android.result == 'success' && needs.windows.result == 'success' && (needs.apple.result == 'success' || needs.apple-2.result == 'success' || needs.apple-3.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -245,7 +276,7 @@ jobs:
   # The proof is public, like the repo: our name, the commit and the four sums.
   proof:
     needs: [apple, apple-2, apple-3, android, windows, together]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.together.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.together.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { id-token: write, attestations: write }
@@ -266,37 +297,301 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-path: "made/*" }
 
-  # Where signing for the stores will be, with only finished files. Nothing from the source is fetched or run here, and what happens stands in this file.
-  next:
-    needs: [number, apple, apple-2, apple-3, android, windows, together, proof]
-    if: ${{ !cancelled() && needs.proof.result == 'success' }}
+  # From here on there are keys. They lie in the environment "release", which GitHub gives only to main. These jobs fetch and run nothing from the source:
+  # they take the finished file, only with this run's proof, and all they do stands here. They run only when a version ships, never by hand, and only
+  # once the owner's setup has switched them on (the variables IPHONE and ANDROID). Until then "sent" says so. .github/release/stores_test.py tries them.
+  # Each can be started again with "Re-run failed jobs": what is there already isn't sent twice.
+  #
+  # TestFlight, only the internal group. It needs one of GitHub's few Macs, so there are three tries, as above.
+  # The Mac's signer takes a run only when all of it is through, so the Mac waits for this: up to about two hours, when GitHub has no Mac and Apple is slow.
+  testflight:
+    needs: [number, apple, apple-2, apple-3, proof]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.proof.result == 'success' && vars.IPHONE == 'on' }}
+    runs-on: xcode-27
+    timeout-minutes: 75
+    environment: release
+    permissions: { attestations: read }
+    outputs: &sent { began: "${{ steps.began.outputs.began }}", went: "${{ steps.send.outputs.went }}" }
+    env: &iphone
+      FILE: ios.zip
+      SUM: ${{ needs.apple.outputs.ios-sum || needs.apple-2.outputs.ios-sum || needs.apple-3.outputs.ios-sum }}
+      VERSION: ${{ needs.number.outputs.version }}
+      BUILD: ${{ needs.number.outputs.build }}
+    steps: &testflight
+      - id: began
+        run: echo "began=yes" >> "$GITHUB_OUTPUT"
+      - name: The iPhone's keys are there
+        env:
+          MISSING: "${{ secrets.IPHONE_SIGNING_KEY == '' && ' IPHONE_SIGNING_KEY' || '' }}${{ secrets.IPHONE_CERTIFICATE == '' && ' IPHONE_CERTIFICATE' || '' }}${{ secrets.IPHONE_PROFILE == '' && ' IPHONE_PROFILE' || '' }}${{ secrets.APPLE_UPLOAD_KEY == '' && ' APPLE_UPLOAD_KEY' || '' }}${{ vars.APPLE_UPLOAD_KEY_ID == '' && ' APPLE_UPLOAD_KEY_ID' || '' }}${{ vars.APPLE_ISSUER == '' && ' APPLE_ISSUER' || '' }}"
+        run: &missing |
+          [ -z "$MISSING" ] || { echo "Switched on, but missing in the environment \"release\":$MISSING. Nothing was sent."; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: ios, path: made }
+      - &proved
+        name: Only the file that this run built and proved
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          [[ $SUM =~ ^[0-9a-f]{64}$ ]] || { echo "The build job didn't report its file."; exit 1; }
+          [ "$(find made ! -type d)" = "made/$FILE" ] || { echo "There isn't exactly the one file."; exit 1; }
+          echo "$SUM  made/$FILE" | shasum -a 256 --check --strict
+          gh attestation verify "made/$FILE" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+      - name: Sign it for the store
+        env: { KEY: "${{ secrets.IPHONE_SIGNING_KEY }}", CERTIFICATE: "${{ secrets.IPHONE_CERTIFICATE }}", PROFILE: "${{ secrets.IPHONE_PROFILE }}" }
+        run: |
+          umask 077
+          from="$PWD/made/$FILE" work="$RUNNER_TEMP/iphone" team=28ZZZUC7C5 id=com.biskremer.tiptop
+          stop() { echo "$1 Nothing was sent."; exit 1; }
+          mkdir "$work" && cd "$work"
+          keychain="$work/signing.keychain-db" app="Payload/Tiptop Remote.app"
+          trap 'security delete-keychain "$keychain" 2>/dev/null; rm -f key.pem' EXIT
+          mkdir Payload && ditto -x -k "$from" Payload
+          [ "$(ls -A Payload)" = "Tiptop Remote.app" ] || stop "There isn't exactly our app in it."
+          # Ours is one single program. Anything more would get our signature too.
+          [ -z "$(find Payload -type l -o -name '*.dylib' -o -name '*.framework' -o -name '*.appex' -o -name embedded.mobileprovision)" ] || stop "There is more in the app than one program."
+          says() { plutil -extract "$1" raw -o - "$app/Info.plist"; }
+          [ "$(says CFBundleIdentifier) $(says CFBundleShortVersionString) $(says CFBundleVersion)" = "$id $VERSION $BUILD" ] || stop "It is another app or another version."
+
+          printf '%s\n' "$KEY" >key.pem; printf '%s\n' "$CERTIFICATE" >certificate.pem; base64 -D <<<"$PROFILE" >"$app/embedded.mobileprovision"
+          security cms -D -i "$app/embedded.mobileprovision" >profile.plist
+          allows() { plutil -extract "$1" raw -o - profile.plist 2>/dev/null; }
+          [ "$(allows Entitlements.application-identifier)" = "$team.$id" ] || stop "The profile is for another app."
+          ! allows ProvisionedDevices >/dev/null || stop "The profile is for single devices, not for the store."
+          ends=$(date -juf %Y-%m-%dT%H:%M:%SZ "$(allows ExpirationDate)" +%s) now=$(date +%s)
+          [ "$ends" -gt "$now" ] && openssl x509 -in certificate.pem -noout -checkend 0 >/dev/null || stop "Apple's certificate or profile has ended. The owner makes new ones."
+          [ "$ends" -gt $((now + 3888000)) ] && openssl x509 -in certificate.pem -noout -checkend 3888000 >/dev/null || echo "::warning::Apple's certificate or profile for the iPhone ends within 45 days. The owner has to make new ones."
+          # The same rights that Xcode gives it.
+          cat >rights.plist <<END
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>application-identifier</key><string>$team.$id</string>
+          <key>com.apple.developer.team-identifier</key><string>$team</string>
+          <key>com.apple.developer.applesignin</key><array><string>Default</string></array>
+          <key>aps-environment</key><string>production</string>
+          <key>beta-reports-active</key><true/>
+          <key>get-task-allow</key><false/>
+          </dict></plist>
+          END
+          plutil -lint -s rights.plist
+
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import key.pem -k "$keychain" -t priv -f openssl -T /usr/bin/codesign >/dev/null
+          security import certificate.pem -k "$keychain" -t cert >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          who=$(openssl x509 -in certificate.pem -noout -fingerprint -sha1 | cut -d = -f 2 | tr -d :)
+          codesign --force --sign "$who" --keychain "$keychain" --entitlements rights.plist "$app"
+          codesign --verify --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.4] and certificate leaf[subject.OU] = "28ZZZUC7C5"' "$app" || stop "It isn't signed with our certificate for the store."
+          ditto -c -k --norsrc --noextattr --noacl --keepParent Payload Tiptop.ipa
+      - name: Send it to TestFlight's internal group
+        id: send
+        shell: python3 {0}
+        env: { KEY: "${{ secrets.APPLE_UPLOAD_KEY }}", KEY_ID: "${{ vars.APPLE_UPLOAD_KEY_ID }}", ISSUER: "${{ vars.APPLE_ISSUER }}", TEXT: "${{ needs.number.outputs.text }}" }
+        run: |
+          import base64, json, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+          version, build, work = os.environ["VERSION"], os.environ["BUILD"], os.environ["RUNNER_TEMP"] + "/iphone/"
+          key = work + "upload.p8"
+          def tell(line):
+              print(line, flush=True)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page: page.write(f"- iPhone: {line}\n")
+          def done(went, line):
+              tell(line)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as file: file.write(f"went={went}\n")
+              sys.exit()
+          def token():
+              now, part = int(time.time()), lambda what: base64.urlsafe_b64encode(what).rstrip(b"=")
+              text = part(json.dumps({"alg": "ES256", "kid": os.environ["KEY_ID"], "typ": "JWT"}).encode()) + b"." + part(json.dumps({"iss": os.environ["ISSUER"], "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}).encode())
+              der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key], input=text, stdout=subprocess.PIPE, check=True).stdout
+              # openssl wraps the two numbers of the signature, and Apple wants them bare.
+              first = der[4:4 + der[3]]; second = der[6 + der[3]:]
+              return (text + b"." + part(b"".join(int.from_bytes(number, "big").to_bytes(32, "big") for number in (first, second)))).decode()
+          def ask(path, method="GET", body=None, **filters):
+              address = "https://api.appstoreconnect.apple.com/v1/" + path + ("?" + urllib.parse.urlencode({f"filter[{name.replace('__', '.')}]": value for name, value in filters.items()}) if filters else "")
+              request = urllib.request.Request(address, json.dumps(body).encode() if body else None, {"Authorization": "Bearer " + token(), "Content-Type": "application/json"}, method=method)
+              with urllib.request.urlopen(request, timeout=60) as reply: said = reply.read()
+              return json.loads(said)["data"] if said else None
+          def why(error):
+              try: return "; ".join(one.get("detail") or one["title"] for one in json.load(error)["errors"])
+              except Exception: return error.reason
+          def there():
+              found = ask("builds", app=app, version=build, preReleaseVersion__version=version)
+              return found[0] if found else None
+          try:
+              with open(os.open(key, os.O_WRONLY | os.O_CREAT, 0o600), "w") as file: file.write(os.environ["KEY"].strip() + "\n")
+              apps = [one for one in ask("apps", bundleId="com.biskremer.tiptop") if one["attributes"]["bundleId"] == "com.biskremer.tiptop"]
+              if len(apps) != 1: sys.exit("Apple doesn't show exactly one Tiptop to this key. Nothing was sent.")
+              app = apps[0]["id"]
+              groups = ask("betaGroups", app=app, isInternalGroup="true")
+              if not groups: sys.exit("TestFlight has no internal group, so nobody would get it. Nothing was sent.")
+              is_there = there()
+              if not is_there:
+                  subprocess.run(["xcrun", "altool", "--upload-package", work + "Tiptop.ipa", "--api-key", os.environ["KEY_ID"], "--api-issuer", os.environ["ISSUER"], "--p8-file-path", key], check=True)
+              print("Apple works on it. That takes minutes, sometimes longer.", flush=True)
+              for _ in range(90):
+                  is_there = is_there or there()
+                  state = is_there["attributes"]["processingState"] if is_there else "PROCESSING"
+                  if state != "PROCESSING": break
+                  is_there = None
+                  time.sleep(30)
+              if state == "PROCESSING": sys.exit("Apple has it, but still works on it after 45 minutes. Press \"Re-run failed jobs\" later: it isn't sent twice.")
+              if state != "VALID": sys.exit(f"Apple didn't take the file: {state}. Apple's mail to the owner says why.")
+              new = {"whatsNew": os.environ["TEXT"]}
+              texts = ask(f"builds/{is_there['id']}/betaBuildLocalizations")
+              for text in texts: ask(f"betaBuildLocalizations/{text['id']}", "PATCH", {"data": {"type": "betaBuildLocalizations", "id": text["id"], "attributes": new}})
+              if not texts: ask("betaBuildLocalizations", "POST", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "en-US", **new}, "relationships": {"build": {"data": {"type": "builds", "id": is_there["id"]}}}}})
+              for group in groups:
+                  if not group["attributes"].get("hasAccessToAllBuilds"): ask(f"betaGroups/{group['id']}/relationships/builds", "POST", {"data": [{"type": "builds", "id": is_there["id"]}]})
+              if is_there["attributes"].get("usesNonExemptEncryption") is None: tell("Apple asks about encryption, though the app answers that itself. Until that is answered in App Store Connect, nobody can install it.")
+              done("sent", f"{version} ({build}) is in TestFlight, for the internal group only.")
+          except urllib.error.HTTPError as error: sys.exit(f"Apple said no ({error.code}): {why(error)}")
+          except subprocess.CalledProcessError: sys.exit("Apple's tool didn't get through. What it said stands above.")
+          finally:
+              if os.path.exists(key): os.remove(key)
+  testflight-2:
+    needs: [number, apple, apple-2, apple-3, proof, testflight]
+    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.testflight.result) && !needs.testflight.outputs.began }}
+    runs-on: xcode-27
+    timeout-minutes: 75
+    environment: release
+    permissions: { attestations: read }
+    outputs: *sent
+    env: *iphone
+    steps: *testflight
+  testflight-3:
+    needs: [number, apple, apple-2, apple-3, proof, testflight-2]
+    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.testflight-2.result) && !needs.testflight-2.outputs.began }}
+    runs-on: xcode-27
+    timeout-minutes: 75
+    environment: release
+    permissions: { attestations: read }
+    outputs: *sent
+    env: *iphone
+    steps: *testflight
+
+  # Google Play's internal test, and no other track. There is no key for Google itself: it lets in exactly this job, by what GitHub says about it (id-token).
+  google-play:
+    needs: [number, android, proof]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.proof.result == 'success' && vars.ANDROID == 'on' && needs.android.outputs.notices == 'yes' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    environment: release
+    permissions: { attestations: read, id-token: write }
+    outputs: { went: "${{ steps.send.outputs.went }}" }
+    env:
+      FILE: android.aab
+      SUM: ${{ needs.android.outputs.sum }}
+      VERSION: ${{ needs.number.outputs.version }}
+      BUILD: ${{ needs.number.outputs.build }}
+    steps:
+      - name: Android's keys are there
+        env:
+          MISSING: "${{ secrets.ANDROID_UPLOAD_KEY == '' && ' ANDROID_UPLOAD_KEY' || '' }}${{ secrets.ANDROID_UPLOAD_PASSWORD == '' && ' ANDROID_UPLOAD_PASSWORD' || '' }}${{ vars.GOOGLE_PROVIDER == '' && ' GOOGLE_PROVIDER' || '' }}${{ vars.GOOGLE_UPLOADER == '' && ' GOOGLE_UPLOADER' || '' }}"
+        run: *missing
+      # The app tells people of a new version by this file. A copy from Google Play mustn't look for one that was never there.
+      - name: The list of Android versions is online
+        run: |
+          list=$(curl -sSf --max-time 30 --retry 3 https://tiptop.biskremer.com/updates/android.json) && jq -e '.public | (.name | test("^[0-9]+[.][0-9]+[.][0-9]+$")) and (.build | . >= 1 and . == floor)' <<<"$list" >/dev/null \
+            || { echo "https://tiptop.biskremer.com/updates/android.json isn't there or isn't right. Nothing was sent."; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: android, path: made }
+      - *proved
+      - name: Sign it with the upload key
+        env: { KEY: "${{ secrets.ANDROID_UPLOAD_KEY }}", PASSWORD: "${{ secrets.ANDROID_UPLOAD_PASSWORD }}" }
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/upload.p12" signed="$RUNNER_TEMP/signed.aab" java="$JAVA_HOME_17_X64/bin" english="-J-Duser.language=en -J-Duser.country=US"
+          trap 'rm -f "$key"' EXIT
+          base64 -d <<<"$KEY" >"$key"
+          "$java/jarsigner" $english -keystore "$key" -storetype PKCS12 -storepass:env PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "$signed" "made/$FILE" upload >/dev/null
+          # It also ends well when nothing is signed, or only a part.
+          said=$("$java/jarsigner" $english -verify "$signed")
+          grep -q '^jar verified\.' <<<"$said" && ! grep -q 'unsigned entries' <<<"$said" || { echo "Not everything in it is signed. Nothing was sent."; exit 1; }
+          [ "$("$java/keytool" $english -printcert -jarfile "$signed" | grep -c '^Signer #')" = 1 ] || { echo "It has more than one signature. Nothing was sent."; exit 1; }
+      - name: Send it to Google Play's internal test
+        id: send
+        shell: python3 {0}
+        env: { PROVIDER: "${{ vars.GOOGLE_PROVIDER }}", UPLOADER: "${{ vars.GOOGLE_UPLOADER }}", TEXT: "${{ needs.number.outputs.text }}" }
+        run: |
+          import json, os, sys, urllib.error, urllib.parse, urllib.request
+          version, build = os.environ["VERSION"], int(os.environ["BUILD"])
+          def ask(address, body=None, token=None, method=None, kind="application/json"):
+              data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
+              request = urllib.request.Request(address, data, {"Content-Type": kind, **({"Authorization": "Bearer " + token} if token else {})}, method=method)
+              with urllib.request.urlopen(request, timeout=300) as reply: return json.loads(reply.read() or b"{}")
+          def tell(line):
+              print(line, flush=True)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page: page.write(f"- Android: {line}\n")
+          def done(went, line):
+              tell(line)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as file: file.write(f"went={went}\n")
+              sys.exit()
+          try:
+              provider = "iam.googleapis.com/" + os.environ["PROVIDER"]
+              github = ask(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=" + urllib.parse.quote("https://" + provider, safe=""), token=os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])["value"]
+              kinds = "urn:ietf:params:oauth:"
+              google = ask("https://sts.googleapis.com/v1/token", {"grantType": kinds + "grant-type:token-exchange", "audience": "//" + provider, "scope": "https://www.googleapis.com/auth/cloud-platform",
+                  "requestedTokenType": kinds + "token-type:access_token", "subjectToken": github, "subjectTokenType": kinds + "token-type:jwt"})["access_token"]
+              token = ask(f"https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{os.environ['UPLOADER']}:generateAccessToken", {"scope": ["https://www.googleapis.com/auth/androidpublisher"]}, google)["accessToken"]
+              place = "androidpublisher/v3/applications/com.biskremer.tiptop/edits"
+              home = "https://androidpublisher.googleapis.com/"
+              # Nothing counts before "commit", so whatever stops in between leaves everything as it was.
+              edit = ask(f"{home}{place}", {}, token)["id"]
+              try: track = ask(f"{home}{place}/{edit}/tracks/internal", token=token)
+              except urllib.error.HTTPError as error:
+                  if error.code != 404: raise
+                  track = {}
+              newest = max((int(code) for release in track.get("releases", []) for code in release.get("versionCodes", [])), default=0)
+              if newest > build: sys.exit(f"The internal test already has the newer build {newest}. Nothing was sent.")
+              if newest == build: done("sent", f"{version} ({build}) is in the internal test already.")
+              if build not in [bundle["versionCode"] for bundle in ask(f"{home}{place}/{edit}/bundles", token=token).get("bundles", [])]:
+                  with open(os.environ["RUNNER_TEMP"] + "/signed.aab", "rb") as file:
+                      made = ask(f"{home}upload/{place}/{edit}/bundles?uploadType=media", file.read(), token, "POST", "application/octet-stream")
+                  if made["versionCode"] != build: sys.exit(f"Google read the build {made['versionCode']} in it instead of {build}. Nothing goes out.")
+              ask(f"{home}{place}/{edit}/tracks/internal", {"track": "internal", "releases": [{"name": f"{version} ({build})", "versionCodes": [str(build)], "status": "completed",
+                  "releaseNotes": [{"language": "en-US", "text": os.environ["TEXT"]}]}]}, token, "PUT")
+              # Without the last word Google would take back a version that it is still reviewing.
+              ask(f"{home}{place}/{edit}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW", b"", token, "POST")
+          except urllib.error.HTTPError as error:
+              said = error.read().decode("utf-8", "replace")
+              if "CHANGES_ALREADY_IN_REVIEW" in said:
+                  done("waits", f"Google still looks at a public version, takes nothing else meanwhile, and this doesn't take that one back. So {version} isn't there yet. When that one is through, start this job again.")
+              try: said = json.loads(said)["error"]["message"]
+              except Exception: said = error.reason
+              sys.exit(f"Google said no ({error.code}): {said}\nNobody got anything. If it names the key that signed it: Google Play knows another upload key than this one. When it is right, press \"Re-run failed jobs\".")
+          done("sent", f"{version} ({build}) is in Google Play's internal test, and nowhere else.")
+
+  # One page that says where everything went.
+  sent:
+    needs: [number, android, together, proof, testflight, testflight-2, testflight-3, google-play]
+    if: ${{ !cancelled() && (needs.proof.result == 'success' || github.event_name == 'workflow_dispatch' && needs.together.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions: {}
     env:
       VERSION: ${{ needs.number.outputs.version }}
       BUILD: ${{ needs.number.outputs.build }}
       RELEASE: ${{ needs.number.outputs.release }}
-      MAC: ${{ needs.apple.outputs.mac-sum || needs.apple-2.outputs.mac-sum || needs.apple-3.outputs.mac-sum }}
-      IOS: ${{ needs.apple.outputs.ios-sum || needs.apple-2.outputs.ios-sum || needs.apple-3.outputs.ios-sum }}
-      ANDROID: ${{ needs.android.outputs.sum }}
-      WINDOWS: ${{ needs.windows.outputs.sum }}
+      IPHONE: ${{ vars.IPHONE != 'on' && 'off' || needs.testflight.outputs.went || needs.testflight-2.outputs.went || needs.testflight-3.outputs.went || 'failed' }}
+      ANDROID: ${{ vars.ANDROID != 'on' && 'off' || needs.android.outputs.notices != 'yes' && 'silent' || needs.google-play.outputs.went || 'failed' }}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { merge-multiple: true, path: made }
-      - name: The files are the ones that were built
+      - name: Where everything went
         run: |
-          cd made
-          for sum in "$MAC" "$IOS" "$ANDROID" "$WINDOWS"; do [[ $sum =~ ^[0-9a-f]{64}$ ]] || { echo "A build job didn't report its file."; exit 1; }; done
-          printf '%s  %s\n' "$MAC" mac.zip "$IOS" ios.zip "$ANDROID" android.aab "$WINDOWS" windows.msix | sha256sum --check --strict
-          [ "$(find . -type f | wc -l)" -eq 4 ] || { echo "There are other files too."; exit 1; }
-      - name: What happens with them
-        run: |
+          store() {
+            case "$2" in
+              sent) echo "- $1: sent to the testers";;
+              waits) echo "- $1: not sent yet, because the store still looks at a public version. When that one is through, start its job again";;
+              off) echo "- $1: nothing. The owner's setup for it isn't done yet, so it goes by hand";;
+              silent) echo "- $1: nothing. Its values for notifications are missing or aren't the approved ones. The run's warning says which";;
+              *) echo "- $1: NOT sent. Its job says why. Then press \"Re-run failed jobs\"";;
+            esac
+          }
           {
-            echo "### $VERSION, build $BUILD: all four are tested, built and have the same version"
+            echo "### $VERSION, build $BUILD: all four are built and have the same version"
             [ "$RELEASE" = yes ] || echo "Nothing in the apps changed since the last release, so nobody needs this one."
-            if [ "$GITHUB_EVENT_NAME" = push ]; then echo "- Mac: the signer takes it from here"; else echo "- Mac: nothing, the signer takes only what a push made"; fi
-            echo "- iPhone, Android, Windows: nothing. They go to the stores by hand"
-            echo
-            echo "Nothing was signed or sent here."
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "- Mac: the signer takes it from here"
+              store "iPhone, TestFlight" "$IPHONE"; store "Android, Google's internal test" "$ANDROID"
+              echo "- Windows: nothing. It goes to the Microsoft Store by hand"
+            else echo "Started by hand, so nothing was tested, signed or sent."; fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
