@@ -11,7 +11,7 @@ import Testing
         var hold = CommandHold(), here: Set<UInt16> = [], there: Set<UInt16> = [], heard: [String] = [], isDragging = false
         var flags: UInt { here.reduce(0) { $0 | (bits[$1] ?? 0) } }
         mutating func say(_ key: UInt16, _ isDown: Bool) { heard.append("\(key == c ? "C" : key == shift ? "shift" : "cmd") \(isDown ? "down" : "up")"); if isDown { there.insert(key) } else { there.remove(key) } }
-        mutating func pass() { if let key = hold.goThrough() { say(key, true) } }
+        mutating func pass() { if let key = hold.goThrough(flags: flags) { say(key, true) } }
         mutating func down(_ key: UInt16) {
             here.insert(key)
             if hold.waits(key, flags: flags, isDragging: isDragging) { return }
@@ -56,6 +56,18 @@ import Testing
         desk = Desk()
         desk.down(Self.left); desk.zoom(); desk.down(Self.c); desk.up(Self.c); desk.up(Self.left)
         #expect(desk.heard == ["cmd down", "C down", "C up", "cmd up"], "Zoomed, then copied, without letting go")
+    }
+
+    /// The system took its end, as with its own shortcuts.
+    @Test func aLostEndHoldsNothing() {
+        for next in [{ $0.down(Self.c); $0.up(Self.c) }, { $0.click() }, { $0.down(Self.shift); $0.up(Self.shift) }] as [(inout Desk) -> Void] {
+            var desk = Desk()
+            desk.down(Self.left); desk.here = []
+            next(&desk)
+            #expect(desk.there.isEmpty && desk.hold.hidden == nil && !desk.heard.contains("cmd down"))
+        }
+        var hold = CommandHold()
+        #expect(hold.waits(Self.left, flags: 0x10_0000, isDragging: false) && hold.goThrough(flags: 0x10_0000) == Self.left, "From a program that doesn't say which side")
     }
 
     @Test func nothingIsPressedAnewAfterACover() {

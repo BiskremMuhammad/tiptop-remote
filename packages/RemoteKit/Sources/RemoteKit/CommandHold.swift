@@ -23,8 +23,12 @@ public struct CommandHold: Sendable {
     }
     /// It did something here.
     public mutating func used() { isUsed = hidden != nil }
-    /// Something else is on its way. The key that has to be pressed there ahead of that.
-    public mutating func goThrough() -> UInt16? { defer { forget() }; return hidden }
+    /// Something else is on its way. The key that has to be pressed there ahead of that. Nil also when it isn't down any more: its end went somewhere else,
+    /// and nobody would ever let it go over there.
+    public mutating func goThrough(flags: UInt) -> UInt16? {
+        defer { forget() }
+        return hidden.flatMap { MacKeyCodes.keyCode(forUsage: $0).flatMap { MacKeyCodes.isSurelyDown(modifier: $0, flags: flags) } == false ? nil : $0 }
+    }
     /// Let go. Nil: the other computer has to hear it. Else whether it was only tapped, which it hears now.
     public mutating func up(_ key: UInt16) -> Bool? {
         guard key == hidden else { return nil }

@@ -25,7 +25,7 @@ final class RemoteScreenView: NSView {
     private var wheel = WheelDrag()
     private let controls: SessionControls
     private let shortcuts: Shortcuts
-    /// With the last key.
+    /// With the last key, click or scroll.
     private var flags: NSEvent.ModifierFlags = []
     private var keys: Any?
     private var lookedAway: Any?
@@ -281,7 +281,7 @@ final class RemoteScreenView: NSView {
         }
         // A drag that ended beyond the edge pushes no longer.
         if !down, !isOver(event) { pointer = nil; stopPushing() }
-        if down { goesThere() }
+        if down { goesThere(event) }
         let p = there ?? viewport.fraction(convert(event.locationInWindow, from: nil))
         try? channel.send(.button, json: Button(x: p.x, y: p.y, button: event.buttonNumber, down: down, clicks: event.clickCount, modifiers: modifiers(event), display: displays.said))
         if down { displays.clicked(event.buttonNumber) }
@@ -346,7 +346,7 @@ final class RemoteScreenView: NSView {
             return zoom(by: ZoomSteps.factor(scrolled: away, isPrecise: event.hasPreciseScrollingDeltas), around: event)
         }
         guard displays.acceptsPointer, !runsOnFromBefore else { return }
-        if event.momentumPhase.isEmpty { goesThere() }
+        if event.momentumPhase.isEmpty { goesThere(event) }
         try? channel.send(.scroll, json: Scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, modifiers: modifiers(event), display: displays.said))
     }
 
@@ -428,9 +428,9 @@ final class RemoteScreenView: NSView {
         if isTap { sendOwn(usage, down: true); sendOwn(usage, down: false) }
         return true
     }
-    private func passCommand() { if let key = command.goThrough() { sendOwn(key, down: true) } }
+    private func passCommand() { if let key = command.goThrough(flags: flags.rawValue) { sendOwn(key, down: true) } }
     /// A click or a scroll is on its way. The keys that wait go ahead of it.
-    private func goesThere() { shortcuts.clicked(); passCommand() }
+    private func goesThere(_ event: NSEvent) { flags = event.modifierFlags; shortcuts.clicked(); passCommand() }
     /// The other computer lets go of everything.
     private func forgetHeld() { command.forget(); buttons.forget(); wheel.forget() }
 
