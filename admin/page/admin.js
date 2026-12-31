@@ -285,9 +285,10 @@ const DRAW = {
       return one
     }
     const needs = !newest ? [] : ['mac', 'iphone', 'android'].filter(id => (id === 'mac' ? board.testers && board.everybody : board.stores) && !now[id].hasNewest).map(id =>
-      (id === 'mac' ? waits : go.bind(null, 'releases/' + id))(`${PLATFORMS[id].name} testers don’t have ${newest}`, id !== 'mac' ? (isShipping ? 'It’s on its way' : 'It wasn’t sent') : { stopped: 'The signer has stopped', awake: 'It waits on your Mac', silent: 'No sign of life from the signer', unknown: 'We can’t see the signer right now' }[signer]))
+      (id === 'mac' ? waits : go.bind(null, 'releases/' + id))(`${PLATFORMS[id].name} testers don’t have ${newest}`, id !== 'mac' ? (isShipping ? 'It’s on its way' : 'It wasn’t sent') : { stopped: 'The signer has stopped', awake: 'It waits for the signer', silent: 'No sign of life from the signer', unknown: 'We can’t see the signer right now' }[signer]))
     if (newest && some.length && !now.mac.isOut) needs.unshift(go('releases/' + some[0], `Try ${newest} on your devices`, list(some.flatMap(id => names[id].split(', ')))))
     if (signer === 'silent' || signer === 'stopped' && now.mac.hasNewest) needs.push(go('server', signer === 'silent' ? 'No sign of life from the signer' : 'The signer has stopped', 'New Mac versions wait'))
+    if (me.testersToDo?.people) needs.push(go('testers', (me.testersToDo.people === 1 ? '1 tester' : me.testersToDo.people + ' testers') + ' to add or take off', 'At ' + list(me.testersToDo.at.map(id => STORES[id].whose))))
     const tests = changes()[0]
     const running = [['server', board.server?.works], ['website', board.website]].filter(([, works]) => !works).map(([name]) => name)
     return [hero(title, note), el('nav', { class: 'line', 'aria-label': 'Versions' }, ...devices), el('div', { class: 'two' },

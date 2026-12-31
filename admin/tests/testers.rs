@@ -108,6 +108,8 @@ async fn at_the_stores_a_person_says_what_is_done() {
     assert_eq!(sam.act(&key, done("mac")).await.0, 404);
     let now = json!({ "iphone": { "state": "done" }, "android": { "state": "wanted" } });
     assert_eq!(on(&testers(&mut sam).await), now);
+    let to_do = json!({ "people": 1, "at": ["android"] });
+    assert_eq!(sam.me().await["testersToDo"], to_do);
     // Android was never done, so nothing is left there. Apple still has them.
     let out = put("setTester", KIM, &[]);
     assert_eq!(sam.act(&key, out.clone()).await.0, 200);
@@ -121,6 +123,8 @@ async fn at_the_stores_a_person_says_what_is_done() {
     sam.act(&key, out).await;
     assert_eq!(sam.act(&key, done("iphone")).await.0, 200);
     assert_eq!(testers(&mut sam).await, json!([]));
+    let nothing = json!({ "people": 0, "at": [] });
+    assert_eq!(sam.me().await["testersToDo"], nothing);
 }
 
 #[tokio::test]
@@ -159,6 +163,7 @@ async fn only_super_admins_and_admins_with_a_passkey() {
             "UPDATE users SET role = '{role}' WHERE email = '{SECOND}'"
         ));
         assert_eq!(eve.get("/api/testers").await.0, 403);
+        assert_eq!(eve.me().await["testersToDo"], Value::Null);
         assert_eq!(eve.post("/api/ask", add.clone()).await.0, 403);
         let proof = json!({ "do": add, "proof": { "passkey": theirs.sign(&asked) } });
         assert_eq!(eve.post("/api/do", proof).await.0, 403);

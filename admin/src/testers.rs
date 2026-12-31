@@ -221,11 +221,32 @@ pub async fn list(State(app): State<Arc<App>>) -> Result<Json<Value>> {
 
 // MARK: Showing
 
+pub fn may_see(user: &User) -> bool {
+    user.is_super() || user.role == "admin"
+}
+
+/// For how many people somebody has to do something at a store by hand, and at which.
+pub fn to_do(db: &Transaction) -> Result<Value> {
+    let waits = "FROM tests WHERE platform <> 'mac' AND state <> 'done'";
+    let people: i64 = db.query_row(
+        &format!("SELECT count(DISTINCT tester) {waits}"),
+        [],
+        |row| row.get(0),
+    )?;
+    let at: Vec<String> = db
+        .prepare(&format!(
+            "SELECT DISTINCT platform {waits} ORDER BY platform DESC"
+        ))?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(json!({ "people": people, "at": at }))
+}
+
 pub async fn testers(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let may_see = |db: &Transaction| {
         let cookie = Cookie::Session.read(&headers).ok_or(Fail::OUT)?;
         let me = store::session(db, &cookie)?.ok_or(Fail::OUT)?;
-        if me.is_super() || me.role == "admin" {
+        if self::may_see(&me) {
             Ok(())
         } else {
             Err(Fail::NOT_YOURS)

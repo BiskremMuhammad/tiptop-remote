@@ -69,7 +69,7 @@ impl What {
             | What::SetRole { .. }
             | What::RemoveMember { .. } => (true, user.is_super()),
             What::AddTester { .. } | What::SetTester { .. } | What::TesterDone { .. } => {
-                (true, user.is_super() || user.role == "admin")
+                (true, testers::may_see(user))
             }
             _ => (false, true),
         };
