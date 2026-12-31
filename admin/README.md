@@ -1,6 +1,6 @@
 # The admin page
 
-A small program for the few people who run Tiptop. It has its own data file and its own libraries. It can't reach the app's server, open a device, or add one to somebody's account. Not online yet.
+A small program for the few people who run Tiptop. It has its own data file and its own libraries. It can't reach the app's server, open a device, or add one to somebody's account.
 
 ## Signing in
 
@@ -16,9 +16,13 @@ Neither Google nor Apple gets or gives a secret: the browser brings us their sig
 
 ## What it shows
 
-Versions, tests, and whether the server, the website and the signer answer. All of it is public anyway, and each value is taken by name (`src/board.rs`), so nothing else gets onto the page. It looks every five minutes at most, and only while somebody who is signed in watches: GitHub allows 60 questions an hour without a login. Watching alone doesn't keep a session alive. It can't release or stop anything.
+Versions, tests, and whether the server, the website and the signer answer. All of it is public anyway, and each value is taken by name (`src/board.rs`), so nothing else gets onto the page. It looks every five minutes at most, and only while somebody who is signed in watches: GitHub allows 60 questions an hour without a login. Watching alone doesn't keep a session alive.
 
-The two sign-in buttons follow Google's and Apple's own rules: their mark, only their colours, their words, the same size.
+- **What nobody told it, it says so.** iPhone and Android testers have what our own release run handed to the stores, whatever GitHub calls the whole run (`stores` in `src/board.rs`). The stores' public versions need a key, so they are "Not known here yet".
+- **It can't release or stop anything.** "Release" for the Mac only opens the signer's own window on the owner's Mac, at one fixed address, and tells it nothing. The signer says what goes out, asks for the finger and decides.
+- **Pictures** in `page/img/` are twice as large as they are shown. Only they may stay in the browser, for an hour. "Appearance" is kept in the browser too, and nothing else.
+
+The two sign-in buttons follow Google's and Apple's own rules: their mark, only their colours, the same size.
 
 ## Settings
 
@@ -37,6 +41,7 @@ Where and how it runs: `deploy/README.md`.
 
 ```bash
 cargo test                      # in this folder
+node tests/press.mjs <folder>   # presses "Release" in Chromium and WebKit. <folder> holds playwright-core. Not in GitHub's checks, so run it after each change of page/
 cargo run --example pretend     # with a pretend Google, to see it in a browser
 tiptop-admin --backup <file>    # a copy, also while it runs
 tiptop-admin --forget-second-step <email>   # for an admin who has lost everything
