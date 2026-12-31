@@ -395,7 +395,7 @@ struct Tips: View {
         fileprivate func title(_ key: ShortcutKey) -> String { switch self { case .touch: "Touch"; case .mouse: "Mouse"; case .zoom: key == .off ? "Zoom" : "Tips" } }
         fileprivate func all(_ key: ShortcutKey) -> [(sign: TipSign, does: String, what: String)] {
             var all = fixed
-            if self == .zoom, let sign = TipSign.shortcuts(key) { all.append((sign, "Hold", "Shortcuts")) }
+            if self == .zoom, let sign = TipSign.shortcuts(key) { all += [(sign, "Hold", "Shortcuts"), (sign, "Hold and press L", "Leave")] }
             return all
         }
         private var fixed: [(sign: TipSign, does: String, what: String)] {
@@ -415,7 +415,7 @@ struct Tips: View {
     @AccessibilityFocusState private var isRead: Bool
 
     #if os(macOS)
-    private static let gap: CGFloat = 32, between: CGFloat = 20, start = "Click anywhere to start"
+    private static let gap: CGFloat = 20, between: CGFloat = 8, start = "Click anywhere to start"
     #else
     private static let gap: CGFloat = 28, between: CGFloat = 14, start = "Tap anywhere to start"
     #endif
