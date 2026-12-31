@@ -20,23 +20,7 @@ struct UpdateRows: View {
 struct UpdateRow: View {
     let updates: Updates
 
-    private var note: String {
-        if updates.isWaiting { return "Waits until nobody is connected" }
-        return switch updates.state {
-        case .quiet: ""
-        case .checking: "Checking…"
-        case .upToDate: "Up to date"
-        case .found(let new): "\(new) is here"
-        case .downloading(let new, let percent): percent.map { "Downloading \(new), \($0)%" } ?? "Downloading \(new)"
-        case .preparing(let new): "Preparing \(new)…"
-        case .ready(let new): "\(new) is ready"
-        case .tooOld(let new): "\(new) needs a newer macOS"
-        case .offline: "No internet"
-        case .failed: "The update didn’t work"
-        case .unsafe: "The update wasn’t safe, so Tiptop left it out"
-        case .misplaced: "Move Tiptop to Applications first"
-        }
-    }
+    private var note: String { updates.isWaiting ? "Waits until nobody is connected" : updates.state.words }
     /// Said once for each state, and not for each percent.
     private var said: String { if case .downloading(let new, _) = updates.state { "Downloading \(new)" } else { note } }
     private var isProblem: Bool { !updates.isWaiting && [.offline, .failed, .unsafe, .misplaced].contains(updates.state) }
