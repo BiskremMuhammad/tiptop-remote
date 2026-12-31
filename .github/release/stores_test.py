@@ -9,7 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 
 flow = (Path(__file__).resolve().parents[1] / "workflows/release.yml").read_text(encoding="utf-8")
-COMMIT, UPLOADS = "c" * 40, ("testflight", "testflight-2", "testflight-3", "google-play")
+COMMIT, UPLOADS = "c" * 40, ("app-store", "app-store-2", "app-store-3", "google-play")
 failed = []
 
 
@@ -37,7 +37,7 @@ def runs(name, **changed):
     now = {"event": "push", "ref": "refs/heads/main", "proof": "success", "cancelled": False, "IPHONE": "on", "ANDROID": "on", "notices": "yes",
            "first": "success", "began": "yes"} | changed
     words = line(name, "if").removeprefix("${{ ").removesuffix(" }}")
-    before = {"testflight-2": "testflight", "testflight-3": "testflight-2"}.get(name, "-")
+    before = {"app-store-2": "app-store", "app-store-3": "app-store-2"}.get(name, "-")
     for word, value in {"!cancelled()": not now["cancelled"], "github.event_name": now["event"], "github.ref": now["ref"], "needs.proof.result": now["proof"], "vars.IPHONE": now["IPHONE"],
                         "vars.ANDROID": now["ANDROID"], "needs.android.outputs.notices": now["notices"], f"!needs.{before}.outputs.began": not now["began"], f"needs.{before}.result": now["first"]}.items():
         words = words.replace(word, repr(value))
@@ -46,13 +46,13 @@ def runs(name, **changed):
     return bool(eval(words.replace("&&", "and").replace("||", "or")))
 
 
-for name, switch in (("testflight", "IPHONE"), ("google-play", "ANDROID")):
+for name, switch in (("app-store", "IPHONE"), ("google-play", "ANDROID")):
     ok(f"{name}: a version that ships is sent", runs(name))
     for what, changed in {"a run by hand": {"event": "workflow_dispatch"}, "another branch": {"ref": "refs/heads/other"}, "no proof": {"proof": "failure"}, "a proof that was left out": {"proof": "skipped"},
                           "a run that was stopped": {"cancelled": True}, "not set up yet": {switch: ""}}.items():
         ok(f"{name}: {what} sends nothing", not runs(name, **changed))
 ok("google-play: a bundle without notifications isn't sent", not runs("google-play", notices="no"))
-for name in ("testflight-2", "testflight-3"):
+for name in ("app-store-2", "app-store-3"):
     ok(f"{name}: only when the one before got no Mac", runs(name, first="cancelled", began="") and runs(name, first="failure", began=""))
     ok(f"{name}: not after one that began, went well, was left out or stopped", not any((runs(name, first="failure"), runs(name), runs(name, first="skipped", began=""), runs(name, first="cancelled", began="", cancelled=True))))
 
@@ -77,7 +77,7 @@ try:
         place = try_in / "work"; page = try_in / "page"; page.write_text("")
         script = step(name); python = script.startswith("import ")
         done = subprocess.run([sys.executable, "-c", script] if python else ["bash", "-e", "-c", script], cwd=place, text=True, capture_output=True,
-                              env={"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(try_in), "RUNNER_TEMP": str(try_in / "temp"), "GITHUB_STEP_SUMMARY": str(page), "PYTHONPATH": str(tools), "PYTHONIOENCODING": "utf-8", **env})
+                              env={"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(try_in), "RUNNER_TEMP": str(try_in / "temp"), "GITHUB_STEP_SUMMARY": str(page), "GITHUB_OUTPUT": str(try_in / "output"), "PYTHONPATH": str(tools), "PYTHONIOENCODING": "utf-8", **env})
         return done.returncode, done.stdout + done.stderr, page.read_text(encoding="utf-8")
 
     # The file, with a gh that knows one proof: of this file, from this commit, by this workflow on main.
@@ -96,7 +96,7 @@ try:
     code, said, _ = run("The iPhone's keys are there", MISSING=" IPHONE_PROFILE")
     ok("a missing key is named, and nothing is sent", code != 0 and "IPHONE_PROFILE. Nothing was sent" in said)
     ok("all keys are there", run("The iPhone's keys are there", MISSING="")[0] == 0)
-    for upload in ("testflight", "google-play"):
+    for upload in ("app-store", "google-play"):
         asked = set(re.findall(r"(?:secrets|vars)\.(\w+) == ''", job(upload)))
         used = set(re.findall(r"\$\{\{ (?:secrets|vars)\.(\w+) \}\}", job(upload)))
         ok(f"{upload}: it looks for every key that it uses", asked == used, asked ^ used)
@@ -114,6 +114,7 @@ try:
         world = json.loads(os.environ.get("WORLD", "{}")); calls = {}
         time.sleep = lambda _: None
         def answer(request, timeout=None):
+            request = urllib.request.Request(request) if isinstance(request, str) else request
             address, method = request.full_url, request.get_method()
             with open(os.environ["ASKED"], "a") as file: file.write(json.dumps([method, address, request.data.decode("utf-8", "replace") if request.data else ""]) + "\\n")
             for part, replies in world.items():
@@ -121,36 +122,71 @@ try:
                 if method == wanted and piece in address:
                     turn = calls[part] = calls.get(part, -1) + 1
                     reply = replies[min(turn, len(replies) - 1)]
-                    if isinstance(reply, int): raise urllib.error.HTTPError(address, reply, "no", {}, io.BytesIO(b'{"errors": [{"title": "not you"}], "error": {"message": "not you"}}'))
-                    return io.BytesIO(json.dumps(reply).encode())
+                    if isinstance(reply, int): raise urllib.error.HTTPError(address, abs(reply), "no", {}, io.BytesIO(b'{"error": {"message": "in review", "details": [{"reason": "CHANGES_ALREADY_IN_REVIEW"}]}}' if reply < 0 else b'{"errors": [{"title": "not you"}], "error": {"message": "not you"}}'))
+                    page = io.BytesIO(json.dumps(reply).encode()); page.status = 200; return page
             raise SystemExit(f"Nobody expected {method} {address}")
         urllib.request.urlopen = answer
     '''))
     tool("xcrun", '#!/bin/bash\necho "[\\"UPLOAD\\", \\"$2 $3\\", \\"\\"]" >>"$ASKED"\n[ -z "$ALTOOL_FAILS" ]\n')
     asked_file = try_in / "asked"
     def send(name, world, **env):
-        asked_file.write_text("")
+        asked_file.write_text(""); (try_in / "output").write_text("")
         code, said, page = run(name, WORLD=json.dumps(world), ASKED=str(asked_file), TEXT="New\n• Wake a Mac", VERSION="1.26.1231", BUILD="1711", **env)
-        return code, said, page, [one for one in map(json.loads, asked_file.read_text().splitlines()) if one[0] != "GET"]
+        return code, said, page + (try_in / "output").read_text(), [one for one in map(json.loads, asked_file.read_text().splitlines()) if one[0] != "GET"]
 
     key = subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout"], capture_output=True, text=True, check=True).stdout
     apple = {"KEY": key, "KEY_ID": "ABC", "ISSUER": "me"}
     build = lambda state, **more: {"data": [{"id": "b", "attributes": {"processingState": state, "usesNonExemptEncryption": False, **more}}]}
     none, one = {"data": []}, {"data": [{"id": "x", "attributes": {}}]}
     tiptop = {"data": [{"id": "x", "attributes": {"bundleId": "com.biskremer.tiptop"}}, {"id": "y", "attributes": {"bundleId": "com.biskremer.tiptop.other"}}]}
-    good = {"GET /v1/apps?": [tiptop], "GET /betaTesters": [one], "GET /v1/betaGroups?": [one], "GET /betaBuildLocalizations": [one], "GET /v1/builds?": [none, none, build("PROCESSING"), build("VALID")],
-            "PATCH /betaBuildLocalizations/x": [one], "POST /betaBuildLocalizations": [one], "POST /betaGroups/x/relationships/builds": [one]}
-    name = "Send it to TestFlight's internal group"
+    # The versions in the App Store: name, state and build of each.
+    def store(*versions):
+        return {"GET /appStoreVersions?": [{"data": [{"id": f"v{at}", "attributes": {"versionString": name, "appVersionState": state}} for at, (name, state, _) in enumerate(versions)]}],
+                **{f"GET /appStoreVersions/v{at}/build": [{"data": {"id": build}}] for at, (_, _, build) in enumerate(versions)}}
+    old = ("1.26.1229", "READY_FOR_DISTRIBUTION", "old")
+    good = {"GET /v1/apps?": [tiptop], "GET /v1/betaGroups?": [one], "GET /betaBuildLocalizations": [one], "GET /v1/builds?": [none, none, build("PROCESSING"), build("VALID")],
+            "PATCH /betaBuildLocalizations/x": [one], "POST /betaBuildLocalizations": [one], "POST /betaGroups/x/relationships/builds": [one], **store(old),
+            "GET /v1/reviewSubmissions?": [none], "GET /reviewSubmissions/x/items": [none], "POST /v1/appStoreVersions": [{"data": {"id": "new"}}], "PATCH /v1/appStoreVersions/": [{"data": {}}],
+            "GET /appStoreVersionLocalizations": [none, {"data": [{"id": "en"}, {"id": "ar"}]}], "PATCH /appStoreVersionLocalizations/": [one], "POST /v1/reviewSubmissions": [{"data": {"id": "r"}}],
+            "POST /v1/reviewSubmissionItems": [one], "PATCH /v1/reviewSubmissions/": [{"data": {}}]}
+    name = "Send it to TestFlight and the App Store"
+    short = lambda asked: [f"{method} {address.split('/v1/')[-1]}" for method, address, _ in asked]
+    in_test = ["PATCH betaBuildLocalizations/x", "POST betaGroups/x/relationships/builds"]
+    to_review = ["PATCH appStoreVersionLocalizations/en", "PATCH appStoreVersionLocalizations/ar", "POST reviewSubmissions", "POST reviewSubmissionItems", "PATCH reviewSubmissions/r"]
     code, said, page, asked = send(name, good, **apple)
-    ok("Apple: sent once, with the text, to the internal group", code == 0 and [one[0] for one in asked] == ["UPLOAD", "PATCH", "POST"] and "Wake a Mac" in json.loads(asked[1][2])["data"]["attributes"]["whatsNew"] and "internal group only" in page, said)
+    ok("Apple: sent once, with the text, to the test group and then to the review", code == 0 and [one.split()[0] for one in short(asked)][0] == "UPLOAD" and short(asked)[1:] == in_test + ["POST appStoreVersions"] + to_review and "went=sent" in page, said + str(short(asked)))
+    bodies = [json.loads(one[2])["data"] for one in asked[1:]]
+    ok("Apple: both texts are the new one", all("Wake a Mac" in bodies[at]["attributes"]["whatsNew"] for at in (0, 3, 4)))
+    ok("Apple: with this build, public by itself after the review", bodies[2]["attributes"] == {"versionString": "1.26.1231", "releaseType": "AFTER_APPROVAL", "platform": "IOS"} and bodies[2]["relationships"]["build"]["data"]["id"] == "b" and bodies[-1]["attributes"] == {"submitted": True})
+    ok("Apple: nothing else in the store is changed", {key for body in bodies if isinstance(body, dict) for key in body.get("attributes", {})} == {"whatsNew", "versionString", "releaseType", "platform", "submitted"})
     ok("Apple: the key doesn't stay behind", not (try_in / "temp/iphone/upload.p8").exists())
     code, said, _, asked = send(name, good | {"GET /v1/builds?": [build("VALID")]}, **apple)
-    ok("Apple: started again, it isn't sent twice", code == 0 and "UPLOAD" not in [one[0] for one in asked], said)
-    code, _, page, asked = send(name, good | {"GET /betaBuildLocalizations": [403]}, **apple)
-    ok("Apple: a key that may not write the text says so, and the version is there", code == 0 and "is empty" in page and asked[-1][0] == "POST")
-    ok("Apple: an open question about encryption is told", "asks about encryption" in send(name, good | {"GET /v1/builds?": [build("VALID", usesNonExemptEncryption=None)]}, **apple)[2])
-    two = {"data": one["data"] * 2}
-    for what, world in {"two people in the group": {"GET /betaTesters": [two]}, "nobody in it": {"GET /betaTesters": [none]}, "a second internal group": {"GET /v1/betaGroups?": [two]}, "a key that Apple doesn't know": {"GET /v1/apps?": [401]}, "a key that doesn't see Tiptop": {"GET /v1/apps?": [none]}}.items():
+    ok("Apple: started again, it isn't uploaded twice", code == 0 and "UPLOAD" not in [one[0] for one in asked], said)
+    there = good | {"GET /v1/builds?": [build("VALID")]}
+    for state in ("WAITING_FOR_REVIEW", "IN_REVIEW", "PENDING_DEVELOPER_RELEASE", "PREPARE_FOR_SUBMISSION", "REJECTED"):
+        code, said, page, asked = send(name, there | store(("1.26.1229", state, "old")), **apple)
+        ok(f"Apple: the first version is still {state}: it says so, waits in the test group, and isn't red", code == 0 and short(asked) == in_test and "went=waits" in page and state in page, said)
+    for state in ("WAITING_FOR_REVIEW", "IN_REVIEW", "REJECTED", "PENDING_DEVELOPER_RELEASE", "READY_FOR_REVIEW"):
+        code, said, page, asked = send(name, there | store(old, ("1.26.1230", state, "other")), **apple)
+        ok(f"Apple: the version before is {state}: red, and it is left alone", code != 0 and short(asked) == in_test and "went" not in page and "only in TestFlight" in said, said)
+    code, said, _, asked = send(name, there | store(old, ("1.26.1230", "PREPARE_FOR_SUBMISSION", "other")), **apple)
+    ok("Apple: a version that was begun is used", code == 0 and short(asked) == in_test + ["PATCH appStoreVersions/v1"] + to_review, said)
+    code, said, page, asked = send(name, there | store(old, ("1.26.1231", "WAITING_FOR_REVIEW", "b")), **apple)
+    ok("Apple: started again, it isn't sent to the review twice", code == 0 and short(asked) == in_test and "went=sent" in page, said)
+    code, said, page, asked = send(name, there | store(("1.26.1231", "READY_FOR_DISTRIBUTION", "b")), **apple)
+    ok("Apple: public already", code == 0 and short(asked) == in_test and "went=sent" in page, said)
+    begun = {"GET /v1/reviewSubmissions?": [one]}
+    code, said, _, asked = send(name, there | store(old, ("1.26.1231", "READY_FOR_REVIEW", "b")) | begun | {"GET /reviewSubmissions/x/items": [one]}, **apple)
+    ok("Apple: broken off before the last word, only that is said", code == 0 and short(asked) == in_test + ["PATCH reviewSubmissions/x"], said)
+    code, said, _, asked = send(name, there | begun, **apple)
+    ok("Apple: an empty submission is used", code == 0 and "POST reviewSubmissions" not in short(asked) and short(asked)[-1] == "PATCH reviewSubmissions/x", said)
+    for what, world in {"something else that somebody began to send": begun | {"GET /reviewSubmissions/x/items": [one]}, "a newer version": store(("1.26.1232", "READY_FOR_DISTRIBUTION", "z")), "a newer version that isn't out": store(old, ("1.27.101", "PREPARE_FOR_SUBMISSION", "z")),
+                        "a second one of the same day": store(("1.26.1231", "READY_FOR_DISTRIBUTION", "z")), "an open question about encryption": {"GET /v1/builds?": [build("VALID", usesNonExemptEncryption=None)]}}.items():
+        code, said, _, asked = send(name, there | world, **apple)
+        ok(f"Apple: {what} stops it before the store is changed", code != 0 and short(asked) == in_test, said)
+    ok("Apple: a version without texts isn't sent to the review", (lambda all: all[0] != 0 and "reviewSubmission" not in str(all[3]))(send(name, there | {"GET /appStoreVersionLocalizations": [none]}, **apple)))
+    ok("Apple: a key that may not send to the review is red", send(name, there | {"POST /v1/reviewSubmissions": [403]}, **apple)[0] != 0)
+    for what, world in {"a key that Apple doesn't know": {"GET /v1/apps?": [401]}, "a key that doesn't see Tiptop": {"GET /v1/apps?": [none]}}.items():
         code, _, _, asked = send(name, good | world, **apple)
         ok(f"Apple: {what} stops it before anything is sent", code != 0 and not asked)
     ok("Apple: a file that Apple refuses is red", send(name, good | {"GET /v1/builds?": [none, build("INVALID")]}, **apple)[0] != 0)
@@ -158,23 +194,35 @@ try:
 
     (try_in / "temp/signed.aab").write_bytes(b"bundle")
     google = {"PROVIDER": "projects/1/providers/github", "UPLOADER": "up@example.com", "ACTIONS_ID_TOKEN_REQUEST_URL": "https://github.example/token?x=1", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "t"}
-    good = {"GET github.example": [{"value": "g"}], "POST sts.googleapis.com": [{"access_token": "s"}], "POST generateAccessToken": [{"accessToken": "a"}], "GET /tracks/internal": [{"releases": [{"versionCodes": ["1680"]}]}],
-            "GET /bundles": [{"bundles": [{"versionCode": 1680}]}], "POST /upload/": [{"versionCode": 1711}], "PUT /tracks/internal": [{}], "POST :commit": [{}], "POST /edits": [{"id": "e"}]}
-    name = "Send it to Google Play's internal test"
+    good = {"GET play.google.com": [{}], "GET github.example": [{"value": "g"}], "POST sts.googleapis.com": [{"access_token": "s"}], "POST generateAccessToken": [{"accessToken": "a"}], "GET /tracks/": [{"releases": [{"versionCodes": ["1680"]}]}],
+            "GET /bundles": [{"bundles": [{"versionCode": 1680}]}], "POST /upload/": [{"versionCode": 1711}], "PUT /tracks/": [{}], "POST :commit": [{}], "POST /edits": [{"id": "e"}]}
+    name = "Send it to Google Play"
+    tracks = lambda: {track for one in map(json.loads, asked_file.read_text().splitlines()) for track in re.findall(r"/tracks/(\w+)", one[1])}
+    commits = lambda asked: [one for one in asked if ":commit" in one[1]]
     code, said, page, asked = send(name, good, **google)
-    ok("Google: sent and released, with the text", code == 0 and "Wake a Mac" in json.dumps(json.loads(asked[-2][2]), ensure_ascii=False) and json.loads(asked[-2][2])["releases"][0]["versionCodes"] == ["1711"] and "internal test" in page, said)
-    ok("Google: a public version in review isn't taken back", asked[-1][1].endswith(":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"))
-    ok("Google: no other track is touched", {track for one in asked for track in re.findall(r"/tracks/(\w+)", one[1])} == {"internal"})
+    release = json.loads(asked[-2][2])
+    ok("Google: sent for everybody, with the text", code == 0 and tracks() == {"production"} and release["track"] == "production" and "Wake a Mac" in release["releases"][0]["releaseNotes"][0]["text"] and release["releases"][0]["versionCodes"] == ["1711"] and "went=sent" in page, said)
+    ok("Google: all of it at once, and no word about countries", release["releases"][0]["status"] == "completed" and set(release["releases"][0]) == {"name", "versionCodes", "status", "releaseNotes"} and set(release) == {"track", "releases"})
+    ok("Google: a version in review isn't taken back", asked[-1][1].endswith(":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"))
+    code, said, page, _ = send(name, good | {"POST :commit": [-400]}, **google)
+    ok("Google: the version before is still in review: red", code != 0 and "went" not in page and "isn't out" in said, said)
+    first = good | {"GET play.google.com": [404]}
+    code, said, page, _ = send(name, first, **google)
+    ok("Google: no public version yet: it waits in the internal test, and isn't red", code == 0 and tracks() == {"internal"} and "went=waits" in page, said)
+    code, said, page, _ = send(name, first | {"POST :commit": [-400]}, **google)
+    ok("Google: the first one is still in review, and nothing else goes in: it says so, and isn't red", code == 0 and tracks() == {"internal"} and "went=waits" in page and "isn't there yet" in page, said)
+    ok("Google: the first version of a track", send(name, first | {"GET /tracks/": [404]}, **google)[0] == 0)
     code, said, _, asked = send(name, good | {"GET /bundles": [{"bundles": [{"versionCode": 1711}]}]}, **google)
     ok("Google: started again, the bundle isn't sent twice", code == 0 and not [one for one in asked if "/upload/" in one[1]], said)
-    ok("Google: the first version of a track", send(name, good | {"GET /tracks/internal": [404]}, **google)[0] == 0)
-    for what, world in {"a newer build is there already": {"GET /tracks/internal": [{"releases": [{"versionCodes": ["1712"]}]}]}, "Google doesn't let this job in": {"POST sts.googleapis.com": [403]},
+    code, said, page, asked = send(name, good | {"GET /tracks/": [{"releases": [{"versionCodes": ["1711"]}]}]}, **google)
+    ok("Google: there already", code == 0 and not commits(asked) and "went=sent" in page, said)
+    for what, world in {"a newer build is there already": {"GET /tracks/": [{"releases": [{"versionCodes": ["1712"]}]}]}, "Google doesn't let this job in": {"POST sts.googleapis.com": [403]}, "its page in the store doesn't answer": {"GET play.google.com": [503]},
                         "the wrong upload key": {"POST /upload/": [403]}, "another build in the bundle": {"POST /upload/": [{"versionCode": 9}]}}.items():
         code, _, _, asked = send(name, good | world, **google)
-        ok(f"Google: {what}, and nobody gets anything", code != 0 and not [one for one in asked if ":commit" in one[1]])
+        ok(f"Google: {what}, and nobody gets anything", code != 0 and not commits(asked))
 
     # The page at the end.
-    for what, changed, words in (("not set up yet", {"IPHONE": "off", "ANDROID": "off"}, "setup for it isn't done yet"), ("sent", {}, "TestFlight: sent"), ("failed", {"IPHONE": "failed"}, "NOT sent"), ("by hand", {"GITHUB_EVENT_NAME": "workflow_dispatch"}, "nothing was signed or sent")):
+    for what, changed, words in (("not set up yet", {"IPHONE": "off", "ANDROID": "off"}, "setup for it isn't done yet"), ("sent", {}, "App Store: sent for everybody"), ("the first version isn't out", {"IPHONE": "waits"}, "not public yet"), ("failed", {"IPHONE": "failed"}, "NOT sent"), ("by hand", {"GITHUB_EVENT_NAME": "workflow_dispatch"}, "nothing was signed or sent")):
         code, said, page = run("Where everything went", **{"VERSION": "1.26.1231", "BUILD": "1711", "RELEASE": "yes", "GITHUB_EVENT_NAME": "push", "IPHONE": "sent", "ANDROID": "sent"} | changed)
         ok(f"the page says: {what}", code == 0 and words in page, said)
 finally: shutil.rmtree(try_in)

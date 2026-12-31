@@ -1,6 +1,6 @@
 name: Release
 # Ships only when a push to main brings a new version in WHATS_NEW.md: see "How we ship" in VERSIONING.md. It builds all four apps under one version, looks at them, and proves where they come from. Then the
-# last jobs sign iPhone and Android and send them to TestFlight's internal group and Google Play's internal test, and nowhere else. Only they have keys.
+# last jobs sign iPhone and Android and send them to the public stores, where Apple and Google look at them first. Only they have keys.
 # The Mac app is taken from here and signed on a Mac of the owner's. Windows is a dry run, without Google sign-in. By hand, it is a dry run for all four.
 # No cache anywhere: what goes into a release is made new each time.
 on:
@@ -288,21 +288,24 @@ jobs:
   # once the owner's setup has switched them on (the variables IPHONE and ANDROID). Until then "sent" says so. .github/release/stores_test.py tries them.
   # Each can be started again with "Re-run failed jobs": what is there already isn't sent twice.
   #
-  # TestFlight, only the internal group. It needs one of GitHub's few Macs, so there are three tries, as above. The signer doesn't wait for this.
-  testflight:
+  # They change the version and "What is new", and never a country, a price or another text of the stores. As long as a store has no public version of
+  # Tiptop, they leave the new one in the test group and say so, and nothing is red.
+  #
+  # The App Store, and TestFlight's internal group on the way. It needs one of GitHub's few Macs, so there are three tries, as above. The signer doesn't wait for this.
+  app-store:
     needs: [number, apple, apple-2, apple-3, proof]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.proof.result == 'success' && vars.IPHONE == 'on' }}
     runs-on: xcode-27
     timeout-minutes: 75
     environment: release
     permissions: { attestations: read }
-    outputs: &sent { began: "${{ steps.began.outputs.began }}" }
+    outputs: &sent { began: "${{ steps.began.outputs.began }}", went: "${{ steps.send.outputs.went }}" }
     env: &iphone
       FILE: ios.zip
       SUM: ${{ needs.apple.outputs.ios-sum || needs.apple-2.outputs.ios-sum || needs.apple-3.outputs.ios-sum }}
       VERSION: ${{ needs.number.outputs.version }}
       BUILD: ${{ needs.number.outputs.build }}
-    steps: &testflight
+    steps: &app-store
       - id: began
         run: echo "began=yes" >> "$GITHUB_OUTPUT"
       - name: The iPhone's keys are there
@@ -369,7 +372,8 @@ jobs:
           codesign --force --sign "$who" --keychain "$keychain" --entitlements rights.plist "$app"
           codesign --verify --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.4] and certificate leaf[subject.OU] = "28ZZZUC7C5"' "$app" || stop "It isn't signed with our certificate for the store."
           ditto -c -k --norsrc --noextattr --noacl --keepParent Payload Tiptop.ipa
-      - name: Send it to TestFlight's internal group
+      - name: Send it to TestFlight and the App Store
+        id: send
         shell: python3 {0}
         env: { KEY: "${{ secrets.APPLE_UPLOAD_KEY }}", KEY_ID: "${{ vars.APPLE_UPLOAD_KEY_ID }}", ISSUER: "${{ vars.APPLE_ISSUER }}", TEXT: "${{ needs.number.outputs.text }}" }
         run: |
@@ -379,6 +383,10 @@ jobs:
           def tell(line):
               print(line, flush=True)
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page: page.write(f"- iPhone: {line}\n")
+          def done(went, line):
+              tell(line)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as file: file.write(f"went={went}\n")
+              sys.exit()
           def token():
               now, part = int(time.time()), lambda what: base64.urlsafe_b64encode(what).rstrip(b"=")
               text = part(json.dumps({"alg": "ES256", "kid": os.environ["KEY_ID"], "typ": "JWT"}).encode()) + b"." + part(json.dumps({"iss": os.environ["ISSUER"], "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}).encode())
@@ -402,10 +410,6 @@ jobs:
               apps = [one for one in ask("apps", bundleId="com.biskremer.tiptop") if one["attributes"]["bundleId"] == "com.biskremer.tiptop"]
               if len(apps) != 1: sys.exit("Apple doesn't show exactly one Tiptop to this key. Nothing was sent.")
               app = apps[0]["id"]
-              # Whoever is in there gets every version by itself. So it is the owner alone, or nothing goes.
-              groups = ask("betaGroups", app=app, isInternalGroup="true")
-              if len(groups) != 1 or len(ask(f"betaGroups/{groups[0]['id']}/betaTesters")) != 1:
-                  sys.exit("There has to be exactly one internal group in TestFlight, with exactly one person. Nothing was sent.")
               is_there = there()
               if not is_there:
                   subprocess.run(["xcrun", "altool", "--upload-package", work + "Tiptop.ipa", "--api-key", os.environ["KEY_ID"], "--api-issuer", os.environ["ISSUER"], "--p8-file-path", key], check=True)
@@ -418,46 +422,81 @@ jobs:
                   time.sleep(30)
               if state == "PROCESSING": sys.exit("Apple has it, but still works on it after 45 minutes. Press \"Re-run failed jobs\" later: it isn't sent twice.")
               if state != "VALID": sys.exit(f"Apple didn't take the file: {state}. Apple's mail to the owner says why.")
-              # By Apple's table it isn't clear whether a key with the role Developer may write this. The version is there in any case.
-              try:
-                  new = {"whatsNew": os.environ["TEXT"]}
-                  texts = ask(f"builds/{is_there['id']}/betaBuildLocalizations")
-                  for text in texts: ask(f"betaBuildLocalizations/{text['id']}", "PATCH", {"data": {"type": "betaBuildLocalizations", "id": text["id"], "attributes": new}})
-                  if not texts: ask("betaBuildLocalizations", "POST", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "en-US", **new}, "relationships": {"build": {"data": {"type": "builds", "id": is_there["id"]}}}}})
-              except urllib.error.HTTPError as error:
-                  if error.code != 403: raise
-                  print("::warning::Apple doesn't let this key write \"What to Test\".")
-                  tell("\"What to Test\" is empty: Apple doesn't let this key write it.")
-              if not groups[0]["attributes"].get("hasAccessToAllBuilds"):
-                  ask(f"betaGroups/{groups[0]['id']}/relationships/builds", "POST", {"data": [{"type": "builds", "id": is_there["id"]}]})
-              tell(f"{version} ({build}) is in TestFlight, for the internal group only.")
-              if is_there["attributes"].get("usesNonExemptEncryption") is None: tell("Apple still asks about encryption. Until that is answered in App Store Connect, nobody can install it.")
+              new = {"whatsNew": os.environ["TEXT"]}
+              texts = ask(f"builds/{is_there['id']}/betaBuildLocalizations")
+              for text in texts: ask(f"betaBuildLocalizations/{text['id']}", "PATCH", {"data": {"type": "betaBuildLocalizations", "id": text["id"], "attributes": new}})
+              if not texts: ask("betaBuildLocalizations", "POST", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "en-US", **new}, "relationships": {"build": {"data": {"type": "builds", "id": is_there["id"]}}}}})
+              for group in ask("betaGroups", app=app, isInternalGroup="true"):
+                  if not group["attributes"].get("hasAccessToAllBuilds"): ask(f"betaGroups/{group['id']}/relationships/builds", "POST", {"data": [{"type": "builds", "id": is_there["id"]}]})
+              tell(f"{version} ({build}) is in TestFlight's internal group.")
+
+              # The App Store. All that is looked at comes before anything is changed. The old versions aren't asked for, because there will be many.
+              name, state = (lambda one: one["attributes"]["versionString"]), (lambda one: one["attributes"]["appVersionState"])
+              has_this = lambda one: (ask(f"appStoreVersions/{one['id']}/build") or {}).get("id") == is_there["id"]
+              newer = lambda one: [int(part) for part in name(one).split(".")] > [int(part) for part in version.split(".")]
+              versions = ask(f"apps/{app}/appStoreVersions", platform="IOS", appVersionState="ACCEPTED,DEVELOPER_REJECTED,IN_REVIEW,INVALID_BINARY,METADATA_REJECTED,PENDING_APPLE_RELEASE,PENDING_DEVELOPER_RELEASE,"
+                  "PREPARE_FOR_SUBMISSION,PROCESSING_FOR_DISTRIBUTION,READY_FOR_DISTRIBUTION,READY_FOR_REVIEW,REJECTED,WAITING_FOR_EXPORT_COMPLIANCE,WAITING_FOR_REVIEW")
+              public, others = [one for one in versions if state(one) == "READY_FOR_DISTRIBUTION"], [one for one in versions if state(one) != "READY_FOR_DISTRIBUTION"]
+              if not public:
+                  done("waits", f"The App Store has no public Tiptop yet ({', '.join(f'{name(one)}: {state(one)}' for one in others) or 'no version'}). So {version} waits in TestFlight. When the first one is public, start this job again.")
+              if has_this(public[0]): done("sent", f"{version} ({build}) is public in the App Store already.")
+              if len(others) > 1 or any(newer(one) for one in versions): sys.exit(f"The App Store already has a newer version, or more than one that isn't out. {version} is only in TestFlight.")
+              if name(public[0]) == version: sys.exit(f"The App Store takes each version only once, and {version} is out already. This one is only in TestFlight. Ship again tomorrow.")
+              if is_there["attributes"].get("usesNonExemptEncryption") is None: sys.exit("Apple still asks about encryption. Answer that in App Store Connect, then press \"Re-run failed jobs\".")
+              one, sent_before = others[0] if others else None, False
+              if one and state(one) not in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED"):
+                  mine = name(one) == version and has_this(one)
+                  if mine and state(one) in ("WAITING_FOR_REVIEW", "IN_REVIEW", "ACCEPTED", "PENDING_APPLE_RELEASE", "PROCESSING_FOR_DISTRIBUTION"): done("sent", f"{version} ({build}) is with Apple already: {state(one)}.")
+                  if not (mine and state(one) == "READY_FOR_REVIEW"):
+                      sys.exit(f"Apple still has {name(one)} ({state(one)}), and takes one at a time. {version} is only in TestFlight. If Apple rejected that one, somebody has to look at it first. When it is out, press \"Re-run failed jobs\".")
+                  sent_before = True # It broke off right before the last word.
+              drafts = ask("reviewSubmissions", app=app, platform="IOS", state="READY_FOR_REVIEW")
+              if len(drafts) > 1 or sum(len(ask(f"reviewSubmissions/{draft['id']}/items")) for draft in drafts) != int(sent_before):
+                  sys.exit(f"Somebody began to send something else to Apple's review. {version} is only in TestFlight, so that nothing else goes along. Finish that or delete it in App Store Connect, then press \"Re-run failed jobs\".")
+              link = lambda kind, item: {"data": {"type": kind, "id": item}}
+              if not sent_before:
+                  # A new version takes all texts, pictures, countries and prices from the one before.
+                  body = {"type": "appStoreVersions", "attributes": {"versionString": version, "releaseType": "AFTER_APPROVAL"}, "relationships": {"build": link("builds", is_there["id"])}}
+                  if one: ask(f"appStoreVersions/{one['id']}", "PATCH", {"data": {**body, "id": one["id"]}})
+                  else:
+                      body["attributes"]["platform"] = "IOS"; body["relationships"]["app"] = link("apps", app)
+                      one = ask("appStoreVersions", "POST", {"data": body})
+                  for _ in range(20):
+                      texts = ask(f"appStoreVersions/{one['id']}/appStoreVersionLocalizations")
+                      if texts: break
+                      time.sleep(15)
+                  else: sys.exit("The new version in the App Store has no texts. Nothing went to the review.")
+                  for text in texts: ask(f"appStoreVersionLocalizations/{text['id']}", "PATCH", {"data": {"type": "appStoreVersionLocalizations", "id": text["id"], "attributes": new}})
+              review = drafts[0] if drafts else ask("reviewSubmissions", "POST", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"}, "relationships": {"app": link("apps", app)}}})
+              if not sent_before: ask("reviewSubmissionItems", "POST", {"data": {"type": "reviewSubmissionItems", "relationships": {"reviewSubmission": link("reviewSubmissions", review["id"]), "appStoreVersion": link("appStoreVersions", one["id"])}}})
+              ask(f"reviewSubmissions/{review['id']}", "PATCH", {"data": {"type": "reviewSubmissions", "id": review["id"], "attributes": {"submitted": True}}})
+              done("sent", f"{version} ({build}) is with Apple's review. It goes public by itself when Apple says yes.")
           except urllib.error.HTTPError as error: sys.exit(f"Apple said no ({error.code}): {why(error)}")
           except subprocess.CalledProcessError: sys.exit("Apple's tool didn't get through. What it said stands above.")
           finally:
               if os.path.exists(key): os.remove(key)
-  testflight-2:
-    needs: [number, apple, apple-2, apple-3, proof, testflight]
-    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.testflight.result) && !needs.testflight.outputs.began }}
+  app-store-2:
+    needs: [number, apple, apple-2, apple-3, proof, app-store]
+    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.app-store.result) && !needs.app-store.outputs.began }}
     runs-on: xcode-27
     timeout-minutes: 75
     environment: release
     permissions: { attestations: read }
     outputs: *sent
     env: *iphone
-    steps: *testflight
-  testflight-3:
-    needs: [number, apple, apple-2, apple-3, proof, testflight-2]
-    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.testflight-2.result) && !needs.testflight-2.outputs.began }}
+    steps: *app-store
+  app-store-3:
+    needs: [number, apple, apple-2, apple-3, proof, app-store-2]
+    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.app-store-2.result) && !needs.app-store-2.outputs.began }}
     runs-on: xcode-27
     timeout-minutes: 75
     environment: release
     permissions: { attestations: read }
     outputs: *sent
     env: *iphone
-    steps: *testflight
+    steps: *app-store
 
-  # Google Play's internal test, and no other track. There is no key for Google itself: it lets in exactly this job, by what GitHub says about it (id-token).
+  # Google Play, for everybody. There is no key for Google itself: it lets in exactly this job, by what GitHub says about it (id-token).
   google-play:
     needs: [number, android, proof]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.proof.result == 'success' && vars.ANDROID == 'on' && needs.android.outputs.notices == 'yes' }}
@@ -465,6 +504,7 @@ jobs:
     timeout-minutes: 20
     environment: release
     permissions: { attestations: read, id-token: write }
+    outputs: { went: "${{ steps.send.outputs.went }}" }
     env:
       FILE: android.aab
       SUM: ${{ needs.android.outputs.sum }}
@@ -495,7 +535,8 @@ jobs:
           said=$("$java/jarsigner" $english -verify "$signed")
           grep -q '^jar verified\.' <<<"$said" && ! grep -q 'unsigned entries' <<<"$said" || { echo "Not everything in it is signed. Nothing was sent."; exit 1; }
           [ "$("$java/keytool" $english -printcert -jarfile "$signed" | grep -c '^Signer #')" = 1 ] || { echo "It has more than one signature. Nothing was sent."; exit 1; }
-      - name: Send it to Google Play's internal test
+      - name: Send it to Google Play
+        id: send
         shell: python3 {0}
         env: { PROVIDER: "${{ vars.GOOGLE_PROVIDER }}", UPLOADER: "${{ vars.GOOGLE_UPLOADER }}", TEXT: "${{ needs.number.outputs.text }}" }
         run: |
@@ -505,9 +546,19 @@ jobs:
               data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
               request = urllib.request.Request(address, data, {"Content-Type": kind, **({"Authorization": "Bearer " + token} if token else {})}, method=method)
               with urllib.request.urlopen(request, timeout=300) as reply: return json.loads(reply.read() or b"{}")
-          def why(error):
-              try: return json.load(error)["error"]["message"]
-              except Exception: return error.reason
+          def tell(line):
+              print(line, flush=True)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page: page.write(f"- Android: {line}\n")
+          def done(went, line):
+              tell(line)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as file: file.write(f"went={went}\n")
+              sys.exit()
+          # Google's interface doesn't say whether the first public version is out. Its page in the store does.
+          try: is_public = urllib.request.urlopen("https://play.google.com/store/apps/details?id=com.biskremer.tiptop", timeout=60).status == 200
+          except urllib.error.HTTPError as error:
+              if error.code != 404: sys.exit(f"Google Play's page of Tiptop doesn't answer ({error.code}). Nothing was sent.")
+              is_public = False
+          place_for, track_name = ("Google Play", "production") if is_public else ("Google Play's internal test", "internal")
           try:
               provider = "iam.googleapis.com/" + os.environ["PROVIDER"]
               github = ask(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=" + urllib.parse.quote("https://" + provider, safe=""), token=os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])["value"]
@@ -519,28 +570,35 @@ jobs:
               home = "https://androidpublisher.googleapis.com/"
               # Nothing counts before "commit", so whatever stops in between leaves everything as it was.
               edit = ask(f"{home}{place}", {}, token)["id"]
-              try: track = ask(f"{home}{place}/{edit}/tracks/internal", token=token)
+              try: track = ask(f"{home}{place}/{edit}/tracks/{track_name}", token=token)
               except urllib.error.HTTPError as error:
                   if error.code != 404: raise
                   track = {}
               newest = max((int(code) for release in track.get("releases", []) for code in release.get("versionCodes", [])), default=0)
-              if newest > build: sys.exit(f"The internal test already has the newer build {newest}. Nothing was sent.")
+              if newest > build: sys.exit(f"{place_for} already has the newer build {newest}. Nothing was sent.")
+              if is_public and newest == build: done("sent", f"{version} ({build}) is with Google Play already.")
               if build not in [bundle["versionCode"] for bundle in ask(f"{home}{place}/{edit}/bundles", token=token).get("bundles", [])]:
                   with open(os.environ["RUNNER_TEMP"] + "/signed.aab", "rb") as file:
                       made = ask(f"{home}upload/{place}/{edit}/bundles?uploadType=media", file.read(), token, "POST", "application/octet-stream")
                   if made["versionCode"] != build: sys.exit(f"Google read the build {made['versionCode']} in it instead of {build}. Nothing goes out.")
-              ask(f"{home}{place}/{edit}/tracks/internal", {"track": "internal", "releases": [{"name": f"{version} ({build})", "versionCodes": [str(build)], "status": "completed",
+              ask(f"{home}{place}/{edit}/tracks/{track_name}", {"track": track_name, "releases": [{"name": f"{version} ({build})", "versionCodes": [str(build)], "status": "completed",
                   "releaseNotes": [{"language": "en-US", "text": os.environ["TEXT"]}]}]}, token, "PUT")
-              # Without the last word Google would take back a public version that it is still reviewing.
+              # Without the last word Google would take back a version that it is still reviewing.
               ask(f"{home}{place}/{edit}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW", b"", token, "POST")
           except urllib.error.HTTPError as error:
-              sys.exit(f"Google said no ({error.code}): {why(error)}\nNobody got anything. If it names the key that signed it: a new upload key counts only after about two days. If it names a review: wait for that. Then press \"Re-run failed jobs\".")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page: page.write(f"- Android: {version} ({build}) is in Google Play's internal test, and nowhere else.\n")
-          print("Google Play's internal test has it.")
+              said = error.read().decode("utf-8", "replace")
+              if "CHANGES_ALREADY_IN_REVIEW" in said:
+                  if not is_public: done("waits", f"Google still looks at the first public version, and takes nothing else meanwhile. So {version} isn't there yet. When the first one is public, start this job again.")
+                  sys.exit(f"Google still looks at the version before, and this doesn't take it back. {version} isn't out. When that one is out, press \"Re-run failed jobs\".")
+              try: said = json.loads(said)["error"]["message"]
+              except Exception: said = error.reason
+              sys.exit(f"Google said no ({error.code}): {said}\nNobody got anything. If it names the key that signed it: a new upload key counts only after about two days. Then press \"Re-run failed jobs\".")
+          if is_public: done("sent", f"{version} ({build}) is with Google Play, for everybody. It goes public by itself when Google says yes.")
+          done("waits", f"Google Play has no public Tiptop yet. So {version} ({build}) waits in the internal test. When the first one is public, start this job again.")
 
   # One page that says where everything went.
   sent:
-    needs: [number, android, proof, testflight, testflight-2, testflight-3, google-play]
+    needs: [number, android, proof, app-store, app-store-2, app-store-3, google-play]
     if: ${{ !cancelled() && needs.proof.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -549,14 +607,15 @@ jobs:
       VERSION: ${{ needs.number.outputs.version }}
       BUILD: ${{ needs.number.outputs.build }}
       RELEASE: ${{ needs.number.outputs.release }}
-      IPHONE: ${{ vars.IPHONE != 'on' && 'off' || (needs.testflight.result == 'success' || needs.testflight-2.result == 'success' || needs.testflight-3.result == 'success') && 'sent' || 'failed' }}
-      ANDROID: ${{ vars.ANDROID != 'on' && 'off' || needs.android.outputs.notices != 'yes' && 'silent' || needs.google-play.result == 'success' && 'sent' || 'failed' }}
+      IPHONE: ${{ vars.IPHONE != 'on' && 'off' || needs.app-store.outputs.went || needs.app-store-2.outputs.went || needs.app-store-3.outputs.went || 'failed' }}
+      ANDROID: ${{ vars.ANDROID != 'on' && 'off' || needs.android.outputs.notices != 'yes' && 'silent' || needs.google-play.outputs.went || 'failed' }}
     steps:
       - name: Where everything went
         run: |
           store() {
             case "$2" in
-              sent) echo "- $1: sent";;
+              sent) echo "- $1: sent for everybody. It goes public by itself when the store says yes";;
+              waits) echo "- $1: not public yet, because the first version isn't out there. Its job says where this one waits. When the first one is out, start that job again";;
               off) echo "- $1: nothing. The owner's setup for it isn't done yet, so it goes by hand";;
               silent) echo "- $1: nothing. The values for notifications are missing, so it goes by hand";;
               *) echo "- $1: NOT sent. Its job says why. Then press \"Re-run failed jobs\"";;
@@ -567,7 +626,7 @@ jobs:
             [ "$RELEASE" = yes ] || echo "Nothing in the apps changed since the last release, so nobody needs this one."
             if [ "$GITHUB_EVENT_NAME" = push ]; then
               echo "- Mac: the signer takes it from here"
-              store "iPhone, TestFlight" "$IPHONE"; store "Android, Google's internal test" "$ANDROID"
+              store "iPhone, App Store" "$IPHONE"; store "Android, Google Play" "$ANDROID"
               echo "- Windows: nothing. It goes to the Microsoft Store by hand"
             else echo "Started by hand, so nothing was signed or sent."; fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
