@@ -1,0 +1,11 @@
+[Unit]
+Description=Count Tiptop's accounts, as totals only
+After=tiptop-backup.service
+[Service]
+Type=oneshot
+ExecStart=/opt/tiptop/tiptop-count
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/tiptop
