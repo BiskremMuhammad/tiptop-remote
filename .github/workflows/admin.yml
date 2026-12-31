@@ -38,13 +38,12 @@ jobs:
       - name: Make the machine's folder, and test its scripts with everything going wrong
         run: |
           admin/deploy/make.sh "$RUNNER_TEMP/deploy"
-          shellcheck admin/deploy/make.sh "$RUNNER_TEMP"/deploy/{install.sh,test.sh,tiptop-admin-{update,verify,backup,restore}}
+          shellcheck admin/deploy/{make,build}.sh "$RUNNER_TEMP"/deploy/{install.sh,test.sh,tiptop-admin-{update,verify,backup,restore}}
           sudo "$RUNNER_TEMP/deploy/test.sh"
       - name: Build
         id: build
-        # Named after what goes into it, so that another file here doesn't make a new page.
         run: |
-          build=$(git rev-parse HEAD:admin/src HEAD:admin/page HEAD:admin/Cargo.toml HEAD:admin/Cargo.lock HEAD:admin/Dockerfile HEAD:design/icon/icon-small.svg | sha256sum | cut -c1-16)
+          build=$(admin/deploy/build.sh)
           echo "build=$build" >> "$GITHUB_OUTPUT"
           docker build -f admin/Dockerfile --build-arg "BUILD=$build" -t "tiptop-admin:$build" .
       - name: Install it the way our own machine does, back it up, and survive a broken update and a wrong database
@@ -122,13 +121,14 @@ jobs:
         with: { subject-name: "${{ env.IMAGE }}", subject-digest: "${{ steps.push.outputs.digest }}", push-to-registry: true, create-storage-record: false }
       - name: Give it to our machine
         if: steps.push.outputs.digest
-        env: { DIGEST: "${{ steps.push.outputs.digest }}", GH_TOKEN: "${{ github.token }}" }
+        env: { DIGEST: "${{ steps.push.outputs.digest }}" }
         run: |
           # Asked the way the machine will ask, so that it never gets something it refuses.
           for _ in $(seq 5); do made=$("$RUNNER_TEMP/deploy/tiptop-admin-verify" "$IMAGE@$DIGEST") && break; sleep 10; done
           [ "$made" = "$DIGEST $GITHUB_RUN_ID" ] || { echo "Our machine would not take this: $made"; exit 1; }
-          # A run that is late, or started again, doesn't undo a newer one.
-          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" -q .sha)" = "$GITHUB_SHA" ] || { echo "main has moved on. If nothing there publishes this page, run this again from a new change."; exit 1; }
+          # A run that is late, or started again, doesn't undo a newer page. Changes elsewhere on main don't matter.
+          git fetch -q --depth 1 origin main
+          [ "$(admin/deploy/build.sh FETCH_HEAD)" = "$BUILD" ] || { echo "main has another page by now, and its own run publishes."; exit 1; }
           docker buildx imagetools create --prefer-index=false -t "$IMAGE:main" "$IMAGE@$DIGEST"
 
   # Fails, and so emails the owner, when our machine went back to the old version. Only once the page is online, which admin/deploy/online says.
