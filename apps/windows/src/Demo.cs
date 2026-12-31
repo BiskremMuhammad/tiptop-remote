@@ -909,6 +909,10 @@ static partial class Demo
         Must(Heard() == "button 0 down x1 held 0, button 0 up x1 held 0", "and nothing stays pressed");
         await Mouse(window, middle.X, middle.Y);
         await Picture(window, "zoomed-" + look);
+        // Down to its end. How far the drag before brought it goes by how fast this machine is.
+        await Mouse(window, middle.X, high - 10);
+        await Still();
+        await Mouse(window, middle.X, middle.Y);
 
         Press(window, "Full screen");
         await Task.Delay(1500);
