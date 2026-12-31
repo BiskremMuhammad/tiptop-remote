@@ -19,4 +19,4 @@ services:
     pids_limit: 128
     logging: { driver: local, options: { max-size: 10m, max-file: "3" } }
 volumes:
-  data:
+  data: { name: tiptop_admin_data } # Compose would call it tiptop-admin_data, and the scripts wouldn't find it.

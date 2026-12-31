@@ -20,4 +20,4 @@ jobs:
         run: |
           said=$(curl -sS -m 15 --retry 5 --retry-all-errors -o /dev/null -w '%{http_code}' "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/admin/deploy/online")
           if [ "$said" = 404 ]; then echo "Not online yet."; exit 0; fi
-          curl -sSf -m 15 --retry 5 --retry-delay 20 --retry-all-errors https://admin.tiptop.biskremer.com/health
+          curl -sSf -m 15 --retry 5 --retry-delay 20 --retry-all-errors https://admin.tiptop-remote.com/health

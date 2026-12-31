@@ -55,7 +55,7 @@ jobs:
           sudo "$RUNNER_TEMP/deploy/install.sh" "tiptop-admin:$BUILD"
           cd /opt/tiptop-admin
           health | grep "$BUILD"
-          curl -sf -H "Host: admin.tiptop.biskremer.com" http://127.0.0.1:8791/ | grep 'Tiptop Admin'
+          curl -sf -H "Host: admin.tiptop-remote.com" http://127.0.0.1:8791/ | grep 'Tiptop Admin'
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8791/)" = 404 ] # Without its name it shows nothing.
           [ "$(docker inspect -f '{{.Config.User}}{{range .Mounts}} {{.Destination}}{{end}}' tiptop-admin)" = '65532:65532 /data' ]
           [ "$(sudo stat -c '%U %a' admin.env)" = 'root 600' ]
@@ -144,7 +144,7 @@ jobs:
         run: |
           if [ ! -e admin/deploy/online ]; then echo "It isn't online yet."; exit 0; fi
           while [ $SECONDS -lt 1080 ]; do
-            answer=$(curl -sS -m 10 https://admin.tiptop.biskremer.com/health 2>&1) || true
+            answer=$(curl -sS -m 10 https://admin.tiptop-remote.com/health 2>&1) || true
             [ "$answer" != "{\"build\":\"$BUILD\"}" ] || { echo "It runs build $BUILD."; exit 0; }
             echo "$(date +%T) $answer"
             sleep 15
