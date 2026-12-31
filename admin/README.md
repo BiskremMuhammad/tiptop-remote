@@ -31,7 +31,6 @@ Who gets new versions first, for super admins and admins (`src/testers.rs`). Eac
 
 - **Mac:** a random number for each tester stands in their link. `/testers.json` gives anybody the SHA-256 of each, and nothing else. The owner's Mac takes that list and puts it on our website, because this page has no right to. The link shows only when the website has it: before, the app would forget it again.
 - **iPhone and Android:** a person adds and removes them at the store, and notes it here. After that our releases reach them by themselves.
-- **Not open yet:** only the addresses in `ADMIN_FIRST` can become testers, and the server refuses all others, until the privacy page says that we keep testers' addresses (`takes_testers` in `src/config.rs`).
 - **Gone is gone:** the address goes when nothing is left to undo, and it is never in the log. A copy that is put back also brings back testers who were removed since: remove them again.
 
 ## What it shows
