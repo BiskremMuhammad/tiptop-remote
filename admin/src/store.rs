@@ -19,7 +19,8 @@ pub const IDLE: i64 = 15 * 60 * 1000;
 pub const LONGEST: i64 = 8 * 60 * 60 * 1000;
 const LOG_KEPT: i64 = 90 * 24 * 60 * 60 * 1000;
 
-/// One step for each version of the file. A change only adds a step.
+/// One step for each version of the file. A change only adds a step. An older program refuses the file after that, so going back loses data.
+/// What an older program can simply overlook belongs into [`BESIDES`].
 const STEPS: [&str; 1] = ["
 CREATE TABLE users (
     id BLOB PRIMARY KEY,
@@ -79,6 +80,25 @@ CREATE TRIGGER log_is_kept BEFORE DELETE ON log WHEN OLD.at > unixepoch() * 1000
     BEGIN SELECT RAISE(ABORT, 'the log is kept'); END;
 "];
 
+/// Tables of their own that nothing in [`STEPS`] knows of. They don't raise the version, so the program from before still opens the file, and a bad update goes back without losing anything.
+/// Once one is out it stays as it is: a change to it is a step.
+const BESIDES: &str = "
+-- Whoever may join, until the invitation ends or they have set up their second step.
+CREATE TABLE IF NOT EXISTS invitations (
+    -- As `config::mailbox` writes it, so there is one for each person.
+    mailbox TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('super', 'admin', 'support', 'viewer')),
+    -- Of what stands in the link.
+    hash BLOB NOT NULL UNIQUE,
+    maker BLOB NOT NULL REFERENCES users ON DELETE CASCADE,
+    ends INTEGER NOT NULL,
+    -- Who came with it. They have no second step yet, and go when it ends.
+    user BLOB UNIQUE REFERENCES users ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS invitations_by_maker ON invitations (maker);
+";
+
 pub struct Store(Mutex<Connection>);
 
 #[derive(Clone, Debug, Serialize)]
@@ -125,6 +145,7 @@ impl Store {
         for step in missing {
             tx.execute_batch(step)?;
         }
+        tx.execute_batch(BESIDES)?;
         tx.pragma_update(None, "user_version", STEPS.len() as u32)?;
         tx.commit()?;
         Ok(Store(Mutex::new(db)))
