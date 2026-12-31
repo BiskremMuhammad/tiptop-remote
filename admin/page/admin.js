@@ -9,9 +9,12 @@ const HAPPENED = {
   codeAdded: 'Authenticator added', codeRemoved: 'Authenticator removed', recoveryMade: 'New recovery codes', recoveryUsed: 'Recovery code used', wayAdded: 'Sign-in added', wayRemoved: 'Sign-in removed',
   secondStepForgotten: 'Second step reset',
 }
+const ROLES = { super: 'Super admin', admin: 'Admin', support: 'Support', viewer: 'Viewer' }
 const WHY = {
   no: 'That didn’t work.', out: 'You’re signed out. Sign in again.', tooMany: 'Too many tries. Wait a few minutes.', provider: 'Google or Apple can’t be reached. Try again later.',
   last: 'This is the last one, so it stays.', full: 'You have too many passkeys. Remove one first.', passkeyFirst: 'Here you need a passkey.',
+  notYours: 'Only super admins can do that.', yourself: 'Another super admin has to do that.', theirPasskeyFirst: 'They need a passkey first.', already: 'They’re in the team already.',
+  noAddress: 'That isn’t an email address.', notHere: 'That isn’t there any more.',
 }
 
 // Every text goes in as text, never as HTML.
@@ -57,7 +60,7 @@ async function makePasskey(question) {
 }
 
 let wrong = { '?no': 'That sign-in can’t open this page.', '?later': WHY.provider, '?busy': WHY.tooMany }[location.search] || ''
-if (location.search) history.replaceState(null, '', '/')
+if (location.search) history.replaceState(null, '', '/' + location.hash)
 
 /* ---------- Small parts ---------- */
 
@@ -70,7 +73,7 @@ function drawing(size, path, kind) {
   all.append(line)
   return all
 }
-const ICONS = { chev: 'M7 4l5 5-5 5', arrow: 'M3 9h12M10 4l5 5-5 5', menu: 'M3 6h12M3 12h12', out: 'M6 12l6.5-6.5M7 5h6v6' }
+const ICONS = { chev: 'M7 4l5 5-5 5', arrow: 'M3 9h12M10 4l5 5-5 5', check: 'M3.5 9.5l3.5 3.5 7.5-8', none: 'M6 9h6', menu: 'M3 6h12M3 12h12', out: 'M6 12l6.5-6.5M7 5h6v6' }
 const icon = (name, more = '') => drawing(18, ICONS[name], 'i ' + more)
 const finger = () => drawing(24, 'M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4M14 13.12c0 2.38 0 6.38-1 8.88M17.29 21.02c.12-.6.43-2.3.5-3.02M2 12a10 10 0 0 1 18-6M2 16h.01M21.8 16c.2-2 .131-5.354 0-6M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2M8.65 22c.21-.66.45-1.32.57-2M9 6.8a6 6 0 0 1 9 5.2v2', 'finger')
 // The real sizes, so that nothing jumps while a picture comes.
@@ -101,6 +104,7 @@ function through(provider, work) {
   one.append(el('img', { src: { google: '/google.png', apple: '/apple.svg' }[provider], width: 22, height: 22, alt: '' }))
   return one
 }
+const reason = error => error.why || (error.name === 'NotAllowedError' ? 'The passkey wasn’t used. Try again.' : error.name === 'InvalidStateError' ? 'This device already has a passkey for this page.' : 'That didn’t work.')
 async function run(work, one) {
   if (one) one.disabled = true
   wrong = ''
@@ -108,7 +112,7 @@ async function run(work, one) {
     await work()
     if (one) one.disabled = false
   } catch (error) {
-    wrong = error.why || (error.name === 'NotAllowedError' ? 'The passkey wasn’t used. Try again.' : error.name === 'InvalidStateError' ? 'This device already has a passkey for this page.' : 'That didn’t work.')
+    wrong = reason(error)
     await show()
   }
 }
@@ -121,7 +125,7 @@ function door(title, note, ...parts) {
   header.hidden = true
   closeCard()
   main.className = 'door'
-  const isFirst = title === 'Tiptop'
+  const isFirst = title.includes('Tiptop')
   main.replaceChildren(...(isFirst ? logo('logo', [760, 665], 'logo') : [finger()]), el('h1', { tabIndex: -1 }, title), ...(note ? [el('p', { class: 'note' }, note)] : []),
     ...parts.filter(one => one?.matches?.('.codes')), el('div', { class: 'in' }, ...parts.filter(one => one && !one.matches('.codes')), said()))
   document.title = isFirst ? title : title + ', Tiptop'
@@ -135,8 +139,10 @@ function typed(words, name, work, more) {
 }
 const codeField = work => typed('Code from your authenticator app', 'Continue', work, { inputMode: 'numeric' })
 
+/** What stands in the link from an invitation. The part after # never leaves the browser by itself, so it is in nobody's log. */
+const invitation = () => /^#\/join\/([\w-]{43})$/.exec(location.hash)?.[1]
 async function leave(provider) {
-  location.href = (await ask('start', { provider })).to
+  location.href = (await ask('start', { provider, invitation: invitation() })).to
 }
 
 function recovery(codes) {
@@ -247,7 +253,8 @@ function stage(at, now, choose) {
     side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote))]
 }
 
-const PAGES = { home: 'Home', releases: 'Releases', server: 'Server', you: 'Your sign-in' }
+const PAGES = { home: 'Home', releases: 'Releases', team: 'Team', server: 'Server', you: 'Your sign-in' }
+const maySee = name => name !== 'team' || who?.role === 'super'
 const hero = (title, note, ...more) => el('section', { class: 'hero' }, el('h1', { tabIndex: -1 }, title), el('p', {}, note), ...more)
 
 const DRAW = {
@@ -295,6 +302,24 @@ const DRAW = {
     news && el('section', { class: 'group news' }, el('h2', {}, 'What’s new in ' + plain(news.version)),
       el('div', { class: 'cols' }, ...news.groups.map(group => el('div', {}, el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point))))))) ]
   },
+  team() {
+    if (!team) return [el('div', { class: 'middle' }, hero('No answer', silence, button('Try again', show, 'main')))]
+    const invite = el('button', { type: 'button', class: 'main' }, 'Invite')
+    invite.onclick = askInvite
+    const member = (one, note, card) => {
+      const all = el('button', { type: 'button', class: 'row person' }, face(one.email), el('div', {}, el('b', {}, one.email, one.isYou && el('span', { class: 'soft wide' }, ' You')), el('small', {}, ...note)), el('span', { class: 'role' }, ROLES[one.role]), icon('chev', 'chev'))
+      all.onclick = () => card(one)
+      return all
+    }
+    const last = one => one.isYou ? 'Here now' : one.last ? 'Last here ' + when(one.last) : 'Not here for 90 days'
+    const cell = is => el('td', {}, el('span', { role: 'img', 'aria-label': is ? 'Yes' : 'No' }, icon(is ? 'check' : 'none', is ? '' : 'soft')))
+    return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Team'), el('p', {}, 'Who can use this dashboard.')), invite), el('div', { class: 'stack' },
+      el('div', { class: 'group' }, ...team.people.map(one => member(one, one.passkey || one.code ? [one.isYou && el('span', { class: 'narrow' }, 'You. '), el('span', { class: 'wide' }, one.passkey ? 'Passkey. ' : 'Authenticator app. '), last(one)] : [one.ends ? 'Not set up yet, ends ' + day(one.ends) : 'Not set up yet'], memberCard)),
+        ...team.invitations.map(one => member(one, ['Invited, ends ' + day(one.ends)], invitationCard))),
+      part('Who sees what', null, el('table', {}, el('thead', {}, el('tr', {}, el('td', {}), ...OFFERED.map(role => el('th', { scope: 'col' }, ROLES[role])))),
+        el('tbody', {}, ...RIGHTS.map(([words, roles]) => el('tr', {}, el('th', { scope: 'row' }, words), ...OFFERED.map(role => cell(roles.includes(role)))))))),
+      part('What happened', null, ...team.log.map(one => row(happened(one, one.email), When(one.at)))))]
+  },
   server() {
     const { server, website, signer } = board, is = signerIs()
     const [title, note] = !server?.works ? ['The server doesn’t answer', website ? 'The website does.' : 'The website doesn’t either.'] : !website ? ['The website doesn’t answer', 'The server does.']
@@ -336,10 +361,96 @@ const DRAW = {
           : row(NAMES[provider], 'Not added', button('Add', act({ what: 'addWay', provider }, made => { location.href = made.to })))))),
       el('div', { class: 'stack' }, part('Look', null, row('Appearance', 'Only in this browser', looks)),
         part('Signed in', button('Sign out everywhere', async () => { await ask('out/everywhere', {}); await again() }), ...me.sessions.map(one => row(one.browser, one.isThis ? 'This one' : 'Last used ' + when(one.used)))),
-        part('What happened', null, ...me.log.map(one => row(HAPPENED[one.what] || one.what, [When(one.at), NAMES[one.about] || one.about].filter(Boolean).join(', '))))))]
+        part('What happened', null, ...me.log.map(one => HAPPENED[one.what] ? row(HAPPENED[one.what], [When(one.at), NAMES[one.about] || one.about].filter(Boolean).join(', ')) : row(happened(one, 'You'), When(one.at))))))]
   },
 }
-const ROLES = { super: 'Super admin', admin: 'Admin', support: 'Support', viewer: 'Viewer' }
+
+/* ---------- The team ---------- */
+
+// "Admin" and "Support" can do nothing yet that a viewer can't. Each is offered once there is a page for it.
+const OFFERED = ['super', 'viewer']
+const NOTES = { super: 'Everything. Releases and gives roles', viewer: 'Sees versions, server and tests' }
+const RIGHTS = [['See versions, server and tests', ['super', 'viewer']], ['Release for the Mac', ['super']], ['Invite and give roles', ['super']]]
+const face = email => el('span', { class: 'face', 'aria-hidden': true }, email[0].toUpperCase())
+const day = time => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+/** What $who did, as a sentence. */
+function happened({ what, about }, who) {
+  const [role, email] = [ROLES[about.split(' ')[0]], about.split(' ')[1]]
+  return who + ' ' + ({ invited: `invited ${email} as ${role}`, invitationTakenBack: `took back the invitation for ${email}`, joined: 'joined', roleGiven: `made ${email} ${role === 'Admin' ? 'an' : 'a'} ${role}`,
+    memberRemoved: `removed ${email}`, firstSignIn: 'signed in for the first time', secondStepForgotten: 'got a new start with the second step' }[what] || what)
+}
+
+/** A button in a card. What goes wrong stands there too, so nothing that was typed is lost. */
+function doing(words, work, kind = 'main') {
+  const one = el('button', { type: 'button', class: kind }, words)
+  one.onclick = async () => {
+    const line = card.querySelector('.said')
+    one.disabled = true
+    line.textContent = ''
+    try {
+      await work(one)
+    } catch (error) {
+      if (error.message === 'out') return show()
+      line.textContent = reason(error)
+    }
+    one.disabled = false
+  }
+  return one
+}
+const asking = (...parts) => openCard(el('div', { class: 'ask' }, ...parts))
+/** Gives back the choice, and a way to ask which one is pressed. */
+function pick(chosen, changed = () => {}) {
+  const all = el('div', { class: 'pick', role: 'group', 'aria-label': 'Role' }, ...[...new Set([...OFFERED, chosen])].filter(Boolean).map(role => {
+    const one = el('button', { type: 'button', 'aria-pressed': role === chosen }, el('b', {}, ROLES[role]), el('small', {}, NOTES[role] || NOTES.viewer), icon('check'))
+    one.onclick = () => {
+      all.querySelectorAll('button').forEach(other => other.setAttribute('aria-pressed', other === one))
+      chosen = role
+      changed()
+    }
+    return one
+  }))
+  return [all, () => chosen]
+}
+const done = async () => { closeCard(); await show() }
+
+function askInvite() {
+  const field = el('input', { class: 'field', type: 'email', autocomplete: 'off', placeholder: 'name@example.com' })
+  const check = () => { send.disabled = !(field.value.trim() && field.checkValidity() && role()) }
+  const [roles, role] = pick('', check)
+  const send = doing('Invite', () => sendInvitation(field.value, role()))
+  field.oninput = check
+  field.onkeydown = event => { if (event.key === 'Enter' && !send.disabled) send.click() }
+  send.disabled = true
+  asking(el('h2', {}, 'Invite to the team'), el('label', {}, 'Email they use with Google or Apple', field), roles, el('div', { class: 'end' }, said(), send, closer('Cancel')))
+}
+const sendInvitation = (email, role) => act({ what: 'invite', email, role }, async made => {
+  await show()
+  const link = `${location.origin}/#/join/${made.invitation}`
+  const copy = doing('Copy link', async () => {
+    try {
+      await navigator.clipboard.writeText(link)
+      copy.textContent = 'Copied'
+    } catch { copy.replaceWith(el('code', {}, link)) }
+  })
+  asking(el('h2', {}, 'Send them the link'), el('p', {}, `It works once, for 7 days, only for ${made.email}. You see it only now.`), !made.email.endsWith('@gmail.com') && el('p', { class: 'small' }, team?.hasApple ? 'Google works only if it’s a company account. Otherwise they use Apple.' : 'It has to be a company’s Google account.'),
+    el('div', { class: 'end' }, said(), copy, closer('Done')))
+})()
+
+function memberCard(one) {
+  const title = [face(one.email), el('h2', {}, one.email)]
+  if (one.isYou) return asking(...title, el('p', {}, team.people.some(other => !other.isYou && other.role === 'super' && other.passkey) ? ROLES[one.role] + '. Another super admin can change your role.' : 'You’re the only super admin.'), el('div', { class: 'end' }, closer('Done', 'main')))
+  const [roles, role] = pick(one.role, () => { save.disabled = again.hidden = role() === one.role })
+  const again = el('p', { class: 'small', hidden: true }, 'They have to sign in again.')
+  const save = doing('Save', () => act({ what: 'setRole', id: one.id, role: role() }, done)())
+  save.disabled = true
+  const remove = button('Remove from the team', () => sure(`Remove ${one.email}?`, [['They are signed out at once', ''], ['Their own Tiptop stays as it is', ''], ...(team.invitations.some(other => other.by === one.email) ? [['Links they sent stop working', '']] : [])], 'Remove', { what: 'removeMember', id: one.id }))
+  asking(...title, roles, el('div', { class: 'end' }, again, said(), save, remove, closer('Cancel')))
+}
+function invitationCard(one) {
+  asking(face(one.email), el('h2', {}, one.email), el('p', {}, `Invited as ${ROLES[one.role]} by ${one.by === who.email ? 'you' : one.by}, ends ${day(one.ends)}.`), el('p', { class: 'small' }, 'With a new link the old one stops working.'), el('div', { class: 'end' }, said(),
+    doing('Make a new link', () => sendInvitation(one.email, one.role)), button('Take it back', () => sure('Take the invitation back?', [['The link stops working', one.email]], 'Take it back', { what: 'takeBack', email: one.email })), closer('Cancel')))
+}
+const sure = (title, rows, words, what) => asking(el('h2', {}, title), el('div', { class: 'group' }, ...rows.map(([one, note]) => row(one, note))), el('div', { class: 'end' }, said(), doing(words, () => act(what, done)()), closer('Cancel')))
 
 /* ---------- Releasing ---------- */
 
@@ -391,20 +502,22 @@ card.onclick = event => { if (event.target === card || event.target.closest('a')
 
 /* ---------- Showing ---------- */
 
-const wanted = () => { const [name, id] = location.hash.replace(/^#\/?/, '').split('/'); return [Object.hasOwn(PAGES, name) ? name : 'home', id] }
+const wanted = () => { const [name, id] = location.hash.replace(/^#\/?/, '').split('/'); return [Object.hasOwn(PAGES, name) && maySee(name) ? name : 'home', id] }
 /** Which page stands there, or null while the door does. Who looks, what it was drawn from, what the server last said and why it says nothing. */
-let shown = null, who = null, drawn = '', board = null, silence = ''
+let shown = null, who = null, team = null, drawn = '', board = null, silence = ''
+/** These two don't show the board. */
+const OWN = { you: () => who, team: () => [team, silence] }
 
 function frame() {
-  const [tabs, face] = [Object.entries(PAGES).filter(([name]) => name !== 'you'), () => el('span', { class: 'face', 'aria-hidden': true }, who.email[0].toUpperCase())]
+  const tabs = Object.entries(PAGES).filter(([name]) => name !== 'you' && maySee(name))
   const current = name => name === shown && { 'aria-current': 'page' }
   const menu = el('button', { type: 'button', class: 'burger', 'aria-label': 'Menu' }, icon('menu'))
   menu.onclick = () => openCard([...tabs.map(([name, words]) => el('a', { class: 'row', href: '#/' + name, ...current(name) }, el('div', {}, el('b', {}, words)))),
-    el('a', { class: 'row', href: '#/you', ...current('you') }, face(), el('div', {}, el('b', {}, PAGES.you), el('small', {}, who.email)))], 'menu')
+    el('a', { class: 'row', href: '#/you', ...current('you') }, face(who.email), el('div', {}, el('b', {}, PAGES.you), el('small', {}, who.email)))], 'menu')
   header.hidden = false
   header.replaceChildren(el('a', { class: 'brand', href: '#/home' }, ...logo('logo-small', [138, 116]), 'Tiptop Dashboard'),
     el('nav', { class: 'tabs', 'aria-label': 'Pages' }, ...tabs.map(([name, words]) => el('a', { href: '#/' + name, ...current(name) }, words))),
-    el('a', { class: 'me', href: '#/you', 'aria-label': PAGES.you, ...current('you') }, 'You', face()), menu)
+    el('a', { class: 'me', href: '#/you', 'aria-label': PAGES.you, ...current('you') }, 'You', face(who.email)), menu)
 }
 
 function inside(me) {
@@ -424,7 +537,7 @@ function inside(me) {
 const SOURCES = { everybody: 'Mac versions', testers: 'Mac versions', stores: 'iPhone and Android testers', new: 'What’s new', runs: 'Tests', signer: 'Signer' }
 /** When it last looked, and what gave no answer then. */
 function looked() {
-  if (shown === 'you' || !board?.at) return ''
+  if (OWN[shown] || !board?.at) return ''
   const missing = [...new Set(board.missing.map(name => SOURCES[name]))]
   const says = board.missing.length === Object.keys(SOURCES).length ? 'Nothing answered.' : missing.length ? 'No answer: ' + missing.join(', ') + '.' : ''
   return [`Looked ${when(board.at)}.`, silence, says].filter(Boolean).join(' ')
@@ -433,12 +546,12 @@ function draw() {
   if (!shown) return
   const fresh = document.getElementById('fresh')
   const line = looked()
-  const now = JSON.stringify([shown, wanted()[1], shown === 'you' ? who : { ...board, at: board?.at && 1 }, board ? '' : silence])
+  const now = JSON.stringify([shown, wanted()[1], OWN[shown] ? OWN[shown]() : { ...board, at: board?.at && 1 }, board ? '' : silence])
   // Only what changed is drawn again, so the keyboard's place isn't lost.
   if (now === drawn && fresh) return void (fresh.textContent = line)
   const wasReleases = drawn.startsWith('["releases"')
   drawn = now
-  const parts = (shown === 'you' || board?.at ? DRAW[shown](who, wanted()[1]) : [silence ? el('div', { class: 'middle' }, hero('No answer', silence, button('Try again', look, 'main'))) : hero('One moment', 'We’re looking.')]).filter(Boolean)
+  const parts = (OWN[shown] || board?.at ? DRAW[shown](who, wanted()[1]) : [silence ? el('div', { class: 'middle' }, hero('No answer', silence, button('Try again', look, 'main'))) : hero('One moment', 'We’re looking.')]).filter(Boolean)
   const [stage, next] = [main.querySelector('.stage'), parts[0].querySelector('.stage')]
   if (wasReleases && stage && next) {
     // The devices glide, and the choice above them keeps the keyboard.
@@ -470,16 +583,24 @@ async function look() {
   clearTimeout(next)
   next = setTimeout(look, board?.at ? 30000 : 2000)
 }
-addEventListener('hashchange', () => { if (shown) show().then(() => scrollTo(0, 0)) })
+// Also at the front door, where somebody may paste the link from an invitation.
+addEventListener('hashchange', () => { if (shown || main.querySelector('.logo')) show().then(() => scrollTo(0, 0)) })
 addEventListener('scroll', () => root.classList.toggle('scrolled', scrollY > 8), { passive: true })
 document.addEventListener('visibilitychange', () => { if (!document.hidden) look() })
 
 async function show() {
   const me = await ask('me').catch(error => ({ state: 'broken', why: error.why }))
-  if (me.state === 'in') return inside(me)
+  if (me.state === 'in') {
+    who = me
+    if (wanted()[0] === 'team') team = await ask('team').catch(error => { silence = error.why; return null })
+    return inside(me)
+  }
   if (me.state === 'half') return half(me)
   if (me.state === 'broken') { wrong = me.why; return door('Tiptop', '', button('Try again', show, 'main')) }
+  const ways = el('div', { class: 'ways' }, ...me.ways.map(provider => through(provider, () => leave(provider))))
+  if (invitation()) return door('Join the Tiptop team', 'Sign in with the address this link is for.' + (me.ways.includes('apple') ? ' With Apple, share your email.' : ''), ways,
+    el('p', { class: 'soft small' }, 'For people who help run Tiptop we keep their name, email address and role, and for 90 days a list of when they signed in and what they changed.'))
   door('Tiptop', '', button('Use a passkey', async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'main'),
-    el('p', { class: 'soft small or' }, 'Or continue with'), el('div', { class: 'ways' }, ...me.ways.map(provider => through(provider, () => leave(provider)))))
+    el('p', { class: 'soft small or' }, 'Or continue with'), ways)
 }
 show()

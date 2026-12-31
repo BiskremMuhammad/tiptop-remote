@@ -281,6 +281,35 @@ impl Browser {
         )
     }
 
+    /// The first step with the link from an invitation. $company is what Google says about an account that a company owns.
+    pub async fn come_with(
+        &mut self,
+        link: &str,
+        provider: &str,
+        subject: &str,
+        email: &str,
+        company: Value,
+    ) -> String {
+        let ask = json!({ "provider": provider, "invitation": link });
+        let (status, to) = self.post("/api/start", ask).await;
+        assert_eq!(status, 200, "{to}");
+        let mut claims = claims(&format!("our-{provider}"), subject, email, &nonce(&to));
+        claims["hd"] = company;
+        self.arrive(provider, &signed(&claims, &KEY, Algorithm::RS256))
+            .await
+    }
+
+    /// After the first step.
+    pub async fn make_passkey(&mut self) -> passkey::Key {
+        let ask = json!({ "what": "addPasskey" });
+        let (status, question) = self.post("/api/setup", ask).await;
+        assert_eq!(status, 200, "{question}");
+        let (key, new) = passkey::Key::make(&question);
+        let new = json!({ "name": "Mac", "passkey": new });
+        assert_eq!(self.post("/api/passkey", new).await.0, 200);
+        key
+    }
+
     /// Does something that needs the passkey.
     pub async fn act(&mut self, key: &passkey::Key, what: Value) -> (u16, Value) {
         let (_, question) = self.post("/api/ask", what.clone()).await;

@@ -7,12 +7,23 @@ A small program for the few people who run Tiptop. It has its own data file and 
 - **A passkey** is enough alone: it always demands the finger, the face or the device's password.
 - **Google or Apple** is only the first step. The second is a passkey or a code from an authenticator app. Who has none sets it up before seeing anything else. A super admin's second step is always a passkey: an authenticator besides doesn't sign them in.
 - **Recovery codes** lead only to a new second step. It ends all other sessions, and whoever still has a passkey makes a new one, so that the lost one can be removed.
-- A person is the provider's own number for them, never their address. The addresses in `ADMIN_FIRST` make the first super admins: each once, and only when Google says it.
+- A person is the provider's own number for them, never their address. An address counts only once, when somebody joins. Those in `ADMIN_FIRST` make the first super admins: each once, and only when Google says it.
 - A session ends after 15 minutes without use and after 8 hours at the latest.
 - Passkeys, authenticators, recovery codes and ways to sign in change only with a fresh proof for exactly that change. Who has a passkey can't use a code for it.
 - What we keep of cookies and recovery codes is their hash. The secret of an authenticator is readable in the file: alone it opens nothing.
 
 Neither Google nor Apple gets or gives a secret: the browser brings us their signed token, with a one-time number that belongs to this browser.
+
+## The team
+
+Only a super admin sees or changes it, and each change needs a fresh passkey for exactly that change (`src/team.rs`).
+
+- **An invitation** is for one address, once, for seven days. The link holds a random text of which we keep the hash. Whoever comes needs the link and has to be told by Google or Apple to own the address. Google does that only for Gmail and for a company's own accounts, so any other address works with Apple alone, and not with Apple's hidden ones.
+- **Not done in seven days, gone:** until somebody has set up a second step, their Google or Apple login alone is enough. So whoever came with an invitation but never set one up goes when it ends. The program from before there was a team doesn't do that: before going back to it, remove whoever isn't set up yet.
+- **A super admin has a passkey first.** After a new role people sign in again.
+- **Nobody changes or removes themselves,** so one super admin always stays. With one who goes, or gets another role, the invitations they sent go too.
+- **The log** says who did what, for 90 days. The page can't change it.
+- "Admin" and "Support" exist, but the page offers each only once there is something for it to do.
 
 ## What it shows
 

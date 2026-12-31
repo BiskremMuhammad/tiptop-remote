@@ -32,13 +32,18 @@ async fn main() {
             ..Header::new(Algorithm::RS256)
         };
         let now = get_current_timestamp();
-        let claims = json!({ "iss": "https://accounts.google.com", "aud": "pretend", "sub": "1", "email": "sam@gmail.com", "email_verified": true,
+        let form = |name: &str| {
+            let who = name.to_lowercase();
+            let claims = json!({ "iss": "https://accounts.google.com", "aud": "pretend", "sub": who, "email": format!("{who}@gmail.com"), "email_verified": true,
             "nonce": asked["nonce"], "iat": now, "exp": now + 600 });
-        let token = encode(&header, &claims, &key).unwrap();
-        Html(format!(
-            r#"<form method="post" action="{}"><input type="hidden" name="id_token" value="{token}"><button>I am Sam</button></form>"#,
-            asked["redirect_uri"]
-        ))
+            let token = encode(&header, &claims, &key).unwrap();
+            format!(
+                r#"<form method="post" action="{}"><input type="hidden" name="id_token" value="{token}"><button>I am {name}</button></form>"#,
+                asked["redirect_uri"]
+            )
+        };
+        // Sam is the first super admin. Ann is nobody until somebody invites ann@gmail.com.
+        Html(["Sam", "Ann"].map(form).concat())
     };
     let app = Router::new()
         .route("/keys", get(async move || keys))

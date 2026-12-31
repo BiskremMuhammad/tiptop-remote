@@ -22,6 +22,14 @@ impl Fail {
     pub const FULL: Fail = Fail(StatusCode::CONFLICT, "full");
     /// An authenticator is too little for a super admin, and for whoever still has a passkey.
     pub const PASSKEY_FIRST: Fail = Fail(StatusCode::CONFLICT, "passkeyFirst");
+    /// Only for super admins.
+    pub const NOT_YOURS: Fail = Fail(StatusCode::FORBIDDEN, "notYours");
+    /// Nobody changes their own role or removes themselves.
+    pub const YOURSELF: Fail = Fail(StatusCode::CONFLICT, "yourself");
+    pub const THEIR_PASSKEY_FIRST: Fail = Fail(StatusCode::CONFLICT, "theirPasskeyFirst");
+    /// Somebody with this address is in the team.
+    pub const ALREADY: Fail = Fail(StatusCode::CONFLICT, "already");
+    pub const NO_ADDRESS: Fail = Fail(StatusCode::BAD_REQUEST, "noAddress");
     pub const BUSY: Fail = Fail(StatusCode::TOO_MANY_REQUESTS, "tooMany");
     /// Google's or Apple's keys can't be had right now.
     pub const PROVIDER: Fail = Fail(StatusCode::SERVICE_UNAVAILABLE, "provider");

@@ -8,6 +8,7 @@ mod login;
 mod second;
 mod secret;
 mod store;
+mod team;
 mod token;
 
 pub use board::Places;
@@ -155,6 +156,7 @@ pub fn router(config: Config) -> Result<Router, String> {
         .route("/in/apple", post(login::apple))
         .route("/api/me", get(login::me))
         .route("/api/board", get(board::board))
+        .route("/api/team", get(team::team))
         .route("/api/start", post(login::start))
         .route("/api/out", post(login::out))
         .route("/api/out/everywhere", post(second::out_everywhere))

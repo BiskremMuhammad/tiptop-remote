@@ -6,6 +6,7 @@ use crate::{
     limits::{Rule, caller},
     secret::{Cookie, Hash, random, text},
     store::{self, Id, User},
+    team,
 };
 use axum::{
     Form, Json,
@@ -27,6 +28,8 @@ pub struct Start {
     nonce: String,
     /// Somebody who is signed in adds this way to themselves, from this session.
     adds: Option<Hash>,
+    /// Somebody came with the link from an invitation.
+    link: Option<Hash>,
 }
 
 /// Google or Apple said who it is. Good for nothing but the second step.
@@ -39,6 +42,8 @@ pub struct Half {
 #[derive(Deserialize)]
 pub struct Which {
     provider: String,
+    #[serde(default)]
+    invitation: Option<String>,
 }
 
 pub async fn start(
@@ -47,10 +52,16 @@ pub async fn start(
     Json(which): Json<Which>,
 ) -> Result<Response> {
     app.limits.count(Rule::SignIn(caller(&headers)))?;
-    leave_for(&app, &which.provider, None)
+    let link = which.invitation.as_deref().map(crate::secret::hash);
+    leave_for(&app, &which.provider, None, link)
 }
 
-pub fn leave_for(app: &App, provider: &str, adds: Option<Hash>) -> Result<Response> {
+pub fn leave_for(
+    app: &App,
+    provider: &str,
+    adds: Option<Hash>,
+    link: Option<Hash>,
+) -> Result<Response> {
     let there = &app.checker(provider).ok_or(Fail::NOT_HERE)?.provider;
     let (cookie, nonce) = (text(&random::<32>()), text(&random::<32>()));
     let back = format!("{}/in/{}", app.config.origin(), there.name);
@@ -68,6 +79,7 @@ pub fn leave_for(app: &App, provider: &str, adds: Option<Hash>) -> Result<Respon
             provider: there.name,
             nonce,
             adds,
+            link,
         },
     );
     let cookie = Cookie::Start.set(&cookie, app.config.step_lives.as_secs());
@@ -155,6 +167,7 @@ async fn arrive(
     let checker = app.checker(provider).ok_or(Fail::NO)?;
     let person = checker.person(&token, &start.nonce).await?;
     app.store.with(|db| {
+        team::end_old(db)?;
         let known = store::by_way(db, provider, &person.subject)?;
         if let Some(session) = start.adds {
             let user = store::session(db, &session)?.ok_or(Fail::NO)?;
@@ -171,13 +184,16 @@ async fn arrive(
             .email
             .as_deref()
             .filter(|email| provider == "google" && app.config.first.contains(&mailbox(email)));
-        let user = match (known, first) {
-            (Some(user), _) => user,
-            (None, Some(email)) => {
-                store::claim(db, provider, &person.subject, email, &mailbox(email))?
-                    .ok_or(Fail::NO)?
+        let mut user = known;
+        if let (None, Some(email)) = (&user, first) {
+            user = store::claim(db, provider, &person.subject, email, &mailbox(email))?;
+        }
+        let user = match (user, &person.email, start.link) {
+            (Some(user), ..) => user,
+            (None, Some(email), Some(link)) if person.is_vouched => {
+                team::join(db, provider, &person.subject, email, &link)?
             }
-            (None, None) => return Err(Fail::NO),
+            _ => return Err(Fail::NO),
         };
         let cookie = text(&random::<32>());
         app.halves.put(
@@ -189,6 +205,18 @@ async fn arrive(
         );
         Ok(Some(cookie))
     })
+}
+
+/// Good enough to write down. Whether it is somebody's, Google or Apple says when they come.
+pub fn is_address(text: &str) -> bool {
+    let is_plain = text.len() <= 254 && text.bytes().all(|byte| byte.is_ascii_graphic());
+    is_plain
+        && text.split_once('@').is_some_and(|(name, place)| {
+            !name.is_empty()
+                && !place.contains('@')
+                && place.split('.').count() > 1
+                && place.split('.').all(|part| !part.is_empty())
+        })
 }
 
 pub fn has_way(db: &rusqlite::Transaction, user: &User, provider: &str) -> Result<bool> {
