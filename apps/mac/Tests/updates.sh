@@ -1,6 +1,6 @@
 #!/bin/bash
 # make test-updates: a changed, foreign or older version is refused, and a good one waits until nobody is busy. By itself and by hand.
-# With the app's own Updates.swift, UpdateCheck.swift and Info.plist, throwaway keys, and a server on this Mac only.
+# With the app's own Updates.swift, UpdateCheck.swift, TestVersions.swift and Info.plist, throwaway keys, and a server on this Mac only.
 # $1: Sparkle, with its bin. $2: a folder to build in.
 set -euo pipefail
 sparkle=$1 work=$2 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,7 +19,7 @@ trap finish EXIT
 framework=$(find "$sparkle" -type d -name Sparkle.framework -path '*macos*' | head -1); [ -n "$framework" ] || framework=$sparkle/Sparkle.framework
 cp "$here/updates.swift" main.swift
 swiftc -swift-version 5 -target "$(uname -m)-apple-macos14" -F "$(dirname "$framework")" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-    -o try "$here/../Sources/Updates.swift" "$here/../Sources/UpdateCheck.swift" main.swift
+    -o try "$here/../Sources/Updates.swift" "$here/../Sources/UpdateCheck.swift" "$here/../Sources/TestVersions.swift" main.swift
 export DYLD_FRAMEWORK_PATH=$(dirname "$framework")
 ours=$(./try keys "$work/ours.key") theirs=$(./try keys "$work/theirs.key")
 unset DYLD_FRAMEWORK_PATH
@@ -315,7 +315,34 @@ if until_true fetched early.xml; then say ok "but a Mac that is first does"; els
 stop
 must='<sparkle:channel>first</sparkle:channel>'; feed 6 Try-6.zip ours.key ours.key; must=; sed -i '' 's/<sparkle:channel>first<.sparkle:channel>//' site/mac.xml
 refuses "a mark that somebody else took off" 'feed is improperly signed'
-rm site/early.xml
+
+# Somebody whom the owner invited. mac.xml has nothing new, and early.xml a version that is marked.
+must='<sparkle:channel>first</sparkle:channel>'; feed 6 Try-6.zip ours.key ours.key; must=; mv site/mac.xml site/early.xml
+feed 5 Try-6.zip ours.key ours.key
+number=0123456789abcdef0123456789abcdef link=com.biskremer.tiptop://test/
+in_list() { echo "{\"testers\": [\"$(printf %s "$1" | shasum -a 256 | cut -d ' ' -f 1)\"]}" >site/testers.json; }
+kept() { [ "$(defaults read $id TestVersions 2>/dev/null)" = "$1" ]; }
+opens() { printf %s "$1" >run/link.new; mv run/link.new run/link; until_true test ! -e run/link; }
+before() { [ "$(grep -oE "GET /(testers.json|${1:-[a-z]*.xml})" server.log | head -1)" = "GET /testers.json" ]; }
+in_list $number; start away often; until_true looks 1
+opens "${link}open"; opens "com.biskremer.tiptop:/apple?code=$number&state=$number"; opens "$link${number}0"; touch run/busy; opens $link$number; rm run/busy; sleep 1
+if ! grep -q ASKED run/log; then say ok "any other link asks nothing, nor does a good one while somebody is connected"; else say no "any other link asks nothing, nor does a good one while somebody is connected"; fi
+opens $link$number; opens ${link}fedcba9876543210fedcba9876543210; : >server.log; until_true looks 2
+if [ "$(grep ASKED run/log)" = "ASKED $number" ] && kept "" && asked_only mac.xml && ! fetched testers.json; then say ok "a good one asks once, and alone it changes nothing"; else say no "a good one asks once, and alone it changes nothing"; fi
+: >server.log; touch run/yes
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ] && kept $number && before early.xml; then say ok "after a yes the list of testers comes first, and then the marked version goes in"; else say no "after a yes the list of testers comes first, and then the marked version goes in"; fi
+if ! grep '^FROM /testers' server.log | grep -vqE '^FROM [^ ]+ Tiptop en Accept Accept-Encoding( Cache-Control)? Connection Host( Pragma)?$'; then say ok "it tells the website no more about this Mac than any other look"; else grep '^FROM' server.log; say no "it tells the website no more about this Mac than any other look"; fi
+stop
+takes_part() { defaults write $id TestVersions $number; [ -z "${1:-}" ] || defaults write $id TestVersionsSeen $number; }
+start manual often; until_true looks 1; echo '{"testers": [' >site/testers.json; again takes_part
+if until_true looks 2 && before && asked_only mac.xml && kept $number; then say ok "nobody becomes a tester by a broken list"; else say no "nobody becomes a tester by a broken list"; fi
+again takes_part seen
+if until_true says "$found dot" && asked_only early.xml && fetched testers.json; then say ok "but somebody who is one stays one"; else say no "but somebody who is one stays one"; fi
+: >server.log; echo '{"testers": []}' >site/testers.json
+if until_true looks 2 && kept "" && until_true says upToDate; then say ok "removed: the number is forgotten, and the usual list counts again"; else say no "removed: the number is forgotten, and the usual list counts again"; fi
+in_list $number; again takes_part
+if until_true says "$found dot" && touch run/stop && until_true kept "" && until_true says upToDate; then say ok "and so it is after Stop"; else say no "and so it is after Stop"; fi
+stop; rm site/testers.json site/early.xml
 
 cp site/Try-6.zip good.zip
 feed 6 Try-6.zip ours.key ours.key

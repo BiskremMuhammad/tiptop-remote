@@ -9,6 +9,10 @@ struct UpdateRows: View {
             UpdateRow(updates: updates)
             Line()
             SwitchRow("Update automatically", "When nobody uses this Mac", Binding { updates.isAutomatic } set: { updates.isAutomatic = $0 })
+            if updates.isTester {
+                Line()
+                Row("You get test versions") { Button("Stop", action: updates.stopTesting).buttonStyle(LinkButton(inRow: true)) }
+            }
         } else { VersionRow() }
     }
 }

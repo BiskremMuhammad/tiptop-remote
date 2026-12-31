@@ -41,6 +41,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.utilities
+        # The link in the mail to a tester, and nothing else: `TestVersions.swift`. A debug copy has its own, so that it never takes the real app's.
+        CFBundleURLTypes: [{ CFBundleTypeRole: Viewer, CFBundleURLName: "$(PRODUCT_BUNDLE_IDENTIFIER)", CFBundleURLSchemes: ["$(PRODUCT_BUNDLE_IDENTIFIER)"] }]
         NSLocalNetworkUsageDescription: Tiptop Remote finds and connects to your other devices on this network.
         NSBonjourServices: [_tiptop._tcp]
         # Filled in by Config/App.xcconfig. Empty means the account part of the app stays hidden.

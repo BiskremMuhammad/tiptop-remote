@@ -68,11 +68,24 @@ private struct MainWindow: View {
                     .font(.system(size: 13)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).frame(maxWidth: 460).padding(16)
                     .frame(maxWidth: .infinity).background(Theme.base)
             }
-        }.onAppear { model.showWindow = { openWindow(id: "main"); NSApp.activate() } }
+        }.onAppear {
+            model.showWindow = { openWindow(id: "main"); NSApp.activate() }
+            updates?.showWindow = model.showWindow
+        }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    // Not SwiftUI's way: that one opens the window for every link, and hands over an address that was already read and tidied up.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(open(_:reply:)), forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+    /// Only the invitation to get test versions. While another question is open, it is ignored like every other link.
+    @MainActor @objc private func open(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let link = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { return }
+        Updates.current?.open(link)
+    }
+
     // Closing the window must not cut off a device that is connected to this Mac.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

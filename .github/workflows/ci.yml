@@ -72,7 +72,7 @@ jobs:
       - run: .github/once.sh clean apple
       - run: brew install xcodegen
       - run: rustup toolchain install --no-self-update
-      - run: make chip-guard test-looks
+      - run: make chip-guard test-looks test-testers
       - name: Build the tests, the account server and the Rust programs that the tests talk to
         run: |
           cargo build --locked -p tiptop-server --bins --example apple

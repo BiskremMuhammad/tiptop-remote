@@ -17,11 +17,13 @@ struct Demo {
     /// Where the demo saves files.
     nonisolated static let folder: URL? = ProcessInfo.processInfo.environment["TIPTOP_DEMO"].map { _ in .temporaryDirectory.appending(path: "tiptop-demo-files") }
     /// TIPTOP_UPDATE shows a state of the updates, without any: found, ready, waiting, offline … It says 0.27.105.
+    /// With TIPTOP_TESTER=in this Mac gets test versions, and with =asked a link asks for that.
     static func updates(_ isBusy: @escaping () -> Bool) -> Updates? {
         let new = "0.27.105", states: [String: Updates.State] = ["quiet": .quiet, "checking": .checking, "fine": .upToDate, "found": .found(new), "loading": .downloading(new, percent: 40), "preparing": .preparing(new),
                                                                  "ready": .ready(new), "waiting": .ready(new), "old": .tooOld(new), "offline": .offline, "failed": .failed, "unsafe": .unsafe, "misplaced": .misplaced]
         guard let asked = ProcessInfo.processInfo.environment["TIPTOP_UPDATE"], let state = states[asked] else { return nil }
-        return Updates(showing: state, isWaiting: asked == "waiting", isBusy: isBusy)
+        let tester = ProcessInfo.processInfo.environment["TIPTOP_TESTER"]
+        return Updates(showing: state, isWaiting: asked == "waiting", isTester: tester == "in", asked: tester == "asked" ? String(repeating: "0", count: 32) : nil, isBusy: isBusy)
     }
     static func ifAsked() throws -> Demo? { try mode == nil ? nil : Demo() }
 
