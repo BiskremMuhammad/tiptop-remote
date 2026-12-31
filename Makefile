@@ -6,7 +6,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: testflight testflight-upload test-store-check sparkle test-updates update-key feed licences chip-guard test-looks test-testers test-opening speed profile test-keychain release demo test trial phone android-trial android-values android-release android-sign android-sign-bundle mac ios android run install package version server test-accounts suites-ran
+.PHONY: testflight testflight-upload test-store-check sparkle test-updates update-key feed licences chip-guard test-looks test-testers test-closing test-opening speed profile test-keychain release demo test trial phone android-trial android-values android-release android-sign android-sign-bundle mac ios android run install package version server test-accounts suites-ran
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -42,10 +42,14 @@ speed:
 
 # Every device picture stands on the same line on a phone. Uses the app's own code, without a simulator.
 # GitHub runs this one, and with it the test of the testers' link.
-test-looks: test-testers
+test-looks: test-testers test-closing
 	mkdir -p $(CACHE)/looks && ln -sfn $(CURDIR)/apps/mac/Resources/Devices $(CACHE)/looks/Devices
 	swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos14 -o $(CACHE)/looks/looks apps/apple/DeviceLook.swift apps/apple/DeviceShape.swift apps/apple/Theme.swift apps/mac/Tests/looks.swift
 	$(CACHE)/looks/looks
+
+# Closing the window closes the open computer, and opening it again asks. The app's own window with the demo's computers, never on the screen.
+test-closing: sparkle
+	apps/mac/Tests/closing.sh $(SPARKLE) $(CACHE)/closing
 
 # The link that a tester gets by mail, and the list on the website that says whose counts.
 test-testers:
