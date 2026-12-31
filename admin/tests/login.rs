@@ -324,3 +324,60 @@ async fn a_newer_file_is_left_alone() {
     site.sql("PRAGMA user_version = 99");
     assert!(tiptop_admin::Store::open(&site.file).is_err());
 }
+
+/// Everything in the file but the invitations.
+fn all(file: &std::path::Path) -> Vec<String> {
+    let db = rusqlite::Connection::open(file).unwrap();
+    let mut rows = vec![];
+    for table in [
+        "users",
+        "ways",
+        "claimed",
+        "sessions",
+        "passkeys",
+        "authenticators",
+        "recovery",
+        "log",
+    ] {
+        let mut find = db
+            .prepare(&format!("SELECT * FROM {table} ORDER BY 1, 2"))
+            .or_else(|_| db.prepare(&format!("SELECT * FROM {table}")))
+            .unwrap();
+        let width = find.column_count();
+        let mut found = find.query([]).unwrap();
+        while let Some(row) = found.next().unwrap() {
+            let row: Vec<rusqlite::types::Value> =
+                (0..width).map(|at| row.get(at).unwrap()).collect();
+            rows.push(format!("{table} {row:?}"));
+        }
+    }
+    rows
+}
+
+#[tokio::test]
+async fn a_file_from_before_invitations_goes_on_and_back() {
+    let site = Site::new().await;
+    let (mut sam, mut eve) = (site.browser(), site.browser());
+    let (key, _) = sam.join("1", FIRST).await;
+    eve.join("2", SECOND).await;
+    // As the first version made it.
+    site.sql("DROP TABLE invitations");
+    let before = all(&site.file);
+    assert!(before.len() > 25, "{}", before.len());
+    let new = Site::with(|config| {
+        tiptop_admin::Store::backup(&site.file, &config.database).unwrap();
+    })
+    .await;
+    assert_eq!(all(&new.file), before);
+    // The program from before looks at this number, and refuses a higher one than its own.
+    assert_eq!(new.ask::<i64>("PRAGMA user_version"), 1);
+    assert_eq!(new.ask::<i64>("SELECT count(*) FROM invitations"), 0);
+    let mut later = new.browser();
+    let (_, question) = later.post("/api/signin/ask", json!({})).await;
+    assert_eq!(later.post("/api/signin", key.sign(&question)).await.0, 200);
+    assert_eq!(later.me().await["recoveryLeft"], 10);
+    // Opened once more, nothing happens.
+    let now = all(&new.file);
+    tiptop_admin::Store::open(&new.file).unwrap();
+    assert_eq!(all(&new.file), now);
+}

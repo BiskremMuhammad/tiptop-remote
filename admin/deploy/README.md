@@ -38,4 +38,6 @@ Only when that person is ready to sign in, because until they have a new passkey
 
 ## When an update changed the data
 
-As in `server/deploy/README.md`: the change goes out alone, is tried on a copy of the real data first, and going back needs the old program and the old data together: `tiptop-admin-restore before-update tiptop-admin:previous`.
+A new table that the program from before can simply overlook (`BESIDES` in `src/store.rs`) needs nothing here: the program goes back, the data stays.
+
+Any other change is as in `server/deploy/README.md`: it goes out alone, is tried on a copy of the real data first, and going back needs the old program and the old data together: `tiptop-admin-restore before-update tiptop-admin:previous`.
