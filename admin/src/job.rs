@@ -106,6 +106,12 @@ pub struct Held {
     pub zip: String,
     pub list: String,
     pub time: i64,
+    /// How many of the files that decide how releases are made are different from everybody's version, and the first ones of them. Only to be read before the press:
+    /// the yes is for the version. An older signer doesn't say it, because it asked the owner about each of them.
+    #[serde(default)]
+    pub changed: u32,
+    #[serde(default)]
+    pub changes: Vec<String>,
 }
 
 /// What the job did last, and what it was told to hold.

@@ -84,7 +84,14 @@ function releaseNow(me, id, now) {
   const one = el('button', { type: 'button', class: 'main', disabled: Boolean(pressed.asks) }, state === 'failed' ? 'Try again' : 'Release to everybody')
   one.onclick = () => pressRelease(id, version)
   const note = said || state === 'failed' && { words: 'It didn’t go out.' + mail, isBad: true }
-  return [one, note && line(note), !mine.asks && quietly('Hold…', () => askHold(id, version))].filter(Boolean)
+  return [changesIn(it), one, note && line(note), !mine.asks && quietly('Hold…', () => askHold(id, version))].filter(Boolean)
+}
+/** The files that decide how releases are made, as far as they are different from everybody's version. The owner can read them before the press. */
+function changesIn({ changed, changes }) {
+  if (!changed) return null
+  const more = changed - changes.length
+  return el('details', { class: 'how' }, el('summary', {}, changed === 1 ? 'How releases are made changed in 1 file' : `How releases are made changed in ${changed} files`),
+    el('ul', {}, ...changes.map(one => el('li', {}, one)), more > 0 && el('li', {}, `and ${more} more`)))
 }
 /** One press, one finger. $version is what the page showed: if another one waits by now, the server says no. */
 async function pressRelease(id, version) {
