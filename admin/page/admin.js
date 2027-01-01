@@ -212,8 +212,9 @@ function known(id) {
       hasNewest: isNewest(has), isOut: isNewest(everybody), canRelease: Boolean(testers && everybody && testers.build > everybody.build) }
   }
   if (id === 'windows') {
-    const { version, everybody: out } = releases.windows || {}
-    return { testers: version?.name, testersNone: 'None yet', testersNote: version ? built(version) : 'No test version for Windows', all: out?.name, allNote: out ? built(out) : '' }
+    // There may be no version yet, for nobody. That is known only when the server could look.
+    const { state, version, everybody: out } = releases.windows || {}
+    return { testers: version?.name, testersNone: 'None yet', testersNote: version ? built(version) : 'No test version for Windows', all: out?.name, allNone: ['off', 'unknown', undefined].includes(state) ? undefined : 'None yet', allNote: out ? built(out) : '' }
   }
   const one = stores?.[id]
   return { testers: one && plain(one.version), testersNone: stores ? 'Not known here yet' : 'No answer', testersNote: one ? `${PLATFORMS[id].testers}, build ${one.build}` : stores ? 'None of the last releases went there' : '',
@@ -261,7 +262,7 @@ function stage(at, now, choose) {
     each.onclick = () => choose(one)
     return each
   })), el('div', { class: 'versus num' + (now.crosses === 'held' ? ' held' : '') }, side('Testers', now.testers, now.testersNone || 'No answer', now.testersNote), icon('arrow'),
-    side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote, now.crosses === 'arrives' ? 'arrives' : ''))]
+    side('Everybody', now.all, now.allNone || (IDS[at] === 'mac' ? 'No answer' : 'Not known here yet'), now.allNote, now.crosses === 'arrives' ? 'arrives' : ''))]
 }
 
 const PAGES = { home: 'Home', releases: 'Releases', testers: 'Testers', insights: 'Insights', team: 'Team', server: 'Server', you: 'Your sign-in' }

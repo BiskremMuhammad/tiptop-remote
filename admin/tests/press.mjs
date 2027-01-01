@@ -137,6 +137,13 @@ async function oneClick(browser) {
   await windows.tab.getByRole('button', { name: 'Mac', exact: true }).click()
   must(!await windows.tab.locator('.act .bad').count(), 'what went wrong there doesn’t stand at the Mac')
   await windows.context.close()
+  const first = { ...pc, everybody: null }
+  for (const [windows, all, words, buttons, what] of [[first, 'None yet', 'Hold…', 1, 'the first version for Windows has the button, and nobody has one yet'], [{ ...first, state: 'nothing', version: null, canHold: false }, 'None yet', 'Nothing to release yet.', 0, 'no version for Windows yet'],
+    [{ ...first, state: 'back', canHold: false }, 'None yet', 'Taken back', 0, 'the first one taken back'], [{ state: 'unknown' }, 'Not known here yet', 'We can’t see the versions right now.', 0, 'when nobody knows, it doesn’t say none']]) {
+    const one = await look(browser, { testers: fresh, hub: { state: 'ready', version, windows }, more }, 'releases/windows')
+    must(await one.tab.locator('.act').getByText(words).first().isVisible() && await one.tab.locator('.versus').getByText(all).count() > 0 && await one.tab.getByRole('button', { name: 'Release to everybody' }).count() === buttons && !one.errors.length, what)
+    await one.context.close()
+  }
   const none = await look(browser, { testers: fresh }, 'releases/windows')
   must(await none.tab.getByText('Releasing from here doesn’t work yet.').isVisible() && !/Microsoft|Store/.test(await none.tab.locator('#main').innerText()), 'nothing sends Windows to a store')
   await none.context.close()

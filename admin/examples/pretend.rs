@@ -70,6 +70,7 @@ async fn main() {
         let part = |name: &str| std::env::var(name).unwrap_or_default();
         let release = tiptop_admin::Release::read("1", &part("PRETEND_KEY"), &part("PRETEND_LOCK"));
         config.places.everybody = format!("{github}/mac.xml");
+        config.places.windows = Some(format!("{github}/windows.txt"));
         config.release = release
             .ok()
             .map(|one| tiptop_admin::Release { github, ..one });

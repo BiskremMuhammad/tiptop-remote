@@ -179,7 +179,7 @@ struct Seen {
     held: Option<Held>,
     released: Released,
     runs: Vec<Run>,
-    /// The build that everybody gets, and its name.
+    /// The build that everybody gets, and its name. 0 and none: nobody gets anything yet.
     out: u32,
     everybody: Option<board::Version>,
 }
@@ -312,8 +312,7 @@ async fn look(app: &App, of: Platform, is_fresh: bool) -> Result<(Now, Option<He
                 }
                 Ok(all)
             })?;
-            let out = everybody.build;
-            let everybody = Some(everybody);
+            let out = everybody.as_ref().map_or(0, |one| one.build);
             Ok(Seen {
                 held,
                 released,
