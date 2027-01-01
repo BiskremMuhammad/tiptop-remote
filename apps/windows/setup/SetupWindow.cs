@@ -33,7 +33,7 @@ sealed class SetupWindow : Window
     readonly FrameworkElement pc;
     readonly StackPanel words = new();
     readonly Button close;
-    readonly Task<BitmapSource[]> turning = Task.Run(() => Enumerable.Range(0, 16).Select(one => Look.Picture($"turn-{one:00}")).ToArray());
+    readonly Task<BitmapSource[]> turning;
     Page page;
     ProgressBar? bar;
     /// What the installer said last, from 0 to 1.
@@ -53,7 +53,9 @@ sealed class SetupWindow : Window
         // Windows draws the corners, the edge and the shadow, and all the rest is ours.
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 32, GlassFrameThickness = new Thickness(0, 0, 0, 1), ResizeBorderThickness = default, CornerRadius = default, UseAeroCaptionButtons = false });
 
-        (asleep.Source, awake.Source) = (Look.Picture("asleep"), Look.Picture("turn-00"));
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        turning = Task.Run(() => Enumerable.Range(0, 16).Select(one => Look.Picture($"turn-{one:00}", scale)).ToArray());
+        (asleep.Source, awake.Source) = (Look.Picture("asleep", scale), Look.Picture("turn-00", scale));
         foreach (var one in new[] { asleep, awake }) RenderOptions.SetBitmapScalingMode(one, BitmapScalingMode.HighQuality);
         var stage = new Canvas { Width = 440, Height = 352 };
         // As soft as in the app: a blur of 26, which WPF counts three times as wide.

@@ -43,12 +43,17 @@ sealed class Look
         catch (Exception error) when (error is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return otherwise; }
     }
 
-    /// May run on any thread.
-    public static BitmapSource Picture(string name)
+    /// May run on any thread. In the size that this screen needs, where `scale` is 1 for 100 %. Otherwise Windows makes it smaller again for every
+    /// single frame, and a PC without a quick graphics card misses most of the movement.
+    public static BitmapSource Picture(string name, double scale)
     {
         using var file = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)!;
         var picture = BitmapFrame.Create(file, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-        picture.Freeze();
-        return picture;
+        // The pictures are made for 200 %.
+        BitmapSource ready = new FormatConvertedBitmap(picture, PixelFormats.Pbgra32, null, 0);
+        if (scale < 2) ready = new TransformedBitmap(ready, new ScaleTransform(scale / 2, scale / 2));
+        ready = new CachedBitmap(ready, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        ready.Freeze();
+        return ready;
     }
 }
