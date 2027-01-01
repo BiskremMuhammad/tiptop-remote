@@ -277,7 +277,7 @@ code{font:500 15px/1.6 ui-monospace,Menlo,monospace;user-select:all;overflow-wra
 .act .said{font-size:13px;min-height:18px;margin-top:12px;color:var(--soft)}.act .said.bad{color:var(--accent)}
 /* Hold: there, but quiet */
 .act .quietly{color:var(--soft)}
-.act .soft{margin-top:4px}
+.act .soft{margin-top:4px}.act .rarely:not(:first-child){margin-top:20px}
 .spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--soft);animation:turn 1s linear infinite;flex:none}@keyframes turn{to{transform:rotate(1turn)}}
 /* The version goes over to everybody */
 .arrives strong{animation:arrive .6s cubic-bezier(.3,.9,.3,1)}@keyframes arrive{from{transform:translateX(-120px);opacity:0}}[dir=rtl] .arrives strong{animation-name:come}

@@ -66,7 +66,9 @@ impl Default for Places {
             run: format!("{github}/tiptop-remote/actions/runs"),
             commit: format!("{github}/tiptop-remote/commits?per_page=1&sha="),
             text: format!("https://raw.githubusercontent.com/{REPO}"),
-            signer: format!("{github}/tiptop-updates/issues/1"),
+            signer: format!(
+                "{github}/tiptop-updates/issues?creator=tiptop-signer-biskremer%5Bbot%5D&state=all&sort=updated&per_page=20"
+            ),
             ships: format!(
                 "{github}/tiptop-remote/actions/workflows/release.yml/runs?branch=main&event=push&status=completed&per_page=10"
             ),
@@ -154,6 +156,8 @@ struct Run {
 struct Signer {
     time: String,
     stopped: bool,
+    /// The newest build that it asked the owner about. It waits as long as no build as new as that is out.
+    asked: Option<Version>,
 }
 
 #[derive(Clone, Serialize)]
@@ -567,12 +571,14 @@ pub fn last_page(link: &str) -> Option<u32> {
     number[..end].parse().ok()
 }
 
-/// The signer's sign of life. Which stop it is stays with the signer: the page needs only whether there is one.
+/// The signer's sign of life, and what it asked last. Which stop it is stays with the signer: the page needs only whether there is one.
+/// All of it stands in the signer's own issues, and anybody else's count for nothing.
 fn signer(text: &str) -> Option<Signer> {
     #[derive(Deserialize)]
     struct Issue {
         user: Writer,
-        body: String,
+        title: String,
+        body: Option<String>,
     }
     #[derive(Deserialize)]
     struct Writer {
@@ -584,11 +590,30 @@ fn signer(text: &str) -> Option<Signer> {
         stops: Vec<String>,
         lifted: Vec<String>,
     }
-    let issue: Issue = serde_json::from_str(text).ok()?;
-    let life: Life = serde_json::from_str(&issue.body).ok()?;
-    (issue.user.login == SIGNER).then(|| Signer {
+    let mut issues: Vec<Issue> = serde_json::from_str(text).ok()?;
+    issues.retain(|one| one.user.login == SIGNER);
+    let life = issues
+        .iter()
+        .find(|one| one.title == "The signer is awake")?;
+    let life: Life = serde_json::from_str(life.body.as_deref()?).ok()?;
+    let asked = issues.iter().filter_map(|one| asked(&one.title));
+    Some(Signer {
         time: short(&life.time, 30),
         stopped: life.stops.iter().any(|stop| !life.lifted.contains(stop)),
+        asked: asked.max_by_key(|one| one.build),
+    })
+}
+
+/// "May 1.27.105 (1800) be signed?": that build changes how releases are made, and only the owner's yes on the Mac lets it on.
+fn asked(title: &str) -> Option<Version> {
+    let (text, build) = title
+        .strip_prefix("May ")?
+        .strip_suffix(") be signed?")?
+        .split_once(" (")?;
+    Some(Version {
+        name: name(text)?,
+        build: build.parse().ok()?,
+        made: None,
     })
 }
 
@@ -706,11 +731,24 @@ mod tests {
             let body = format!(
                 r#"{{"time":"2026-12-31T13:00:19Z","stops":[{stops}],"lifted":[{lifted}]}}"#
             );
-            signer(&json!({ "user": { "login": who }, "body": body }).to_string())
-                .map(|one| one.stopped)
+            let life =
+                json!({ "user": { "login": who }, "title": "The signer is awake", "body": body });
+            signer(&json!([life]).to_string()).map(|one| one.stopped)
         };
         assert_eq!(says(SIGNER, r#""a#1""#, ""), Some(true));
         assert_eq!(says(SIGNER, r#""a#1""#, r#""a#1""#), Some(false));
         assert_eq!(says("somebody", "", ""), None);
+
+        let one = |who: &str, title: &str| json!({ "user": { "login": who }, "title": title, "body": r#"{"time":"","stops":[],"lifted":[]}"# });
+        let list = json!([
+            one("somebody", "May 9.9.9 (9999) be signed?"),
+            one(SIGNER, "May 1.27.101 (1700) be signed?"),
+            one(SIGNER, "May 1.27.105 (1800) be signed?"),
+            one(SIGNER, "May everybody have 1.27.106 (1900)?"),
+            one(SIGNER, "May <b> (2000) be signed?"),
+            one(SIGNER, "The signer is awake"),
+        ]);
+        let asked = signer(&list.to_string()).unwrap().asked.unwrap();
+        assert_eq!((&*asked.name, asked.build), ("1.27.105", 1800));
     }
 }

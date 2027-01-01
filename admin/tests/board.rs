@@ -35,7 +35,7 @@ async fn world() -> (Places, Arc<AtomicU32>, Arc<AtomicU32>) {
     let asked = released.clone();
     let ours = "BiskremMuhammad/tiptop-remote";
     let runs = json!({ "workflow_runs": [run(1, "CI", ours), run(2, "CI", "stranger/tiptop-remote"), run(3, "Look from outside", ours), run(4, "Release", ours)] }).to_string();
-    let signer = json!({ "user": { "login": "tiptop-signer-biskremer[bot]" }, "body": json!({ "time": "2026-12-31T12:00:00Z", "stops": ["secret#1"], "lifted": [] }).to_string() }).to_string();
+    let signer = json!([{ "user": { "login": "tiptop-signer-biskremer[bot]" }, "title": "The signer is awake", "body": json!({ "time": "2026-12-31T12:00:00Z", "stops": ["secret#1"], "lifted": [] }).to_string() }]).to_string();
     let releases = json!({ "workflow_runs": [run(5, "Release", "stranger/tiptop-remote"), run(4, "Release", ours)] }).to_string();
     let jobs = json!({ "jobs": [{ "name": "proof", "conclusion": "success" }, { "name": "testflight", "conclusion": "success", "runner_name": "secret" },
         { "name": "google-play", "conclusion": "failure" }] });
@@ -132,7 +132,7 @@ async fn who_is_signed_in_sees_only_what_is_on_the_list() {
                 "start": "2026-12-31T12:00:00Z", "end": "2026-12-31T12:09:00Z" },
                 { "id": 4, "kind": "Release", "title": "A <b>title</b>", "merged": true, "status": "completed", "result": "success",
                 "start": "2026-12-31T12:00:00Z", "end": "2026-12-31T12:09:00Z" }],
-            "signer": { "time": "2026-12-31T12:00:00Z", "stopped": true }, "server": { "works": true, "build": "abc1", "ms": 0 }, "website": false })
+            "signer": { "time": "2026-12-31T12:00:00Z", "stopped": true, "asked": null }, "server": { "works": true, "build": "abc1", "ms": 0 }, "website": false })
     );
     // Asking again soon doesn't ask GitHub again.
     for _ in 0..5 {
