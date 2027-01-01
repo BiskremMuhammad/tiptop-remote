@@ -26,6 +26,10 @@ async fn add(browser: &mut Browser, key: &Key) -> (u16, Value, Option<Key>) {
     if status != 200 {
         return (status, question, None);
     }
+    assert_eq!(
+        question["publicKey"]["pubKeyCredParams"],
+        json!([{ "type": "public-key", "alg": -7 }])
+    );
     let (new, made) = Key::make(&question);
     let (status, answer) = browser
         .post("/api/releasekey", json!({ "name": "", "passkey": made }))

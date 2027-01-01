@@ -1,4 +1,4 @@
-// Presses "Release…" and the Mac's row on Home, on the real page in Chromium and WebKit, and sees the signer's window come up.
+// Presses "Release to everybody" and sees what the page then says and sends. Until the setup ran: presses "Release…" and the Mac's row on Home, on the real page in Chromium and WebKit, and sees the signer's window come up.
 // node tests/press.mjs <folder with playwright-core> [folder of the page]. The signer here is a pretend one: nothing reaches the real one.
 // CHROMIUM and WEBKIT name another browser than the one that belongs to this Playwright.
 import { createRequire } from 'node:module'
@@ -20,7 +20,7 @@ function must(is, what) {
   if (!is) throw new Error('Not so: ' + what)
   console.log('  ' + what)
 }
-async function look(browser, { platform = 'MacIntel', role = 'super', testers }, path) {
+async function look(browser, { platform = 'MacIntel', role = 'super', testers, hub = { state: 'off' }, more = {} }, path) {
   const context = await browser.newContext(), errors = [], asked = []
   await context.addInitScript(name => Object.defineProperty(navigator, 'platform', { get: () => name }), platform)
   await context.route('**/*', route => {
@@ -31,7 +31,14 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers },
       asked.push([url.href, referer || '', origin || '', cookie || ''])
       return route.fulfill({ contentType: 'text/html', body: 'pretend signer' })
     }
-    if (url.pathname === '/api/me') return route.fulfill({ json: { ...me, role } })
+    if (url.pathname === '/api/me') return route.fulfill({ json: { ...me, role, ...more } })
+    if (url.pathname.startsWith('/api/release')) {
+      const body = route.request().postDataJSON()
+      if (body) (hub.got ??= []).push([url.pathname, body])
+      if (url.pathname === '/api/release/ask') return hub.no ? route.fulfill({ status: 409, json: { error: hub.no } }) : route.fulfill({ json: { publicKey: { challenge: 'eHk', rpId: 'admin.example.com', allowCredentials: [{ type: 'public-key', id: 'AQID' }], userVerification: 'required' } } })
+      if (body) hub.state = 'going'
+      return route.fulfill({ json: { state: hub.state, version: hub.version } })
+    }
     if (url.pathname === '/api/board') return route.fulfill({ json: { ...board, testers } })
     const file = page + (url.pathname.slice(1) || 'index.html')
     if (!existsSync(file)) return route.fulfill({ status: 404 })
@@ -57,10 +64,61 @@ async function opens({ context, tab, errors, asked }, what, press) {
   await context.close()
 }
 
+/** A passkey in the page itself: $no is the person who presses Cancel. */
+const finger = tab => tab.evaluate(() => {
+  const some = text => new TextEncoder().encode(text).buffer
+  CredentialsContainer.prototype.get = async ({ publicKey }) => {
+    window.asked = [publicKey.rpId, publicKey.userVerification, new TextDecoder().decode(publicKey.challenge), publicKey.allowCredentials.length]
+    if (window.no) throw new DOMException('', 'NotAllowedError')
+    return { id: 'AQID', rawId: new Uint8Array([1, 2, 3]).buffer, type: 'public-key', response: { authenticatorData: some('a'), clientDataJSON: some('c'), signature: some('s'), userHandle: null } }
+  }
+})
+const version = { id: 'x1', name: '1.2.4', build: 2 }, more = { releaseKey: { name: 'Mac', key: 'AAAA', made: Date.now() } }
+async function oneClick(browser) {
+  const hub = { state: 'ready', version }, it = await look(browser, { testers: fresh, hub, more, platform: 'iPhone' }, 'releases/mac')
+  const { tab, errors, context } = it, press = tab.getByRole('button', { name: 'Release to everybody' })
+  await finger(tab)
+  await tab.evaluate(() => { window.no = true })
+  await press.click()
+  await tab.getByText('Not released. It wasn’t confirmed.').waitFor()
+  must(JSON.stringify(hub.got) === JSON.stringify([['/api/release/ask', { id: 'x1' }]]), 'without the finger nothing is sent')
+  must(await press.evaluate(one => one === document.activeElement), 'the keyboard is at the button again')
+  hub.no = 'another'
+  await press.click()
+  await tab.getByText('Another version waits now').waitFor()
+  delete hub.no
+  await tab.evaluate(() => { window.no = false })
+  await press.click()
+  await tab.getByText('Going out').waitFor()
+  must(JSON.stringify(await tab.evaluate(() => window.asked)) === JSON.stringify(['admin.example.com', 'required', 'xy', 1]), 'the passkey gets exactly the server’s question')
+  must(hub.got.at(-1)[0] === '/api/release' && hub.got.at(-1)[1].response.signature === 'cw' && !await press.count(), 'one finger, and it goes out')
+  hub.state = 'out'
+  await tab.getByText('Out for everybody').waitFor()
+  must(await tab.locator('.versus > div').last().getByText('1.2.4').isVisible(), 'everybody has the new one')
+  must(!it.asked.length && context.pages().length === 1, 'no window, nothing at localhost')
+  must(!errors.length, 'no errors ' + errors)
+  await context.close()
+
+  for (const [about, words, what] of [[{ hub: { state: 'failed', version }, more }, 'It didn’t go out. Nobody got 1.2.4.', 'a failure says so'], [{ hub: { state: 'ready', version }, more, role: 'admin' }, 'Only super admins release.', 'an admin has no button'],
+    [{ hub: { state: 'ready', version } }, 'You need a passkey for releasing first.', 'without the second passkey it says what is missing'], [{ hub: { state: 'nothing' }, more }, '1.2.4 isn’t ready to go out yet.', 'nothing waits, no button']]) {
+    const one = await look(browser, { testers: fresh, ...about }, 'releases/mac')
+    must(await one.tab.getByText(words).isVisible() && !await one.tab.getByRole('button', { name: /^Release/ }).count() && !one.errors.length, what)
+    await one.context.close()
+  }
+  const you = await look(browser, { testers: fresh }, 'releases/mac')
+  for (const [to, count] of [['you', 0], ['you/release', 1]]) {
+    await you.tab.goto('https://admin.example.com/#/' + to)
+    await you.tab.getByText('What happened').waitFor()
+    must(await you.tab.getByRole('button', { name: 'Make one' }).count() === count, count ? 'the setup’s address offers the second passkey' : 'nobody else is asked to make one')
+  }
+  await you.context.close()
+}
+
 for (const kind of [chromium, webkit]) {
   console.log(kind.name())
   const browser = await kind.launch({ executablePath: process.env[kind.name().toUpperCase()] })
   try {
+    await oneClick(browser)
     const release = await look(browser, { testers: fresh }, 'releases/mac')
     await release.tab.getByRole('button', { name: 'Release…' }).click()
     must(!release.asked.length, 'the first press only asks')

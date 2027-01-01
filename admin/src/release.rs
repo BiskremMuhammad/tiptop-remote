@@ -44,6 +44,9 @@ pub fn new_key(app: &App, db: &Transaction, user: &User, cookie: Hash) -> Result
         wishes.resident_key = Some(webauthn_rs_proto::ResidentKeyRequirement::Required);
         wishes.require_resident_key = true;
     }
+    // ES256, which is P-256. The library would offer others first, and a browser takes the first that it can.
+    let wishes = &mut question.public_key.pub_key_cred_params;
+    wishes.retain(|one| one.alg == COSEAlgorithm::ES256 as i64);
     app.asked.put(cookie, Asked::NewReleaseKey(state));
     serde_json::to_value(question).map_err(|_| Fail::BROKEN)
 }

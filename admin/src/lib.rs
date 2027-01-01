@@ -158,6 +158,13 @@ pub fn router(mut config: Config) -> Result<Router, String> {
             ),
         )
         .route(
+            "/release.js",
+            file(
+                "text/javascript; charset=utf-8",
+                include_bytes!("../page/release.js"),
+            ),
+        )
+        .route(
             "/insights.js",
             file(
                 "text/javascript; charset=utf-8",

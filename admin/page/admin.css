@@ -271,3 +271,11 @@ code{font:500 15px/1.6 ui-monospace,Menlo,monospace;user-select:all;overflow-wra
   dialog{padding:24px;margin-bottom:16px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation-duration:.01s!important;transition-duration:.01s!important}}
+
+/* Releasing */
+.act{min-height:112px}
+.act .state{display:flex;align-items:center;gap:12px;font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.25}
+.act .said{min-height:18px;margin:4px 0 0;font-size:13px}.act .said.calm{color:var(--soft)}
+.spin{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--soft);animation:turn 1s linear infinite}@keyframes turn{to{transform:rotate(1turn)}}
+.ask code{overflow-wrap:anywhere;user-select:all}
+@media(prefers-reduced-motion:reduce){.spin{animation-duration:4s}}

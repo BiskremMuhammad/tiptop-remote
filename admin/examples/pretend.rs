@@ -65,6 +65,15 @@ async fn main() {
         ..Provider::google("pretend".into())
     }];
     config.places.list = format!("{there}/list");
+    // A pretend GitHub with its two keys, if whoever starts this has one.
+    if let Ok(github) = std::env::var("PRETEND_GITHUB") {
+        let part = |name: &str| std::env::var(name).unwrap_or_default();
+        let release = tiptop_admin::Release::read("1", &part("PRETEND_KEY"), &part("PRETEND_LOCK"));
+        config.places.everybody = format!("{github}/mac.xml");
+        config.release = release
+            .ok()
+            .map(|one| tiptop_admin::Release { github, ..one });
+    }
     config.list_lives = std::time::Duration::ZERO;
     // Only to be seen: its button leads to the real Apple, which doesn't know us.
     config.providers.push(Provider::apple("pretend".into()));
