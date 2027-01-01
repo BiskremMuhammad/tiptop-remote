@@ -395,6 +395,31 @@ private final class HeldStream: ByteStream, @unchecked Sendable {
         v.close()
     }
 
+    /// Behind a phone's lock: what is on its way arrives, the next one waits, and nothing is fetched.
+    @Test func whileHeldNothingNewBegins() async throws {
+        let (v, h) = try await pair(slow: 2_000_000)
+        let viewer = try End(v, isHost: false).listen(), host = try End(h, isHost: true).listen()
+        let folder = try temporaryFolder(), first = folder.appending(path: "first.bin"), second = folder.appending(path: "second.bin")
+        try noise(2_000_000).write(to: first)
+        try noise(1000).write(to: second)
+        host.files.copied([second])
+        try await until { viewer.copied == 1 }
+        viewer.files.send([first])
+        try await until { host.last?.state == .moving }
+        v.isShut = true
+        viewer.files.hold(true)
+        viewer.files.send([second])
+        viewer.fetch()
+        try await until { host.saved == ["first.bin"] }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(host.saved == ["first.bin"] && viewer.saved.isEmpty)
+        v.isShut = false
+        viewer.files.hold(false)
+        try await until { host.saved == ["first.bin", "second.bin"] }
+        #expect(viewer.saved.isEmpty, "What was asked for behind the lock isn't fetched later")
+        v.close()
+    }
+
     /// The phone lends files and deletes copies, so it must hear when they aren't needed any more, once and always.
     @Test func theLenderIsAlwaysTold() async throws {
         let (v, h) = try await pair()

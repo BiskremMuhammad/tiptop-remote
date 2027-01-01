@@ -23,11 +23,13 @@ final class RemoteScreenView: UIView {
     private var buttons = ButtonGate()
     /// By a question of this device. Then the keys are for that.
     var isAsked = false { didSet { if isAsked != oldValue { look() } } }
+    /// The app was left, and its lock isn't open yet.
+    var isBehindLock = false { didSet { if isBehindLock != oldValue { if isBehindLock { lookedAway() }; look() } } }
     private var cover = KeyGate.Cover.none
     /// While something lies over the picture, nothing stays down on the other computer and nothing new goes there.
     private func look() {
         let was = cover
-        cover = isAsked ? .asks : controls.cover
+        cover = isAsked || isBehindLock ? .asks : controls.cover
         keys.isCovered = cover != .none
         showArrow()
         if was == .none, cover != .none {
@@ -35,9 +37,9 @@ final class RemoteScreenView: UIView {
             gesture = .closed
             pad.forget()
         }
-        if cover != .none { shortcuts.covered(byQuestion: isAsked) }
+        if cover != .none { shortcuts.covered(byQuestion: isAsked || isBehindLock) }
         if !controls.isListing { shortcuts.listClosed() }
-        if isAsked { typing.resignFirstResponder(); resignFirstResponder() } else if !controls.isOnlyListing { takeKeys() }
+        if isAsked || isBehindLock { typing.resignFirstResponder(); resignFirstResponder() } else if !controls.isOnlyListing { takeKeys() }
     }
     private var clipboard: ClipboardSync?
     private var viewport = Viewport()
@@ -113,6 +115,9 @@ final class RemoteScreenView: UIView {
         viewport.setRoom(full: viewport.full, free: viewport.free, focus: focus)
         place()
     }
+
+    /// Takes what was last shown off the glass.
+    func clear() { for case let shown as AVSampleBufferDisplayLayer in layer.sublayers ?? [] { shown.sampleBufferRenderer.flush(removingDisplayedImage: true) } }
 
     /// Pictures of another display come. `seen`: as soon as one sees them. Until then all stays as it is.
     func change(to size: CGSize, seen: @escaping () -> Void) -> AVSampleBufferVideoRenderer {
@@ -538,13 +543,13 @@ final class RemoteScreenView: UIView {
 
     // MARK: Keys
 
-    override var canBecomeFirstResponder: Bool { !isAsked }
+    override var canBecomeFirstResponder: Bool { !isAsked && !isBehindLock }
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { takeKeys() }
     }
     private func takeKeys() {
-        guard !isAsked, window != nil else { return }
+        guard !isAsked, !isBehindLock, window != nil else { return }
         if wantsTyping, cover == .none { typing.becomeFirstResponder() } else { becomeFirstResponder() }
     }
 
@@ -559,7 +564,7 @@ final class RemoteScreenView: UIView {
     /// `flags`: as the system has them with a key. They don't tell left from right.
     private func now(_ flags: UIKeyModifierFlags?) -> OwnKey.Now {
         .init(own: ShortcutKey.now.usage, isAlone: !isLeftDown && (flags ?? []).isDisjoint(with: [.shift, .control, .command]), isHeld: flags?.contains(.alternate) == false ? false : nil,
-              cover: isAsked ? .question : cover == .none ? .none : .ours)
+              cover: isAsked || isBehindLock ? .question : cover == .none ? .none : .ours)
     }
     /// The shortcuts come first: with their key held, nothing else may hear of our letters.
     private func isOurs(_ key: UIKey) -> Bool {

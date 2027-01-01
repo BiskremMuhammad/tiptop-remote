@@ -28,6 +28,7 @@ final class RemoteSession {
     @ObservationIgnored private var patience = Patience()
     @ObservationIgnored private var slowness = Slowness()
     @ObservationIgnored private let whole = WholePicture()
+    @ObservationIgnored private let glass = Glass()
 
     init(channel: SecureChannel, name: String) {
         self.channel = channel; self.name = name
@@ -58,6 +59,8 @@ final class RemoteSession {
     private func end(_ reason: OpeningProblem?) {
         guard !ended else { return }
         ended = true
+        // Behind the lock nobody is told anything.
+        let reason = channel.isShut ? nil : reason
         ticker?.invalidate()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         idle?.stop()
@@ -74,9 +77,37 @@ final class RemoteSession {
         onEnd?(reason)
     }
 
+    #if os(iOS)
+    /// The app was left. The connection stays, and nothing can be seen, done or copied through it until `comeBack`.
+    func goBehindLock() {
+        guard !ended else { return }
+        // First everything is let go over there.
+        screen.isBehindLock = true
+        channel.isShut = true
+        clipboard.isBehindLock = true
+        displays.isBehindLock = true
+        files.isBehindLock = true
+        glass.isDark = true
+        screen.clear()
+    }
+    /// Only after the lock has opened.
+    func comeBack() {
+        guard !ended, channel.isShut else { return }
+        // Of the pictures meanwhile nothing was kept, so only a whole one can be shown.
+        _ = whole.isNeeded()
+        glass.isDark = false
+        channel.isShut = false
+        try? channel.send(.keyframeRequest)
+        clipboard.isBehindLock = false
+        displays.isBehindLock = false
+        files.isBehindLock = false
+        screen.isBehindLock = false
+    }
+    #endif
+
     private func read() {
         let first = screen.renderer, transfers = files.transfers
-        reader = Task.detached(priority: .userInitiated) { [channel, meter, whole, weak self] in
+        reader = Task.detached(priority: .userInitiated) { [channel, meter, whole, glass, weak self] in
             var assembler = VideoAssembler()
             var shown = false, renderer = first
             /// Everything changes with its first picture, not before.
@@ -92,6 +123,7 @@ final class RemoteSession {
                         await self?.displays.begun(config.display)
                     case .videoFrame:
                         guard let frame = VideoFrame(payload: payload) else { throw ChannelError.malformed }
+                        if glass.isDark { try channel.send(.videoAck, json: VideoAck(sequence: frame.sequence)); continue }
                         if renderer.status == .failed { meter.countFailure() }
                         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
                             renderer.flush()
@@ -102,7 +134,7 @@ final class RemoteSession {
                         if frame.isKeyframe { whole.came() }
                         if !whole.isMissing, next == nil || frame.isKeyframe, let sample = try assembler.sample(frame) {
                             if let config = next { next = nil; renderer = await self?.turn(to: config) ?? renderer }
-                            renderer.enqueue(sample)
+                            glass.show(sample, on: renderer)
                             if !shown { shown = true; await self?.pictureArrived() }
                         }
                         try channel.send(.videoAck, json: VideoAck(sequence: frame.sequence))
@@ -113,6 +145,8 @@ final class RemoteSession {
                     case .pong: meter.countPong(payload)
                     case .displays: await self?.displays.receive(payload)
                     case .preview: await self?.displays.receivePicture(payload)
+                    // What was copied there while this app was locked never arrives here.
+                    case .clipboard where channel.isShut: break
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
                     default: guard try transfers.receive(type, payload) else { throw ChannelError.unexpected(type) }
                     }
@@ -136,23 +170,27 @@ final class RemoteSession {
     }
 
     private func tick() {
-        let isStuck = screen.renderer.status == .failed
+        let isDark = glass.isDark, isStuck = !isDark && screen.renderer.status == .failed
         // On a still screen no other picture comes by itself.
-        switch whole.look(at: channel, isStuck: isStuck) {
-        case .ask: try? channel.send(.keyframeRequest)
-        case .giveUp: return end(.noPicture)
-        case .wait: break
+        // Nothing is shown behind the lock, so nothing is missing there.
+        if !isDark {
+            switch whole.look(at: channel, isStuck: isStuck) {
+            case .ask: try? channel.send(.keyframeRequest)
+            case .giveUp: return end(.noPicture)
+            case .wait: break
+            }
         }
         // Asking forgets it, so always ask.
         let hasFailed = meter.hasFailed()
-        switch patience.look(at: channel, hasPicture: hasPicture, isFailing: isStuck || hasFailed || whole.isMissing) {
+        switch patience.look(at: channel, hasPicture: hasPicture, isFailing: !isDark && (isStuck || hasFailed || whole.isMissing)) {
         case .noPicture?: return end(.noPicture)
         case .noAnswer?: return end(.stoppedAnswering)
         case nil: break
         }
         try? channel.send(.ping, Meter.stamp())
         let newest = meter.newest(), slow = slowness.look(roundTrip: newest.roundTrip, silence: newest.silence)
-        if slow != isSlow { isSlow = slow }
+        // It would be said aloud.
+        if slow != isSlow, !isDark { isSlow = slow }
     }
 }
 
@@ -182,6 +220,17 @@ struct SlowConnection: View {
             .animation(.easeOut(duration: 0.25), value: session.isSlow)
             .onChange(of: session.isSlow) { if session.isSlow { AccessibilityNotification.Announcement(Self.words).post() } }
     }
+}
+
+/// What lies between the pictures that come and the screen. Dark, it lets none through, also not one that was just being read.
+private final class Glass: @unchecked Sendable {
+    private let lock = NSLock()
+    private var dark = false
+    var isDark: Bool {
+        get { lock.withLock { dark } }
+        set { lock.withLock { dark = newValue } }
+    }
+    func show(_ sample: CMSampleBuffer, on renderer: AVSampleBufferVideoRenderer) { lock.withLock { if !dark { renderer.enqueue(sample) } } }
 }
 
 /// How long the answers take, and whether the system could show the pictures.

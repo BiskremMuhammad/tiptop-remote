@@ -18,6 +18,8 @@ final class SharedFiles {
     private(set) var offers = FileOffers()
     /// Files are being held over the picture.
     var isDropping = false
+    /// The phone's app is locked: nothing new begins, and nothing is said aloud.
+    @ObservationIgnored var isBehindLock = false { didSet { transfers.hold(isBehindLock) } }
     let computer: String
     let transfers: FileTransfers
     @ObservationIgnored private var lastMoved = ContinuousClock.now
@@ -61,7 +63,7 @@ final class SharedFiles {
     private func came(_ files: CopiedFiles?) {
         offers.came(files)
         guard let line = offers.line, case .save(let files) = line else { return }
-        AccessibilityNotification.Announcement(files.saveWords).post()
+        if !isBehindLock { AccessibilityNotification.Announcement(files.saveWords).post() }
         Task { try? await Task.sleep(for: .seconds(8)); offers.close(line) }
     }
     #if os(macOS)
