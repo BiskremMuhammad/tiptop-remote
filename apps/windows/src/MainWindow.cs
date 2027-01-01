@@ -20,6 +20,16 @@ sealed partial class MainWindow : Window
     /// Closing the window ends the app, unless this PC can be opened.
     public Func<bool> StaysOpen = () => false;
     public readonly Front Front = new();
+    /// Null when a store brings new ones, or nobody does.
+    public NewVersions? Versions
+    {
+        get;
+        set { field = value; if (value != null) value.Changed += ShowDot; Layout(); }
+    }
+    /// On the icon of Help: a newer version waits. 8 wide, with a ring of 2 around it.
+    readonly Ellipse dot = new() { Width = 12, Height = 12, Fill = Theme.Accent, Stroke = Theme.Base, StrokeThickness = 2, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 5, 0), Opacity = 0, IsHitTestVisible = false };
+    Button? helps;
+    bool hasDot;
 
     readonly Grid root = new(), bar = new() { Height = 48, VerticalAlignment = VerticalAlignment.Top };
     readonly Border handle = new() { Background = Theme.Clear };
@@ -182,7 +192,7 @@ sealed partial class MainWindow : Window
         var (isHome, isInside) = (Page is Page.Home or Page.Look, home.IsInside);
         if (home.IsHitTestVisible != isHome || home.Opacity != (isHome ? 1 : 0)) Motion.Fade(home, isHome);
         settings.Show(Page == Page.Settings ? Page : null, () => new SettingsView(model, this), from: 0);
-        help.Show(Page is Page.Help or Page.Licences ? Page.Help : null, () => new HelpView(() => Go(Page.Licences)), from: 0);
+        help.Show(Page is Page.Help or Page.Licences ? Page.Help : null, () => new HelpView(() => Go(Page.Licences), Versions, model.Settings), from: 0);
         licences.Show(Page == Page.Licences ? Page : null, () => new LicencesView(), from: 0);
         // Help stays as it was behind the licences, at the same place.
         var isSeen = Page == Page.Licences ? Visibility.Collapsed : Visibility.Visible;
@@ -257,10 +267,25 @@ sealed partial class MainWindow : Window
     {
         var button = Ui.Quiet("", () => Go(Page.Help)).Named("Help");
         // The question mark in a circle.
-        (button.Content, button.Width, button.Padding) = (new FontIcon { Glyph = "\uE9CE", FontSize = 18 }, 38, new Thickness(0));
+        (dot.Parent as Grid)?.Children.Remove(dot);
+        var icon = new Grid { Width = 38, Height = 30, Children = { new FontIcon { Glyph = "\uE9CE", FontSize = 18 }, dot } };
+        (button.Content, button.Width, button.Padding) = (icon, 38, new Thickness(0));
         ToolTipService.SetToolTip(button, "Help");
+        helps = button;
+        ShowDot();
         return button;
     }
+
+    void ShowDot()
+    {
+        var isThere = Versions?.HasNewer == true;
+        helps?.Named(isThere ? "Help, update waiting" : "Help");
+        if (hasDot == isThere) return;
+        hasDot = isThere;
+        Motion.To(dot, "Opacity", isThere ? 1 : 0, Motion.Quick);
+    }
+
+    public void ShowHelp() { ComeForward(); Go(Page.Help); }
 
     /// Without room for all of them, light or dark leaves the bar first. Settings has it too.
     void FitBar()

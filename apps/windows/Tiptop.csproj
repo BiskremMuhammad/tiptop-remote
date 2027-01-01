@@ -20,6 +20,8 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- The one version, from the Mac app. See VERSIONING.md. -->
     <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../mac/project.yml')), 'MARKETING_VERSION: "([^"]+)"').Groups[1].Value)</Version>
+    <!-- The number of commits. Only what is released has one: the app and the installer never go back to a lower one. -->
+    <FileVersion Condition="'$(TiptopBuild)' != ''">$(Version).$(TiptopBuild)</FileVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <DefineConstants Condition="'$(Demo)' == 'True'">$(DefineConstants);DEMO</DefineConstants>
   </PropertyGroup>
@@ -33,6 +35,10 @@
     <SelfContained>true</SelfContained>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(TiptopBuild)' != ''">
+    <AssemblyMetadata Include="TiptopBuild" Value="$(TiptopBuild)" />
+  </ItemGroup>
 
   <!-- Without a server there are no accounts, and pairing still works. -->
   <ItemGroup Condition="'$(TiptopServer)' != ''">

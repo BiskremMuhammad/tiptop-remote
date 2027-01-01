@@ -46,6 +46,8 @@ mod reach;
 mod screens;
 mod session;
 pub mod tcp;
+#[cfg(any(windows, test))]
+mod updates;
 mod video;
 mod viewer;
 #[cfg(any(test, all(windows, feature = "uniffi")))]

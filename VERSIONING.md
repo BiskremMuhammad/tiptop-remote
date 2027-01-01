@@ -73,7 +73,7 @@ A separate count for each store. They never need to match across platforms.
 - **Mac:** `make release` counts the commits, so every release from `main` has a higher number, also the second one of a day. In `project.yml` it stays `1`. Updates go by this number, so with the update key in it a release takes no number from anywhere else.
 - **From a branch `release/…`** (`make release BRANCH=release/…`): merge it into `main` afterwards, before the next release and never squashed. Otherwise `main` could reach the same number with other code, and a Mac would never take that one. Such a branch has a pull request with green checks before a release is made from it.
 - **Android:** `make android-release` counts the commits and makes that the `versionCode`. Only from `main`, never by hand. Android takes no lower one, and Play takes each only once, so a second upload needs a new commit.
-- **Windows:** the Store keeps the fourth part for itself, and the number of commits has to be in it. So `package.ps1` makes `YY.MDD.<commits>.0` out of the same version, such as `26.1229.1061.0` for `1.26.1229`. The app itself always says `1.26.1229`.
+- **Windows:** a release takes the number of commits, as on the Mac. The app and the installer go by it, and neither ever goes back to a lower one. In a package, the Store keeps the fourth part for itself, and the number of commits has to be in it. So `package.ps1` makes `YY.MDD.<commits>.0` out of the same version, such as `26.1229.1061.0` for `1.26.1229`. The app itself always says `1.26.1229`.
 
 ## Tags
 
@@ -104,6 +104,24 @@ The app looks about once an hour at `https://updates.tiptop.biskremer.com/mac.xm
 - **It opens again after every update.** Sparkle's helper does that, but only if it sees the running app. If it doesn't, it puts the new version in at once and opens nothing. Then the app ends by itself, also when somebody is connected, because its files are gone, and leaves a small program behind (`OpenAgain.swift`) that opens the app at its own place if it is signed by us, and ends. Whoever quits Tiptop finds it closed.
 - **Preparing has a limit** of five minutes, because Sparkle has none. Then the app ends Sparkle's helper, says that the update didn't work, and "Try again" begins from the start. If it was loading by itself, it tries that version again after a day, or when somebody presses.
 - **After a change** to `Updates.swift`, `UpdateCheck.swift`, `OpenAgain.swift`, `UpdateMenu.swift`, the `SU…` lines in `project.yml` or Sparkle's version: `make test-updates`. A new Sparkle also changes `licences/licences.py` and `licences/texts/Sparkle.txt`.
+
+## Updates of the Windows app
+
+The copy from the website updates itself by the same rules as the Mac app. Its list is `https://updates.tiptop.biskremer.com/windows.txt`, at most 4 KB. The first line is the signature of every byte after it, made with the same update key:
+
+```
+<64 bytes of Ed25519 in base64>
+tiptop windows update v1
+version 1.27.105
+build 1800
+size 98765432
+sha256 <64 small hex letters>
+date 2027-01-05T10:00:00Z
+```
+
+The order is fixed, and every line ends with one line feed. Later versions may add lines after `date`, which older apps don't read. The app makes the file's address itself: `Tiptop-Setup.exe` in the release `windows/v<version>+<build>` of `tiptop-updates`. So first the file goes out, then the list. Without a list nobody gets anything, and nothing breaks.
+
+The website's `/windows` leads to such a file. Every hour `windows-look.yml` asks GitHub whether our workflow built it, and compares it with the list.
 
 ## The wire protocol
 

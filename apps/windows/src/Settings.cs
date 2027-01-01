@@ -39,6 +39,9 @@ sealed class Settings
     public bool ShareWallpaper { get; set; } = true;
     /// When it notified in the last ten minutes. See `NoticeLimit`.
     public long[] NotifiedAt { get; set; } = [];
+    /// Puts new versions in by itself. Only for a copy that no store brings new ones to.
+    public bool UpdatesItself { get; set; } = true;
+    public UpdateNotes Updates { get; set; } = new();
     /// The style the person chose for a computer, by its id.
     public Dictionary<string, string> Looks { get; set; } = [];
 
@@ -97,6 +100,7 @@ sealed class Settings
 
     public bool TryShareWallpaper(bool on) => Try(ShareWallpaper, on, now => ShareWallpaper = now);
     public bool TryShareClipboard(bool on) => Try(ShareClipboard, on, now => ShareClipboard = now);
+    public bool TryUpdatesItself(bool on) => Try(UpdatesItself, on, now => UpdatesItself = now);
     public bool TryIdleMinutes(int minutes) => Try(IdleMinutes, minutes, now => IdleMinutes = now);
     public bool TryTurnHostingOn() => Try(HostEnabled, true, now => HostEnabled = now);
 

@@ -8,6 +8,8 @@ $App = (Resolve-Path $App).Path
 $isDemo = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$App\tiptop_engine.dll")).Contains('demo_forget')
 if ($isDemo -ne [bool]$Try) { throw 'Pretend computers go only into an installer made with -Try, and nothing else does' }
 $version = if ($Try) { $Try } else { (Get-Item "$App\Tiptop Remote.dll").VersionInfo.ProductVersion }
+# Nobody goes back to a lower one. 0: nobody released it.
+$build = if ($Try) { [int]$Try.Split('.')[0] } else { (Get-Item "$App\Tiptop Remote.dll").VersionInfo.FilePrivatePart }
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "An odd version: $version" }
 
 # Inno Setup, exactly this one. Its licence: https://jrsoftware.org/files/is/license.txt
@@ -22,7 +24,7 @@ if (-not (Test-Path "$tools\app\ISCC.exe")) {
 }
 
 $Out = (New-Item -ItemType Directory -Force $Out).FullName
-& "$tools\app\ISCC.exe" /Qp "/DVersion=$version" "/DApp=$App" "/O$Out" "$PSScriptRoot\installer.iss"
+& "$tools\app\ISCC.exe" /Qp "/DVersion=$version" "/DBuild=$build" "/DApp=$App" "/O$Out" "$PSScriptRoot\installer.iss"
 $made = Get-Item "$Out\Tiptop-Setup.exe"
 "$((Get-FileHash $made -Algorithm SHA256).Hash.ToLower())  Tiptop-Setup.exe" | Tee-Object "$Out\Tiptop-Setup.exe.sha256"
-Write-Host "Ready: $made, version $version, $([int]($made.Length / 1MB)) MB"
+Write-Host "Ready: $made, version $version, build $build, $([int]($made.Length / 1MB)) MB"

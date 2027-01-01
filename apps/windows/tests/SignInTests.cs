@@ -58,6 +58,188 @@ await Test("the bar keeps its room for Windows' own buttons", () =>
     Same(4.0, room.Look(true, 0, 1));
     return Task.CompletedTask;
 });
+await Test("a new version comes when nobody is there", async () =>
+{
+    var pc = new PretendPc();
+    var updates = pc.Make();
+    var steps = "";
+    updates.Changed += () => steps += $"{updates.Said}|";
+    await updates.Tick();
+    Same("1.27.130 is here|Downloading 1.27.130|Downloading 1.27.130|Preparing 1.27.130…|1.27.130 is ready|", steps);
+    Same((true, 1900u), (updates.HasNewer, pc.Notes.Highest));
+    await pc.After(60);
+    Same("", pc.Did);
+    // Somebody is connected, however long nobody touched this PC.
+    (pc.Idle, pc.IsBusy) = (TimeSpan.FromHours(3), true);
+    await pc.After(60);
+    await updates.Press();
+    Same("Waits until nobody is connected", updates.Words);
+    Same(null, updates.Button);
+    Same("", pc.Did);
+    pc.IsBusy = false;
+    await pc.After(2);
+    Same("noted 1900, Opens, quit", pc.Did);
+    // Ending the app starts nothing a second time.
+    updates.Quits();
+    await pc.After(60);
+    Same("noted 1900, Opens, quit", pc.Did);
+
+    pc = new() { Idle = TimeSpan.FromMinutes(10) };
+    updates = pc.Make();
+    await updates.Tick();
+    await pc.After(60);
+    Same("noted 1900, OpensQuietly, quit", pc.Did);
+
+    pc = new();
+    updates = pc.Make();
+    await updates.Tick();
+    updates.Quits();
+    Same("noted 1900, StaysClosed", pc.Did);
+});
+await Test("somebody connects between the question and the start", async () =>
+{
+    var pc = new PretendPc { Idle = TimeSpan.FromHours(1) };
+    var updates = pc.Make();
+    await updates.Tick();
+    // The first question is answered with no, and the next one with yes.
+    pc.BusyAfter = 1;
+    await pc.After(60);
+    Same("", pc.Did);
+    Same("1.27.130 is ready", updates.Words);
+});
+await Test("a version that doesn't go in isn't tried for ever", async () =>
+{
+    var pc = new PretendPc { Idle = TimeSpan.FromHours(1) };
+    var tries = 0;
+    for (var hour = 0; hour < 24 * 10; hour++)
+    {
+        // The installer brings the old one back each time.
+        var updates = pc.Make();
+        await updates.Tick();
+        await pc.After(60);
+        if (pc.Did != "") tries++;
+        pc.Did = "";
+        pc.Now += 60 * 60;
+    }
+    Same(3, tries);
+    // By hand always, and a newer one has its own tries.
+    var again = pc.Make();
+    await again.Press();
+    Same("1.27.130 is ready", again.Words);
+    await again.Press();
+    Same("noted 1900, Opens, quit", pc.Did);
+    pc.Did = "";
+    (pc.Build, pc.Now) = (1901, pc.Now + 60);
+    again = pc.Make();
+    await again.Tick();
+    await pc.After(60);
+    Same("noted 1901, OpensQuietly, quit", pc.Did);
+
+    // Without the note nothing is started.
+    pc = new() { Idle = TimeSpan.FromHours(1), CantSave = true };
+    again = pc.Make();
+    await again.Tick();
+    await pc.After(60);
+    Same(("noted 1900", "The update didn’t work", true), (pc.Did, again.Words, pc.IsThrownAway));
+    // The installer doesn't start, or the file was changed meanwhile.
+    pc = new() { Idle = TimeSpan.FromHours(1), StartsWith = UpdateTrouble.Unsafe };
+    again = pc.Make();
+    await again.Tick();
+    await pc.After(60);
+    Same(("noted 1900", "The update wasn’t safe, so Tiptop left it out", true), (pc.Did, again.Words, pc.IsThrownAway));
+});
+await Test("with the switch off it only says so", async () =>
+{
+    var pc = new PretendPc { IsOn = false, Idle = TimeSpan.FromHours(1) };
+    var updates = pc.Make();
+    await updates.Tick();
+    Same(("1.27.130 is here", "Update", 0), (updates.Words, updates.Button, pc.Loads));
+    await updates.Press();
+    Same("Restart Tiptop", updates.Button);
+    await pc.After(60);
+    updates.Quits();
+    Same("", pc.Did);
+    await updates.Press();
+    Same("noted 1900, Opens, quit", pc.Did);
+});
+await Test("looks about once an hour, and never while a computer is open", async () =>
+{
+    var pc = new PretendPc { Build = 0 };
+    var updates = pc.Make();
+    for (var minute = 0; minute < 60 * 24; minute++) await pc.After(60);
+    Same(true, pc.Looks is >= 24 and <= 33);
+    Same("Up to date", updates.Words);
+    var before = pc.Looks;
+    await updates.Wake();
+    await updates.Wake();
+    Same(true, pc.Looks <= before + 1);
+    pc.IsBusy = true;
+    before = pc.Looks;
+    for (var minute = 0; minute < 200; minute++) { await pc.After(60); await updates.Wake(); }
+    Same((before, ""), (pc.Looks, updates.Words));
+    // Somebody put the clock back.
+    (pc.IsBusy, pc.Now) = (false, 1000);
+    await pc.After(60);
+    Same(before + 1, pc.Looks);
+});
+await Test("says what went wrong only to whoever asked", async () =>
+{
+    foreach (var (trouble, words) in new[] { (UpdateTrouble.Offline, "No internet"), (UpdateTrouble.Failed, "The update didn’t work"), (UpdateTrouble.Unsafe, "The update wasn’t safe, so Tiptop left it out") })
+    {
+        var pc = new PretendPc { LooksWith = trouble };
+        var updates = pc.Make();
+        await updates.Tick();
+        Same(("", false), (updates.Words, updates.IsProblem));
+        await updates.Press();
+        Same((words, true, "Try again"), (updates.Words, updates.IsProblem, updates.Button));
+        pc.LooksWith = null;
+        pc.LoadsWith = trouble;
+        await updates.Press();
+        Same(words, updates.Words);
+        Same(true, updates.HasNewer);
+        pc.LoadsWith = null;
+        await updates.Press();
+        Same("1.27.130 is ready", updates.Words);
+    }
+    // Offline is no reason to leave it for today, and a wrong file is.
+    foreach (var (trouble, loads) in new[] { (UpdateTrouble.Offline, 2), (UpdateTrouble.Unsafe, 1) })
+    {
+        var pc = new PretendPc { LoadsWith = trouble };
+        var updates = pc.Make();
+        await updates.Tick();
+        Same("1.27.130 is here", updates.Words);
+        await pc.After(60 * 60);
+        Same(loads, pc.Loads);
+    }
+});
+await Test("one that was called off or taken back doesn't go in", async () =>
+{
+    var pc = new PretendPc { Idle = TimeSpan.FromHours(1), Holds = new() };
+    var updates = pc.Make();
+    var loading = updates.Tick();
+    Same(("Downloading 1.27.130, 40%", "Cancel"), (updates.Words, updates.Button));
+    await updates.Press();
+    await loading;
+    Same(("1.27.130 is here", "Update", ""), (updates.Words, updates.Button, pc.Did));
+    pc.Holds = null;
+    await pc.After(60 * 60);
+    Same(1, pc.Loads);
+
+    pc = new();
+    updates = pc.Make();
+    await updates.Tick();
+    Same("1.27.130 is ready", updates.Words);
+    (pc.Build, pc.Idle) = (0, TimeSpan.FromMinutes(1));
+    await pc.After(60 * 60);
+    Same((false, true, "Up to date"), (updates.HasNewer, pc.IsThrownAway, updates.Words));
+    // A newer one takes the place of one that is ready.
+    pc.Build = 1901;
+    await pc.After(60 * 60);
+    pc.Build = 1902;
+    pc.IsThrownAway = false;
+    await pc.After(60 * 60);
+    Same((true, 1902u), (pc.IsThrownAway, pc.Notes.Highest));
+});
 await Test("signs in", async () =>
 {
     var page = "";
@@ -1340,5 +1522,53 @@ sealed class PretendWays : IWaysAccount
         if (!IsWarned) TroubleKind = Ends;
         if (!IsNo) Has = [.. Has.Where(way => way.Provider != provider)];
         return Task.FromResult(!IsNo);
+    }
+}
+
+/// A PC with pretend versions, where everything happens at once.
+sealed class PretendPc : IVersions, INewer, ILoaded
+{
+    public long Now = 1_000_000;
+    public TimeSpan Idle;
+    public bool IsBusy, CantSave, IsThrownAway, IsOn = true;
+    /// Somebody connects after so many questions.
+    public int? BusyAfter;
+    public UpdateTrouble? LooksWith, LoadsWith, StartsWith;
+    public TaskCompletionSource? Holds;
+    public int Looks, Loads;
+    public string Did = "";
+    public readonly UpdateNotes Notes = new();
+    NewVersions? updates;
+
+    public NewVersions Make() => updates = new(this, Notes, () => IsOn, () => IsBusy || BusyAfter is { } after && (BusyAfter = after - 1) < 0, () => Idle, () => false,
+        () => { if (Notes.Tried != 0 && Notes.TriedAt == Now && LoadsWith == null && Holds == null) Do($"noted {Notes.Tried}"); return !CantSave; }, () => Do("quit"), act => act(), () => Now);
+    public async Task After(int seconds) { Now += seconds; await updates!.Tick(); }
+    void Do(string what) => Did += Did == "" ? what : ", " + what;
+
+    public uint Build { get; set; } = 1900;
+    public string Name => "1.27.130";
+    public Task<INewer?> Look(uint highest)
+    {
+        Looks++;
+        return LooksWith is { } why ? Task.FromException<INewer?>(new UpdateFailed(why)) : Task.FromResult<INewer?>(Build == 0 ? null : new One(this, Build));
+    }
+    public async Task<ILoaded> Load(Action<int> percent)
+    {
+        Loads++;
+        percent(40);
+        if (Holds is { } holds) { await holds.Task; throw new UpdateFailed(UpdateTrouble.Failed); }
+        if (LoadsWith is { } why) throw new UpdateFailed(why);
+        percent(100);
+        return this;
+    }
+    public void Stop() => Holds?.TrySetResult();
+    public void Start(Afterwards after) { if (StartsWith is { } why) throw new UpdateFailed(why); Do(after.ToString()); }
+    public void Dispose() => IsThrownAway = true;
+
+    sealed record One(PretendPc Pc, uint Build) : INewer
+    {
+        public string Name => Pc.Name;
+        public Task<ILoaded> Load(Action<int> percent) => Pc.Load(percent);
+        public void Stop() => Pc.Stop();
     }
 }

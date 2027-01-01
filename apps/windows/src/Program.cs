@@ -48,6 +48,7 @@ sealed partial class App : Application, IXamlMetadataProvider
     Tray? tray;
     SystemNotices? notices;
     Updates? updates;
+    NewVersions? versions;
 
     public App(AppInstance instance)
     {
@@ -89,6 +90,11 @@ sealed partial class App : Application, IXamlMetadataProvider
             if (model.Host.IsChosen) LoginItem.TakeOver();
             updates = new(window, () => this.model!, Quit);
         }
+        else if (OwnUpdates.Make(window, () => this.model, model.Settings, Quit) is { } versions)
+        {
+            this.versions = window.Versions = versions;
+            versions.Changed += tray.Update;
+        }
 #if DEMO
         if (Demo.IsOn) Demo.Act(window, model);
 #endif
@@ -106,7 +112,7 @@ sealed partial class App : Application, IXamlMetadataProvider
                 // Windows started it, and nobody asked for it.
                 if (Environment.GetCommandLineArgs().Contains(LoginItem.Quietly)) Environment.Exit(0);
             }
-            Native.MessageBox(0, Words.CannotStart(error), "Tiptop can’t start", 0x10);
+            Native.MessageBox(0, Words.CannotStart(error), Words.IsTakenOver(error) ? "Use Tiptop from the Microsoft Store" : "Tiptop can’t start", Words.IsTakenOver(error) ? 0x40u : 0x10);
             Environment.Exit(1);
             throw;
         }
@@ -146,10 +152,13 @@ sealed partial class App : Application, IXamlMetadataProvider
         var state = viewer != null ? $"{viewer} is viewing this PC" : host.IsOn ? "Your devices can open this PC" : host.IsChosen ? "Your devices may not reach this PC right now" : "This PC can’t be opened";
         (string, Action?)?[] asks = model.Account?.RequestId != null ? [("New sign-in request…", window!.ComeForward), null] : [];
         (string, Action?)?[] ends = viewer != null ? [($"Disconnect {viewer}", host.Disconnect)] : [];
+        (string, Action?)?[] newer = [];
+        if (versions is { HasNewer: true } waiting && !model.IsConnected)
+            newer = waiting.Step == UpdateStep.Ready ? [("Restart Tiptop", () => _ = waiting.Press())] : [("Update Tiptop", window!.ShowHelp)];
         return ($"Tiptop Remote\n{state}",
         [
             .. asks,
-            (state, null), .. ends, null,
+            (state, null), .. ends, null, .. newer,
             ("Open Tiptop Remote", window!.ComeForward), ("Quit Tiptop Remote", Quit),
         ]);
     }
@@ -160,6 +169,7 @@ sealed partial class App : Application, IXamlMetadataProvider
         model?.Host.Stop();
         tray?.Dispose();
         notices?.Dispose();
+        if (!OwnUpdates.IsWindowsEnding) versions?.Quits();
         Environment.Exit(0);
     }
 }
