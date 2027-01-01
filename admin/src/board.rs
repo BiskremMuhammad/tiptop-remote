@@ -91,9 +91,9 @@ struct Seen {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-struct Version {
-    name: String,
-    build: u32,
+pub struct Version {
+    pub name: String,
+    pub build: u32,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -213,6 +213,12 @@ impl Board {
 
     pub async fn testers_online(&self) -> Result<String, String> {
         self.get(&self.places.list).await
+    }
+
+    /// The build that everybody gets, asked anew.
+    pub async fn everybody(&self) -> Option<u32> {
+        let list = self.get(&self.places.everybody).await.ok()?;
+        Some(version(&list)?.build)
     }
 
     /// The answer, and the header that says where more of it is.
@@ -368,7 +374,7 @@ pub fn short(text: &str, most: usize) -> String {
 }
 
 /// The newest one in a list for the Mac. This only shows it: a Mac itself checks the signature.
-fn version(list: &str) -> Option<Version> {
+pub fn version(list: &str) -> Option<Version> {
     let value = |name: &str| {
         let (_, rest) = list.split_once(&format!("<sparkle:{name}>"))?;
         Some(rest.split_once('<')?.0.trim())

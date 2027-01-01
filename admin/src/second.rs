@@ -41,6 +41,7 @@ pub enum Asked {
     NewPasskey(PasskeyRegistration),
     /// Only for releasing, see `release`.
     NewReleaseKey(PasskeyRegistration),
+    Release(release::Question),
 }
 
 /// What needs a fresh proof.

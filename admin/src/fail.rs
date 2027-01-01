@@ -37,6 +37,11 @@ impl Fail {
     pub const BUSY: Fail = Fail(StatusCode::TOO_MANY_REQUESTS, "tooMany");
     /// Google's or Apple's keys can't be had right now.
     pub const PROVIDER: Fail = Fail(StatusCode::SERVICE_UNAVAILABLE, "provider");
+    /// GitHub doesn't answer, or something else than it should.
+    pub const GITHUB: Fail = Fail(StatusCode::SERVICE_UNAVAILABLE, "github");
+    /// Another version waits by now, or none.
+    pub const ANOTHER: Fail = Fail(StatusCode::CONFLICT, "another");
+    pub const NO_RELEASE_KEY: Fail = Fail(StatusCode::CONFLICT, "noReleaseKey");
     pub const BROKEN: Fail = Fail(StatusCode::INTERNAL_SERVER_ERROR, "server");
 }
 
