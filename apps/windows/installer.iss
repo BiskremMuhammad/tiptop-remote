@@ -60,8 +60,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueName: "{#Name}"; ValueType: none; Flags: dontcreatekey uninsdeletevalue
 
 [Run]
-Filename: "{app}\{#Exe}"; Flags: nowait; Check: Is('opens')
-Filename: "{app}\{#Exe}"; Parameters: "--in-background"; Flags: nowait; Check: Is('quietly')
+Filename: "{app}\{#Exe}"; Flags: nowait; Check: Wants('opens')
+Filename: "{app}\{#Exe}"; Parameters: "--in-background"; Flags: nowait; Check: Wants('quietly')
 
 [Code]
 const
@@ -72,7 +72,7 @@ var
   Folder, Before: String;
   WasOpen, IsIn: Boolean;
 
-function Is(After: String): Boolean;
+function Wants(After: String): Boolean;
 begin
   Result := CompareText(ExpandConstant('{param:AFTER|opens}'), After) = 0;
 end;
@@ -87,11 +87,11 @@ begin
   SetArrayLength(Labels, 1);
   Labels[0] := First;
   if Second <> '' then begin
-    Buttons := MB_YESNO;
+    Buttons := MB_OKCANCEL;
     SetArrayLength(Labels, 2);
     Labels[1] := Second;
   end;
-  Result := SuppressibleTaskDialogMsgBox(Title, Words, mbInformation, Buttons, Labels, 0, IDNO) = IDYES;
+  Result := SuppressibleTaskDialogMsgBox(Title, Words, mbInformation, Buttons, Labels, 0, IDCANCEL) = IDOK;
 end;
 
 function InitializeSetup: Boolean;
@@ -197,8 +197,8 @@ begin
     RenameFile(Before, Folder);
   end;
   // The app ended for this, and until it runs again this PC can't be opened.
-  if (WasOpen or (ExpandConstant('{param:AFTER|}') <> '')) and not Is('closed') and FileExists(Folder + '\{#Exe}') then begin
-    if not Is('opens') then Options := '--in-background';
+  if (WasOpen or (ExpandConstant('{param:AFTER|}') <> '')) and not Wants('closed') and FileExists(Folder + '\{#Exe}') then begin
+    if not Wants('opens') then Options := '--in-background';
     Exec(Folder + '\{#Exe}', Options, '', SW_SHOWNORMAL, ewNoWait, Code);
   end;
 end;
@@ -214,7 +214,7 @@ begin
   Labels[1] := 'Cancel';
   for I := 1 to ParamCount do
     if CompareText(ParamStr(I), '/ASK') = 0 then
-      Result := TaskDialogMsgBox('Remove Tiptop Remote?', 'Your device list stays on this PC, for when you come back.', mbConfirmation, MB_YESNO, Labels, 0) = IDYES;
+      Result := TaskDialogMsgBox('Remove Tiptop Remote?', 'Your device list stays on this PC, for when you come back.', mbConfirmation, MB_OKCANCEL, Labels, 0) = IDOK;
 end;
 
 // The lists and the keys stay.

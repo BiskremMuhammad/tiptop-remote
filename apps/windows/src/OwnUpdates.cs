@@ -16,7 +16,7 @@ sealed class OwnUpdates(Updater updater) : IVersions
         try
         {
 #if DEMO
-            if (Demo.Option("--newer") is { } scene) return Demo.Newer(scene, window);
+            if (Demo.Option("--newer") is { } scene) { settings.UpdatesItself = scene != "found"; return Demo.Newer(scene, window); }
             if (Demo.Option("--updates") is { } home) updater = Updater.Pretend(Demo.Option("--folder")!, uint.Parse(Demo.Option("--own")!), home, Demo.Option("--key")!);
             else if (Demo.IsOn) return null;
             else
