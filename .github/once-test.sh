@@ -25,6 +25,7 @@ G
 chmod +x "$work/bin/gh"
 export PATH="$work/bin:$PATH" GITHUB_FILES="$work/github" GITHUB_REPOSITORY=we/app GITHUB_REPOSITORY_ID=5 GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main UNREAD='^apps/android/|\.md$'
 export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b GIT_CONFIG_GLOBAL=/dev/null
+unset GITHUB_BASE_REF GITHUB_HEAD_REF BEFORE SERVER_WAITS # At GitHub this itself runs in a pull request.
 cd "$work/repo" && git init -q -b main
 put() { echo "$2" >"$1"; git add -A; git commit -q -m "$1"; }
 put packages/all 1; put Cargo.lock 1; put apps/windows/w 1; put apps/android/a 1; put "apps/windows/a name.md" 1
@@ -79,7 +80,14 @@ world "$all" ""; echo '{"workflow_runs": []}' >"$GITHUB_FILES/run-pr"; is "no ru
 world "$all" ""; touch "$GITHUB_FILES/broken"; is "GitHub doesn't answer" ""
 world "$all" "$all"
 GITHUB_REF=refs/heads/other is "another branch than main" ""
-GITHUB_EVENT_NAME=pull_request is "in a pull request itself" ""
+GITHUB_REF=refs/pull/7/merge
+GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main is "a pull request: main tested the same files" "apple windows other"
+GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=other is "a pull request to another branch" ""
+GITHUB_EVENT_NAME=pull_request is "a pull request, and nobody says where to" ""
+world "$all" ""; GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main is "a pull request: only another one was green" ""
+world "" "Tested: apple $A@$((now - 24)), windows $W@$((now - 25)), other ${R%?}@$now"; GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main is "a pull request: a day old, older, and other files" "apple"
+world "" "$all"; touch "$GITHUB_FILES/broken"; GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main is "a pull request: GitHub doesn't answer" ""
+GITHUB_REF=refs/heads/main
 [ "$W" != "$R" ] && [ "$A" != "$W" ] || { echo "FAILED different platforms read different files"; bad=1; }
 
 # What there is no reason for.
@@ -87,7 +95,7 @@ rests() { local got; got=$("$once" look windows.yml ${2:-apple android rust cont
 # $1: what is tried. $2: the file that changes. $3: what a pull request leaves out.
 request() {
     git switch -q -c request; mkdir -p "$(dirname "$2")"; echo "$RANDOM$1" >"$2"; git add -A; git commit -q -m request; git switch -q --detach main; git merge -q --no-ff request -m merge
-    GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main rests "$1" "" "$3"
+    GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/7/merge GITHUB_BASE_REF=main rests "$1" "" "$3"
     git switch -q main; git branch -q -D request
 }
 world "" ""; here=$UNREAD; export UNREAD='^apps/(android|ios|apple)/|^apps/mac/(Sources|Tests)/|^packages/RemoteKit/|\.md$'
@@ -104,7 +112,7 @@ request "for how the pictures are taken" .github/workflows/windows.yml ""
 request "for a file that nobody knows" new/a ""
 request "for the version of the Mac app" apps/mac/project.yml "container"
 request "for a text" README.md "$everything"
-request "a pull request that ships tests everything" WHATS_NEW.md ""
+request "a pull request that ships, and main names nothing: everything" WHATS_NEW.md ""
 git switch -q -c request; echo 9 >apps/android/a; git commit -qam request; git switch -q --detach main; git merge -q --no-ff request -m merge
 GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=other rests "one for another branch tests everything" "" ""
 GITHUB_REF=refs/heads/windows rests "so does another branch than main" "" ""
@@ -118,6 +126,16 @@ echo 9 >WHATS_NEW.md; git add -A; git commit -q --amend --no-edit; rests "main s
 said=$("$once" look ci.yml apple android rust container 2>/dev/null | sed -nE 's/^([a-z]+)-key=(.*)$/\1 \2/p' | paste -sd , - | sed 's/,/, /g')
 world "Tested: $said" ""; left=$("$once" look ci.yml apple android rust container 2>/dev/null | sed -nE 's/^([a-z]+)-was=(.+)$/\1 \2/p' | paste -sd , - | sed 's/,/, /g')
 if [ -n "$said" ] && [ "$left" = "$said" ]; then echo "ok     main ships what its pull request tested: nothing twice, and all of it is named"; else echo "FAILED main ships: $left"; bad=1; fi
+# The same for the pull request that ships: main names all of it, then all but one. $1: what is tried. $2: what main says. $3: what has to be tested.
+ships() {
+    world "" "Tested: $2"
+    local got; got=$(GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/7/merge GITHUB_BASE_REF=main "$once" look windows.yml $everything 2>&1 >/dev/null | sed -nE 's/^([a-z]+): to be tested$/\1/p' | paste -sd ' ' -)
+    if [ "$got" = "$3" ]; then echo "ok     $1"; else echo "FAILED $1: \"$got\" instead of \"$3\""; bad=1; fi
+}
+said=$("$once" look windows.yml $everything 2>/dev/null | sed -nE 's/^([a-z]+)-key=(.*)$/\1 \2/p' | paste -sd , - | sed 's/,/, /g')
+ships "a pull request that ships tests nothing that main names" "$said" ""
+ships "the pictures are named apart from the rest of Windows" "${said%, pictures*}, pictures no" "pictures"
+ships "and the rest apart from the pictures" "$(sed -E 's/windows [^,]*/windows no/' <<<"$said")" "windows"
 world "" ""
 git rm -q WHATS_NEW.md; echo 9 >Cargo.lock; git add -A; git commit -q --amend --no-edit; rests "main gets new libraries: all but the pictures" "" "pictures"
 unset BEFORE; export UNREAD=$here; git switch -q main; git branch -q -D request

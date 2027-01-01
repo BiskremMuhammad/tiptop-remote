@@ -7,7 +7,7 @@ concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
 
 # Actions are pinned to exact commits: a tag can be moved, a commit can't.
 jobs:
-  # A pull request tests only what reads a file that it changes, and the one that ships tests everything. main tests only what is still open, for example
+  # A pull request tests only what reads a file that it changes, and the one that ships tests everything that main can't name as green. main tests only what is still open, for example
   # before a new server goes online. When this can't tell, a job runs. To GitHub a skipped job is a passed one. See once.sh.
   look:
     runs-on: ubuntu-latest
@@ -25,7 +25,7 @@ jobs:
       android-key: ${{ steps.once.outputs.android-key }}
       android-was: ${{ steps.once.outputs.android-was }}
       container-key: ${{ steps.once.outputs.container-key }}
-      container-was: ${{ steps.server.outputs.made && steps.once.outputs.container-was }}
+      container-was: ${{ (github.event_name != 'push' || steps.server.outputs.made) && steps.once.outputs.container-was || '' }}
     steps:
       # A pull request is checked out as it would be merged. The commit before that is main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

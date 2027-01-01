@@ -25,9 +25,11 @@ jobs:
     permissions: { contents: read, actions: read, pull-requests: read }
     outputs:
       windows: ${{ (steps.once.outputs.windows-was || steps.once.outputs.windows-rest) && 'no' || 'yes' }}
-      pictures: ${{ (steps.once.outputs.windows-was || steps.once.outputs.windows-rest || steps.once.outputs.pictures-rest) && 'no' || 'yes' }}
+      pictures: ${{ (steps.once.outputs.pictures-was || steps.once.outputs.pictures-rest) && 'no' || 'yes' }}
       key: ${{ steps.once.outputs.windows-key }}
       was: ${{ steps.once.outputs.windows-was }}
+      pictures-key: ${{ steps.once.outputs.pictures-key }}
+      pictures-was: ${{ steps.once.outputs.pictures-was }}
     steps:
       # A pull request is checked out as it would be merged. The commit before that is main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,9 +73,10 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  # For the pictures too.
   demo:
     needs: look
-    if: ${{ !cancelled() && needs.look.outputs.windows != 'no' }}
+    if: ${{ !cancelled() && (needs.look.outputs.windows != 'no' || needs.look.outputs.pictures != 'no') }}
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -119,7 +122,7 @@ jobs:
           retention-days: 1
 
   # Every screen, shared by four machines. look.ps1 deals the scenes out, and `app` checks that none is lost. Only when something changed that Windows
-  # draws, and when a version ships. `demo` tries in every case that the app can be built, and `package` that it opens.
+  # draws, or when a version ships and main has no pictures of the same files within a day. `demo` tries in every case that the app can be built, and `package` that it opens.
   pictures:
     needs: [look, demo]
     if: ${{ !cancelled() && needs.demo.result == 'success' && needs.look.outputs.pictures != 'no' }}
@@ -150,8 +153,8 @@ jobs:
           retention-days: 7
 
   package:
-    needs: demo
-    if: ${{ !cancelled() && needs.demo.result == 'success' }}
+    needs: [look, demo]
+    if: ${{ !cancelled() && needs.demo.result == 'success' && needs.look.outputs.windows != 'no' }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -257,13 +260,12 @@ jobs:
           WINDOWS: ${{ needs.look.outputs.windows }}
           PICTURES: ${{ needs.look.outputs.pictures }}
         run: |
-          want=success
+          want=success pictures=success demo=success
           if [ "$WINDOWS" = no ]; then want=skipped; fi
-          pictures=$want
-          if [ "$PICTURES" = no ]; then pictures=skipped; fi
+          if [ "$PICTURES" = no ]; then pictures=skipped demo=$want; fi
           echo "pictures=$pictures" >> "$GITHUB_OUTPUT"
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e --arg want "$want" --arg pictures "$pictures" '.look.result == "success" and .pictures.result == $pictures and (del(.look, .pictures) | length == 3 and all(.[]; .result == $want))' <<<"$NEEDS"
+          jq -e --arg want "$want" --arg pictures "$pictures" --arg demo "$demo" '[.look, .pictures, .demo, .engine, .package | .result] == ["success", $pictures, $demo, $want, $want]' <<<"$NEEDS"
       - if: ${{ !cancelled() && steps.parts.outputs.pictures == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: ${{ !cancelled() && steps.parts.outputs.pictures == 'success' }}
@@ -281,7 +283,7 @@ jobs:
 
   # Says what was green, for main and for a release. It is only a name: no other job can write one.
   tested:
-    name: "Tested: windows ${{ needs.look.outputs.was || needs.app.result == 'success' && needs.package.result == 'success' && needs.pictures.result == 'success' && needs.look.outputs.key || 'no' }}"
+    name: "Tested: windows ${{ needs.look.outputs.was || needs.app.result == 'success' && needs.package.result == 'success' && needs.look.outputs.key || 'no' }}, pictures ${{ needs.look.outputs.pictures-was || needs.app.result == 'success' && needs.pictures.result == 'success' && needs.look.outputs.pictures-key || 'no' }}"
     needs: [look, pictures, package, app]
     if: always()
     runs-on: ubuntu-latest
