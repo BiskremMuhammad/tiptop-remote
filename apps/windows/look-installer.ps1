@@ -74,7 +74,7 @@ Must (-not (Test-Path "$folder\old.dll")) 'no library of an older version stays'
 Must ((Said).Count -eq 1 -and (Said).DisplayVersion -eq '2.0.0') 'Windows lists only the new one'
 Must (-not (Test-Path "$folder.before")) 'nothing of the old one is left beside it'
 
-'== An older version, and one that can't get in'
+"== An older version, and one that can't get in"
 Ours | Stop-Process -Force
 Look 'installer-newer' "$env:RUNNER_TEMP\setup-1.0.0\Tiptop-Setup.exe"
 Must ((Setup "$env:RUNNER_TEMP\setup-1.0.0\Tiptop-Setup.exe" '/AFTER=quietly') -ne 0) 'an older one stays out'
