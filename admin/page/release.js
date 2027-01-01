@@ -54,7 +54,7 @@ function release(me, id, now) {
   const isAlone = ['nothing', 'held', 'back'].includes(state) || state === 'out' && !releases[id].canHold
   if (isAlone && isStopped) return states('Stopped', STOPPED)
   if (isAlone && asked) return states('Needs the Mac', `${asked.name} changes how releases are made.`)
-  const words = isStopped ? STOPPED : asked && `${asked.name} needs a yes on the Mac.`
+  const words = isStopped ? 'New versions are stopped. Only the Mac can allow them again.' : asked && `${asked.name} needs a yes on the Mac.`
   return words ? [...all, el('p', { class: 'soft rarely' }, words), ...onThisMac()] : all
 }
 function releaseNow(me, id, now) {

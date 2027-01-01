@@ -166,7 +166,7 @@ for (const kind of [chromium, webkit]) {
     const pc = { state: 'ready', version: { id: 'w1', name: '1.2.3', build: 1 }, everybody: null, canHold: true }
     // Two rare things need the signer's own window on the Mac. Otherwise nothing leads there.
     const awake = { time: new Date().toISOString(), stopped: false }, asked = { name: '1.2.5', build: 3 }, ready = { state: 'ready', version, canHold: true }
-    const why = { stop: 'Only the Mac can allow it again.', yes: '1.2.5 needs a yes on the Mac.', only: '1.2.5 changes how releases are made.' }
+    const why = { stop: 'No new version goes out. Only the Mac can allow it again.', below: 'New versions are stopped. Only the Mac can allow them again.', yes: '1.2.5 needs a yes on the Mac.', only: '1.2.5 changes how releases are made.' }
     for (const [about, path, words, link, what] of [
       [{ hub: ready, seen: { signer: { ...awake, asked } } }, 'mac', why.yes, 1, 'a build that needs a yes on the Mac says so below the button'],
       [{ hub: { state: 'nothing' }, seen: { signer: { ...awake, asked } } }, 'mac', why.only, 1, 'when nothing else waits it says more'],
@@ -175,7 +175,7 @@ for (const kind of [chromium, webkit]) {
       [{ hub: { state: 'going', version }, seen: { signer: { ...awake, asked } } }, 'mac', '', 0, 'nor while a version goes out'],
       [{ hub: { state: 'stopped' } }, 'mac', why.stop, 1, 'a Stop says where it is lifted'],
       [{ hub: { state: 'out', version, canHold: false }, seen: { signer: { ...awake, stopped: true } } }, 'mac', why.stop, 1, 'also when the newest is out'],
-      [{ hub: { state: 'out', version, canHold: true }, seen: { signer: { ...awake, stopped: true } } }, 'mac', why.stop, 1, 'and below Take back when that is there'],
+      [{ hub: { state: 'out', version, canHold: true }, seen: { signer: { ...awake, stopped: true } } }, 'mac', why.below, 1, 'and below Take back when that is there'],
       [{ hub: { state: 'out', version, canHold: false }, seen: { signer: { ...awake, asked } } }, 'mac', why.only, 1, 'what is out makes room for a build that needs a yes'],
       [{ hub: { state: 'stopped' }, platform: 'iPhone' }, 'mac', why.stop, 0, 'a phone has the words and no link'],
       [{ hub: { state: 'stopped' }, role: 'admin' }, 'mac', '', 0, 'an admin has neither'],
