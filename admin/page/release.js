@@ -27,12 +27,17 @@ const standing = id => isOld(id) && !releases[id].canHold && ['out', 'held', 'ba
 const SIGNER = 'http://localhost:47201/?window'
 // An iPad calls itself a Mac, but has fingers.
 const isMac = /^Mac/.test(navigator.platform) && !navigator.maxTouchPoints
-const STOPPED = 'No new version goes out. Only your Mac can allow it again.'
-/** Only after a press by a person. It tells that window nothing, and the window decides everything itself. */
+const STOPPED = 'No new version goes out. Only the Mac can allow it again.'
+/** Only after a press by a person. It tells that window nothing, and the window decides everything itself. Whether it came up, this page can't see. */
 function onThisMac() {
-  const one = el('button', { type: 'button', class: 'link quietly' }, 'Open it on this Mac')
-  one.onclick = () => window.open(SIGNER, '_blank', 'popup,noopener,noreferrer,width=420,height=600')
-  return isMac && one
+  if (!isMac) return []
+  const one = el('button', { type: 'button', class: 'link quietly' }, 'Open on this Mac')
+  one.onclick = () => {
+    window.open(SIGNER, '_blank', 'popup,noopener,noreferrer,width=420,height=600')
+    if (!one.nextSibling) one.after(el('p', { class: 'said opened' }, 'Nothing opened? It only works on the Mac that signs.'))
+    sayAloud()
+  }
+  return [one]
 }
 /** The build that waits for that yes: the signer asked about it, and nobody has one as new. None when we don't know. */
 function waitsOnMac() {
@@ -43,8 +48,14 @@ function waitsOnMac() {
 function release(me, id, now) {
   const all = releaseNow(me, id, now), state = standing(id), asked = id === 'mac' && waitsOnMac()
   if (me.role !== 'super' || ['going', 'holding', 'takingBack', 'busy'].includes(state)) return all
-  const words = asked ? `${asked.name} changes how releases are made, so it needs your yes on the Mac.` : state === 'out' && signerIs() === 'stopped' && STOPPED
-  return words ? [...all, el('p', { class: 'soft rarely' }, words), onThisMac()].filter(Boolean) : all
+  const isStopped = state === 'out' && signerIs() === 'stopped'
+  // With something to press there, these are one line below it. Otherwise they are what there is to say.
+  const states = (words, note) => [el('p', { class: 'state' }, words), el('p', { class: 'soft' }, note), ...onThisMac()]
+  const isAlone = ['nothing', 'held', 'back'].includes(state) || state === 'out' && !releases[id].canHold
+  if (isAlone && isStopped) return states('Stopped', STOPPED)
+  if (isAlone && asked) return states('Needs the Mac', `${asked.name} changes how releases are made.`)
+  const words = isStopped ? STOPPED : asked && `${asked.name} needs a yes on the Mac.`
+  return words ? [...all, el('p', { class: 'soft rarely' }, words), ...onThisMac()] : all
 }
 function releaseNow(me, id, now) {
   const says = words => [el('p', { class: 'soft' }, words)]
@@ -63,7 +74,7 @@ function releaseNow(me, id, now) {
   if (state === 'going') return stands('Going out', 'It takes a few minutes. You can close this page.', true)
   if (state === 'holding' || state === 'takingBack') return stands(state === 'holding' ? 'Holding' : 'Taking it back', 'It takes a few minutes. You can close this page.', true)
   if (state === 'busy') return stands('Working', 'It takes a few minutes. You can close this page.', true)
-  if (state === 'stopped' || signerIs() === 'stopped' && state !== 'out') return [...stands('Stopped', isSuper ? STOPPED : 'No new version goes out.'), isSuper && onThisMac()].filter(Boolean)
+  if (state === 'stopped' || signerIs() === 'stopped' && state !== 'out') return [...stands('Stopped', isSuper ? STOPPED : 'No new version goes out.'), ...(isSuper ? onThisMac() : [])]
   if (state === 'out') return [...stands('Out for everybody', updates), said && line(said), canHold && isSuper && quietly('Take back…', () => askBack(id, version))].filter(Boolean)
   if (state === 'held') return stands('Held', 'Testers keep it. The next version can go out.')
   if (state === 'back') return stands('Taken back', 'Whoever has it keeps it. The next version can go out.')
