@@ -47,7 +47,7 @@ To turn it off, take the line with `TIPTOP_APPLE_SERVICES_ID` out of `server.env
 
 ## Turn a Google client off
 
-Each kind of app has its own client at Google, and the Windows app from our website has one of its own too. To turn one off, both are needed: delete the client at Google, under "Clients", and take its id out of `TIPTOP_GOOGLE_CLIENT_IDS` in `server.env` here and on the machine, then "Change a setting". Everybody who signs in with Google in that app needs a new version with another client. Devices that are on an account already stay on it.
+The Apple apps, Android and Windows each have one client at Google. All copies of the Windows app share theirs: **turning it off stops Google sign-in in every one of them** until an update brings a new client. To turn one off, both are needed: delete the client at Google, under "Clients", and take its id out of `TIPTOP_GOOGLE_CLIENT_IDS` in `server.env` here and on the machine, then "Change a setting". Everybody who signs in with Google in that app needs a new version with another client. Devices that are on an account already stay on it.
 
 ## The key for addresses
 

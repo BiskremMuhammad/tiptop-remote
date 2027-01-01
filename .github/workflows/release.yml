@@ -218,8 +218,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     outputs: { is: "${{ steps.is.outputs.is }}", sum: "${{ steps.is.outputs.sum }}" }
-    # Holds the one value for Google sign-in, and GitHub gives it only to main.
-    environment: windows-download
+    # For the one value for Google sign-in, which GitHub gives only to main. Only the step that builds sees it, and this job can't prove or write anything.
+    environment: release
+    permissions: { contents: read }
     env: { VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -237,12 +238,13 @@ jobs:
         shell: bash
       - run: .github/release/values.sh check
         shell: bash
-      # Google asks a desktop app for this value too, and anyone can read it in the finished app. It is kept out of the source and the log, and the app works without it.
+      # Google asks a desktop app for this value too, and anyone can read it in the finished app. It is kept out of the source and the log, and only a try may go without it.
       - env: { GOOGLE_VALUE: "${{ secrets.GOOGLE_DOWNLOAD_VALUE }}" }
         run: |
           $env:TiptopServer, $env:TiptopAppleSignIn, $env:TiptopBuild = $env:SERVER, 'YES', $env:BUILD
           if ($env:GOOGLE_VALUE) { $env:TiptopGoogleClient, $env:TiptopGoogleSecret = $env:GOOGLE_DESKTOP, $env:GOOGLE_VALUE }
-          else { Write-Host '::warning::Windows has no Google sign-in: GOOGLE_DOWNLOAD_VALUE is missing in the environment "windows-download".' }
+          elseif ($env:GITHUB_EVENT_NAME -eq 'push') { throw 'GOOGLE_DOWNLOAD_VALUE is missing in the environment "release", so nobody could sign in with Google.' }
+          else { Write-Host '::warning::Without GOOGLE_DOWNLOAD_VALUE this try has no Google sign-in.' }
           "GOOGLE=$(if ($env:GOOGLE_VALUE) { 'GOOGLE_DESKTOP' })" >> $env:GITHUB_ENV
           apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
       - run: .github/release/values.sh inside "SERVER $GOOGLE" "dist/app/Tiptop Remote/Tiptop Remote.dll"

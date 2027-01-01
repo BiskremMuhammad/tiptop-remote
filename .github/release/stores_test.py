@@ -65,9 +65,13 @@ ok("nothing is built or proved when \"number\" stops", all("number" in needs[nam
 
 # Where the keys are.
 jobs = re.findall(r"^  ([\w-]+):\n", flow[flow.index("\njobs:"):], re.M)
-ok("only the uploads get the environment with the keys", [name for name in jobs if re.search(r"^    environment: *release$", job(name), re.M)] == list(UPLOADS))
-# Google's value for a desktop app stands in the finished app, so it is no key. It has an environment of its own, and this is all that the build of Windows gets.
-ok("no other environment but the one with Google's value for Windows", {name: re.findall(r"^    environment: *(.*)$", job(name), re.M) for name in jobs if name not in UPLOADS and "environment:" in job(name)} == {"windows": ["windows-download"]})
+ok("only the uploads and the build of Windows get the environment with the keys", [name for name in jobs if re.search(r"^    environment: *release$", job(name), re.M)] == [name for name in jobs if name in (*UPLOADS, "windows")])
+ok("no other environment", not [name for name in jobs if name not in (*UPLOADS, "windows") and "environment:" in job(name)])
+# Google's value for a desktop app stands in the finished app. Only the step that builds gets it: everything else there could read the other keys by name, and asks for none.
+steps = re.split(r"^      - ", job("windows"), flags=re.M)
+ok("Windows: only the step that builds gets Google's value, and no step another", [step.count("secrets.") for step in steps if "secrets." in step] == [1] and "apps\\windows\\build.ps1" in next(step for step in steps if "secrets.GOOGLE_DOWNLOAD_VALUE" in step) and not re.search(r"secrets\[|toJSON\(|secrets: ", job("windows")))
+ok("Windows: a build with that environment proves and writes nothing", line("windows", "permissions") == "{ contents: read }")
+ok("Windows: a version that ships has Google sign-in, or there is none", "elseif ($env:GITHUB_EVENT_NAME -eq 'push') { throw" in job("windows"))
 ok("nothing else sees a key", {(name, key) for name in jobs if name not in UPLOADS for key in re.findall(r"secrets\.(\w+)", job(name))} == {("android", "FIREBASE_KEY"), ("windows", "GOOGLE_DOWNLOAD_VALUE")})
 ok("nothing in this run makes a version public", not re.search(r"reviewSubmission|appStoreVersion|production\"|/tracks/(?!internal\")", flow))
 ok("the uploads fetch and run nothing from the source", not any(re.search(r"actions/checkout|\.github/|(?m:^\s*|: )make\b|gradlew|cargo", re.sub(r"\S*\.github/workflows/release\.yml", "", re.sub(r"(?m)^ *#.*$", "", job(name)))) for name in UPLOADS))

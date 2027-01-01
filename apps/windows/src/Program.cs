@@ -153,8 +153,9 @@ sealed partial class App : Application, IXamlMetadataProvider
         (string, Action?)?[] asks = model.Account?.RequestId != null ? [("New sign-in request…", window!.ComeForward), null] : [];
         (string, Action?)?[] ends = viewer != null ? [($"Disconnect {viewer}", host.Disconnect)] : [];
         (string, Action?)?[] newer = [];
-        if (versions is { HasNewer: true } waiting && !model.IsConnected)
-            newer = waiting.Step == UpdateStep.Ready ? [("Restart Tiptop", () => _ = waiting.Press())] : [("Update Tiptop", window!.ShowHelp)];
+        // While somebody is connected it only says so, because nothing goes in before that ends.
+        if (versions is { HasNewer: true } waiting && model.IsBusy) newer = waiting.Step is UpdateStep.Found or UpdateStep.Ready ? [(waiting.StepWords, null)] : [];
+        else if (versions is { HasNewer: true } ready) newer = ready.Step == UpdateStep.Ready ? [("Restart Tiptop", () => _ = ready.Press())] : [("Update Tiptop", window!.ShowHelp)];
         return ($"Tiptop Remote\n{state}",
         [
             .. asks,

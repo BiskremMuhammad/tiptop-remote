@@ -162,7 +162,7 @@ await Test("with the switch off it only says so", async () =>
     await updates.Press();
     Same("noted 1900, Opens, quit", pc.Did);
 });
-await Test("looks about once an hour, and never while a computer is open", async () =>
+await Test("looks about once an hour, and only says so while a computer is open", async () =>
 {
     var pc = new PretendPc { Build = 0 };
     var updates = pc.Make();
@@ -173,14 +173,37 @@ await Test("looks about once an hour, and never while a computer is open", async
     await updates.Wake();
     await updates.Wake();
     Same(true, pc.Looks <= before + 1);
-    pc.IsBusy = true;
+    (pc.IsBusy, pc.Build, pc.Idle) = (true, 1900, TimeSpan.FromHours(9));
     before = pc.Looks;
-    for (var minute = 0; minute < 200; minute++) { await pc.After(60); await updates.Wake(); }
-    Same((before, ""), (pc.Looks, updates.Words));
+    for (var minute = 0; minute < 200; minute++) await pc.After(60);
+    Same(true, pc.Looks - before is >= 3 and <= 5);
+    Same((true, "1.27.130 is here", "Update", 0, ""), (updates.HasNewer, updates.Words, updates.Button, pc.Loads, pc.Did));
+    // Afterwards it loads soon.
+    (pc.IsBusy, pc.Idle) = (false, TimeSpan.Zero);
+    for (var minute = 0; minute < 10; minute++) await pc.After(60);
+    Same(("1.27.130 is ready", 1), (updates.Words, pc.Loads));
+    before = pc.Looks;
     // Somebody put the clock back.
     (pc.IsBusy, pc.Now) = (false, 1000);
     await pc.After(60);
     Same(before + 1, pc.Looks);
+});
+await Test("one that was taken back while this PC slept doesn't go in", async () =>
+{
+    foreach (var (build, looksWith, did) in new (uint, UpdateTrouble?, string)[] { (0, null, ""), (1900, UpdateTrouble.Offline, ""), (1900, null, "noted 1900, OpensQuietly, quit") })
+    {
+        var pc = new PretendPc();
+        var updates = pc.Make();
+        await updates.Tick();
+        Same("1.27.130 is ready", updates.Words);
+        (pc.Build, pc.LooksWith, pc.Idle) = (build, looksWith, TimeSpan.FromDays(2));
+        // The first minute after two days. Whoever ends the app then gets nothing either.
+        pc.Now += 2 * 24 * 60 * 60;
+        updates.Quits();
+        Same("", pc.Did);
+        for (var minute = 0; minute < 30; minute++) await pc.After(60);
+        Same(did, pc.Did);
+    }
 });
 await Test("says what went wrong only to whoever asked", async () =>
 {

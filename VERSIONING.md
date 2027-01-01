@@ -121,7 +121,9 @@ date 2027-01-05T10:00:00Z
 
 The order is fixed, and every line ends with one line feed. Later versions may add lines after `date`, which older apps don't read. The app makes the file's address itself: `Tiptop-Setup.exe` in the release `windows/v<version>+<build>` of `tiptop-updates`. So first the file goes out, then the list. Without a list nobody gets anything, and nothing breaks.
 
-The website's `/windows` leads to such a file. Every hour `windows-look.yml` asks GitHub whether our workflow built it, and compares it with the list.
+While a computer is open in either direction it looks and says that there is one, but loads nothing. By itself it puts in only what was the newest within the last hour, so a version that was taken back doesn't go in when a PC wakes up after days.
+
+The website's `/windows` leads to such a file. Every hour `windows-look.yml` asks GitHub whether our workflow built it, and compares it with the list. A file without a list is a mistake too.
 
 ## The wire protocol
 

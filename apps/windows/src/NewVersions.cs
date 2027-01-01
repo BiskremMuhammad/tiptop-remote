@@ -31,7 +31,7 @@ sealed class UpdateNotes
 enum UpdateStep { Quiet, Checking, UpToDate, Found, Downloading, Preparing, Ready, Offline, Failed, Unsafe }
 
 /// New versions of a copy that no store brings. The same rules as on a Mac: it looks about once an hour, and puts one in when nobody is connected
-/// and nobody is at this PC. The signature, the file and "never an older one" are the engine's. Everything here is on the window's thread.
+/// and nobody is at this PC. While somebody is connected it looks too and says that there is one, but by itself it loads nothing. The signature, the file and "never an older one" are the engine's. Everything here is on the window's thread.
 /// `isBusy`: somebody uses a computer through this app, or is in the middle of something. `idle`: nobody touched this PC for so long. `save`: keeps
 /// the notes. `quit`: ends the app. `then`: does something on the window's thread. `seconds`: the time.
 sealed class NewVersions(IVersions versions, UpdateNotes notes, Func<bool> byItself, Func<bool> isBusy, Func<TimeSpan> idle, Func<bool> isInFront, Func<bool> save, Action quit, Action<Action> then, Func<long> seconds)
@@ -42,8 +42,10 @@ sealed class NewVersions(IVersions versions, UpdateNotes notes, Func<bool> byIts
     INewer? found;
     ILoaded? loaded;
     bool isLooking, isLoading, isStopped, isStarted;
-    /// When it may look again by itself, and when it last did.
-    long next, looked = -Pause, upToDateAt;
+    /// It found one by itself while somebody was connected, and loads it afterwards.
+    bool isLeft;
+    /// When it may look again by itself, when it last did, and when it last heard what the newest one is.
+    long next, looked = -Pause, heardAt, upToDateAt;
 
     public event Action? Changed;
     public UpdateStep Step { get; private set; }
@@ -53,7 +55,9 @@ sealed class NewVersions(IVersions versions, UpdateNotes notes, Func<bool> byIts
     /// There is a newer one, and it isn't in yet. For the dot.
     public bool HasNewer => found != null;
 
-    public string Words => IsWaiting ? "Waits until nobody is connected" : Step switch
+    public string Words => IsWaiting ? "Waits until nobody is connected" : StepWords;
+    /// Also while it waits, for the menu near the clock.
+    public string StepWords => Step switch
     {
         UpdateStep.Checking => "Checking…",
         UpdateStep.UpToDate => "Up to date",
@@ -112,26 +116,35 @@ sealed class NewVersions(IVersions versions, UpdateNotes notes, Func<bool> byIts
     public async Task Tick()
     {
         if (Step == UpdateStep.UpToDate && seconds() - upToDateAt >= Hour) Show(UpdateStep.Quiet);
-        if (isStarted || isBusy()) return;
-        if (loaded != null)
+        if (isStarted) return;
+        var isFree = !isBusy();
+        if (isFree && loaded != null)
         {
             if (IsWaiting) { PutIn(Afterwards.Opens); return; }
-            if (byItself() && !WasTried && idle() >= Away) { PutIn(isInFront() ? Afterwards.Opens : Afterwards.OpensQuietly); return; }
+            if (byItself() && !WasTried && idle() >= Away)
+            {
+                if (IsFresh) PutIn(isInFront() ? Afterwards.Opens : Afterwards.OpensQuietly);
+                else await Look(false);
+                return;
+            }
         }
         // Or somebody put the clock back.
-        if (seconds() >= next || seconds() < looked) await Look(false);
+        if (isFree && isLeft || seconds() >= next || seconds() < looked) await Look(false);
     }
 
+    /// This PC may have slept for days, and the one that is ready may have been taken back since. So by itself only what was the newest within the last hour goes in.
+    bool IsFresh => seconds() - heardAt is >= 0 and < Hour;
+
     /// The window came to the front, or this PC woke up.
-    public Task Wake() => isBusy() ? Task.CompletedTask : Look(false);
+    public Task Wake() => Look(false);
 
     /// The person ends the app. Then nothing is cut off by it.
-    public void Quits() { if (loaded != null && byItself() && !WasTried) PutIn(Afterwards.StaysClosed, isEnding: true); }
+    public void Quits() { if (loaded != null && byItself() && !WasTried && IsFresh) PutIn(Afterwards.StaysClosed, isEnding: true); }
 
     async Task Look(bool byHand)
     {
         if (isLooking || isLoading || !byHand && seconds() - looked is >= 0 and < Pause) return;
-        isLooking = true;
+        (isLooking, isLeft) = (true, false);
         looked = seconds();
         next = looked + Random.Shared.NextInt64(45 * 60, Hour);
         // A short look shows nothing in between.
@@ -141,6 +154,7 @@ sealed class NewVersions(IVersions versions, UpdateNotes notes, Func<bool> byIts
         {
             var newest = await versions.Look(notes.Highest);
             isOver.Cancel();
+            heardAt = seconds();
             if (newest == null)
             {
                 // Also when the one that was here was taken back.
@@ -164,7 +178,9 @@ sealed class NewVersions(IVersions versions, UpdateNotes notes, Func<bool> byIts
             return;
         }
         finally { isLooking = false; }
-        if (byItself() && (byHand || !WasTried)) await Load(byHand);
+        if (!byItself() || !byHand && WasTried) return;
+        isLeft = !byHand && isBusy();
+        if (!isLeft) await Load(byHand);
     }
 
     async Task Load(bool byHand)

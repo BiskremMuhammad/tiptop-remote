@@ -3,7 +3,7 @@
 It reads what is public and can write nothing but one issue in this repo. It loads no installer: GitHub itself says the SHA-256 of each file it holds.
   the website's /windows   leads to one Tiptop-Setup.exe in a release of tiptop-updates, or isn't there yet
   GitHub's proof           release.yml on main built exactly that file
-  the signed list          our update key signed it. For the same build it names the same file, and the website is never ahead of it
+  the signed list          it is there and our update key signed it. For the same build it names the same file, and the website is never ahead of it
 """
 import base64, binascii, json, os, re, subprocess, sys, tempfile, urllib.error, urllib.request
 from pathlib import Path
@@ -77,9 +77,10 @@ def problem(there, asset, is_proved, listed):
     version, build = there
     if not asset: return "It leads to a file that isn't there."
     if not is_proved: return "No proof says that our workflow on main built this file."
+    if listed is None: return "There is no signed list for updates. Without one the website gives out nothing, and no Tiptop learns of a new version."
     if listed is False: return "Our key didn't sign the list for updates. No Tiptop takes anything from it."
-    if listed and build > listed["build"]: return "The website gives out a newer version than the signed list names."
-    if listed and build == listed["build"] and (version, *asset) != (listed["version"], listed["size"], listed["sum"]): return "The file is another one than the signed list names."
+    if build > listed["build"]: return "The website gives out a newer version than the signed list names."
+    if build == listed["build"] and (version, *asset) != (listed["version"], listed["size"], listed["sum"]): return "The file is another one than the signed list names."
     return None
 
 

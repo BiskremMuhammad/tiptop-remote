@@ -33,6 +33,5 @@ with tempfile.TemporaryDirectory() as place:
 there, asset = ("1.27.105", 1800), (5, "a" * 64)
 ok("all is well", problem(there, asset, True, good) is None)
 ok("an older version than the newest", problem(("1.27.104", 1790), (7, "b" * 64), True, good) is None)
-ok("before the first list", problem(there, asset, True, None) is None)
-for what, values in {"no file": (there, None, True, good), "no proof": (there, asset, False, good), "a wrong list": (there, asset, True, False), "ahead of the list": (("1.27.106", 1801), asset, True, good),
+for what, values in {"no file": (there, None, True, good), "no proof": (there, asset, False, good), "no list": (there, asset, True, None), "a wrong list": (there, asset, True, False), "ahead of the list": (("1.27.106", 1801), asset, True, good),
                      "another sum": (there, (5, "b" * 64), True, good), "another size": (there, (6, "a" * 64), True, good)}.items(): ok(f"told: {what}", problem(*values))
