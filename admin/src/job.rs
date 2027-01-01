@@ -241,7 +241,7 @@ impl Job {
     /// $word: what the owner's passkey signed, or what to hold. A no from here means that GitHub surely didn't take it.
     pub fn start(&self, word: &Value) -> Result<()> {
         let locked = lock_for(&self.settings.lock, word.to_string().as_bytes());
-        let body = json!({ "ref": "main", "inputs": { "yes": locked.ok_or(Fail::BROKEN)? } });
+        let body = json!({ "ref": "main", "inputs": { "signed": locked.ok_or(Fail::BROKEN)? } });
         // So that nothing after this can fail before GitHub heard it.
         self.login(false)?;
         match self.ask("actions/workflows/release.yml/dispatches", Some(body)) {
