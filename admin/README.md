@@ -39,7 +39,7 @@ Versions, tests, and whether the server, the website and the signer answer. All 
 
 - **What nobody told it, it says so.** iPhone and Android testers have what our own release run handed to the stores, whatever GitHub calls the whole run (`stores` in `src/board.rs`). The stores' public versions need a key, so they are "Not known here yet".
 - **It can't decide that something goes out.** "Release to everybody" asks a super admin's second passkey, which is only for that and signs nobody in (`src/release.rs`). The server locks what it signed and starts the job in the update repository (`src/job.rs`). The job checks the yes with a public half that doesn't stand here. "Hold" and, for a day after a release, "Take back" need no finger: they can only keep something back. Our GitHub app may only start and stop jobs there. Each platform has its own files there, and its name is one of the signed lines. Windows has a list in our own form (`windows.txt`), and there is none before its first version. "Out for everybody" stands there only once the public list says so.
-- **It needs three settings:** `ADMIN_RELEASE_APP`, `ADMIN_RELEASE_KEY` and `ADMIN_RELEASE_LOCK`. Without them, or with a wrong one, the page starts all the same and "Release…" opens the signer's own window on the owner's Mac, as before.
+- **It needs three settings:** `ADMIN_RELEASE_APP`, `ADMIN_RELEASE_KEY` and `ADMIN_RELEASE_LOCK`. Without them, or with a wrong one, the page starts all the same and says that releasing from here doesn't work yet.
 - **Pictures** in `page/img/` are twice as large as they are shown. Only they may stay in the browser, for an hour. "Appearance" is kept in the browser too, and nothing else.
 
 ## Insights

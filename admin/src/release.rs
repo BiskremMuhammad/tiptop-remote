@@ -238,6 +238,8 @@ struct Now {
     has_mail: bool,
     /// What everybody gets right now. The board looks less often.
     everybody: Option<board::Version>,
+    /// Whether any version ever went out from here.
+    was_out: bool,
 }
 
 impl Releases {
@@ -327,6 +329,7 @@ async fn look(app: &App, of: Platform, is_fresh: bool) -> Result<(Now, Option<He
     }?;
     let mut now = stands(&now_seen, one.sent(), now() / 1000);
     now.everybody = now_seen.everybody;
+    now.was_out = now_seen.released.out.is_some();
     Ok((now, now_seen.held))
 }
 

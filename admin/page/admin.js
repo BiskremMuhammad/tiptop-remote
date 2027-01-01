@@ -198,6 +198,11 @@ function built({ build, made }) {
   const time = Date.parse(made)
   return `Build ${build}` + (time ? ', ' + when(time).split(',')[0].replace(/ \d{4}$/, '') : '')
 }
+/** What is new in exactly that version. A list names two versions of one day alike, and then only the newest one is certain. */
+function notes(name, isNewest) {
+  const all = board.new.filter(one => plain(one.version) === name)
+  return isNewest || all.length === 1 ? all[0] : undefined
+}
 /** What we know of one platform. Only what somebody told us: what nobody told us says so. */
 function known(id) {
   const { new: news, testers, stores } = board, everybody = releases.mac?.everybody || board.everybody
@@ -209,16 +214,16 @@ function known(id) {
     const sent = [stores?.iphone, stores?.android].find(one => one?.version === newest)
     const isNewest = one => Boolean(newest && one && one.name === plain(newest) && (sent ? one.build >= sent.build : newest === one.name))
     return { testers: has?.name, build: has?.build, testersNote: has ? built(has) : 'No answer', all: everybody?.name, allNote: everybody ? built(everybody) : 'No answer',
-      hasNewest: isNewest(has), isOut: isNewest(everybody), canRelease: Boolean(testers && everybody && testers.build > everybody.build) }
+      hasNewest: isNewest(has), isOut: isNewest(everybody), news: notes(has?.name, isNewest(has)) }
   }
   if (id === 'windows') {
     // There may be no version yet, for nobody. That is known only when the server could look.
-    const { state, version, everybody: out } = releases.windows || {}
-    return { testers: version?.name, testersNone: 'None yet', testersNote: version ? built(version) : 'No test version for Windows', all: out?.name, allNone: ['off', 'unknown', undefined].includes(state) ? undefined : 'None yet', allNote: out ? built(out) : '' }
+    const { state, version, wasOut, everybody: out } = releases.windows || {}
+    return { testers: version?.name, testersNone: 'None yet', testersNote: version ? built(version) : 'No test version for Windows', all: out?.name, allNone: ['off', 'unknown', undefined].includes(state) ? undefined : wasOut ? 'None' : 'None yet', allNote: out ? built(out) : '', news: notes(version?.name) }
   }
   const one = stores?.[id]
   return { testers: one && plain(one.version), testersNone: stores ? 'Not known here yet' : 'No answer', testersNote: one ? `${PLATFORMS[id].testers}, build ${one.build}` : stores ? 'None of the last releases went there' : '',
-    allNote: `Only ${PLATFORMS[id].store} can say`, hasNewest: Boolean(newest && one?.version === newest) }
+    allNote: `Only ${PLATFORMS[id].store} can say`, hasNewest: Boolean(newest && one?.version === newest), news: news.find(each => each.version === one?.version) }
 }
 
 const isSilent = () => !board.new.length && !board.everybody && !board.testers && !board.stores
@@ -288,15 +293,8 @@ const DRAW = {
       el('dl', { class: 'num' }, el('dt', {}, 'Testers'), says(now[id].testers, now[id].testersNone), el('dt', {}, 'Everybody'), says(now[id].all, id === 'mac' ? '' : 'Not known'))))
     const signer = signerIs()
     const names = { mac: 'Mac', iphone: 'iPhone, iPad', android: 'Android' }
-    // The same window as behind "Release…". There the owner sees why it waits.
-    const waits = (words, note) => {
-      if (releases.mac?.state !== 'off' || !isMac || me.role !== 'super' || !['awake', 'stopped'].includes(signer)) return go('releases/mac', words, note)
-      const one = el('button', { type: 'button', class: 'row' }, el('div', {}, el('b', {}, words), el('small', {}, note)), icon('chev', 'chev'))
-      one.onclick = signerWindow
-      return one
-    }
     const needs = !newest ? [] : ['mac', 'iphone', 'android'].filter(id => (id === 'mac' ? board.testers && board.everybody : board.stores) && !now[id].hasNewest).map(id =>
-      (id === 'mac' ? waits : go.bind(null, 'releases/' + id))(`${PLATFORMS[id].name} testers don’t have ${newest}`, id !== 'mac' ? (isShipping ? 'It’s on its way' : 'It wasn’t sent') : { stopped: 'The signer has stopped', awake: 'It waits for the signer', silent: 'No sign of life from the signer', unknown: 'We can’t see the signer right now' }[signer]))
+      go('releases/' + id, `${PLATFORMS[id].name} testers don’t have ${newest}`, id !== 'mac' ? (isShipping ? 'It’s on its way' : 'It wasn’t sent') : { stopped: 'The signer has stopped', awake: 'It waits for the signer', silent: 'No sign of life from the signer', unknown: 'We can’t see the signer right now' }[signer]))
     if (newest && some.length && !now.mac.isOut) needs.unshift(go('releases/' + some[0], `Try ${newest} on your devices`, list(some.flatMap(id => names[id].split(', ')))))
     if (signer === 'silent' || signer === 'stopped' && now.mac.hasNewest) needs.push(go('server', signer === 'silent' ? 'No sign of life from the signer' : 'The signer has stopped', 'New Mac versions wait'))
     if (me.testersToDo?.people) needs.push(go('testers', (me.testersToDo.people === 1 ? '1 tester' : me.testersToDo.people + ' testers') + ' to add or take off', 'At ' + list(me.testersToDo.at.map(id => STORES[id].whose))))
@@ -308,7 +306,7 @@ const DRAW = {
         row('Tests of the newest change', '', tests ? result(tests)[0] : dot('No answer', 'bad'))))]
   },
   releases(me, id) {
-    const at = Math.max(0, IDS.indexOf(id)), [now, news] = [known(IDS[at]), board.new[0]]
+    const at = Math.max(0, IDS.indexOf(id)), now = known(IDS[at]), { news } = now
     const choose = one => { history.replaceState(null, '', '#/releases/' + one); draw() }
     const choice = el('div', { class: 'choice', role: 'group', 'aria-label': 'Platform' }, ...IDS.map(one => {
       const each = el('button', { type: 'button', 'aria-pressed': one === IDS[at] }, PLATFORMS[one].name)

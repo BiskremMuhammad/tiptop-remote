@@ -29,7 +29,7 @@ function release(me, id, now) {
   const quietly = (words, work) => { const one = el('button', { type: 'button', class: 'link quietly' }, words); one.onclick = work; return one }
   const { store, updates } = PLATFORMS[id], it = releases[id]
   if (store) return says(now.testers ? `Releasing from here doesn’t work yet. It goes out by hand, at ${store}.` : 'Nothing to release yet.')
-  if (it?.state === 'off') return id === 'mac' ? releaseOnMac(me, now) : says('Releasing from here doesn’t work yet.')
+  if (it?.state === 'off') return says('Releasing from here doesn’t work yet.')
   if (!it || it.state === 'unknown' || id === 'mac' && (!now.testers || !now.all)) return says('We can’t see the versions right now.')
   const state = standing(id), { version, canHold, holdFailed, hasMail } = it, isSuper = me.role === 'super'
   const mail = hasMail ? ' GitHub’s mail says why.' : ''
@@ -125,33 +125,4 @@ function lineCard({ key }) {
     copy.textContent = 'Copied'
   })
   asking(el('h2', {}, 'Copy this to your Mac'), el('p', {}, 'Paste it in Terminal, where the setup waits.'), el('code', { class: 'whole' }, line), el('div', { class: 'end' }, said(), copy, closer('Done')))
-}
-
-/* Until the setup ran: the signer's own window on the owner's Mac. Goes with the next change after it. */
-
-/** Everything that counts happens there: it says what goes out, asks for the finger and decides. This page tells it nothing. */
-const SIGNER = 'http://localhost:47201/?window'
-// An iPad calls itself a Mac, but has fingers.
-const isMac = /^Mac/.test(navigator.platform) && !navigator.maxTouchPoints
-
-function releaseOnMac(me, now) {
-  const says = words => [el('p', { class: 'soft' }, words)]
-  if (!now.testers || !now.all) return says('We can’t see the versions right now.')
-  if (!now.canRelease) return says(now.hasNewest || !board.new[0] ? 'Everybody has what the testers have.' : plain(board.new[0].version) + ' isn’t with the testers yet.')
-  if (me.role !== 'super') return says('Only super admins release.')
-  const one = el('button', { type: 'button', class: 'main' }, 'Release…')
-  one.onclick = () => askRelease(now)
-  return [one]
-}
-/** Only after a press by a person. */
-function signerWindow() {
-  window.open(SIGNER, '_blank', 'popup,noopener,noreferrer,width=420,height=600')
-  openCard(el('div', { class: 'ask' }, el('h2', {}, 'Go on in the small window'), el('p', {}, 'Nothing opened? Release from your Mac.'), el('div', { class: 'end' }, closer('Done', 'main'))))
-}
-function askRelease(now) {
-  if (!isMac) return openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, 'Release on your Mac'), el('p', {}, 'Open this page there. It asks for Touch ID.'), el('div', { class: 'end' }, closer('Done', 'main'))))
-  const start = el('button', { type: 'button', class: 'main' }, 'Continue')
-  start.onclick = signerWindow
-  openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, `Release ${now.testers} to everybody?`), el('p', {}, 'Until releasing is set up here, a small window on your Mac asks for Touch ID.'),
-    el('div', { class: 'end' }, start, closer('Not now'))))
 }
