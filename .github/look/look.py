@@ -2,7 +2,8 @@
 
 It only reads what is public, and can write nothing but issues in this repo. It says each thing once, reminds once a day, and closes its issue by itself when all is well again.
 What is watched stands in watch.json, next to this file:
-  mac      the file with the SHA-256 of the disk images that /mac may give out. It may also give out the zip of the signer's public list
+  mac      the file with the SHA-256 of the disk images that /mac may give out. It may also give out the zip of the signer's public list, and the
+           signer's disk image beside that zip
   builds   the workflow that makes a version when one is to ship, or nothing. Days without one are normal
   signer   {"repo", "login", "stoppers", "lists"}: where the signed versions lie, the name of the signer's app, who may stop it in which repo, and the
            addresses of its lists, or nothing
@@ -73,8 +74,9 @@ def the_mac_file():
         for file in release["assets"]:
             if file["name"] != urllib.parse.unquote(there[3]): continue
             if (file.get("digest") or "").removeprefix("sha256:") in allowed: return
-            # The signer's own file, in the list for everybody. Whoever puts another one in its place can't do that as the signer.
-            if there[1] == signer["repo"] != REPO and file["uploader"]["login"] == signer["login"] and f'<enclosure url="{to}"'.encode() in ask(signer["lists"][0])[2]: return
+            # The signer's own file, in the list for everybody, or the disk image with the same name in the same release. Whoever puts another one in its place can't do that as the signer.
+            listed = re.sub(r"\.dmg$", ".zip", to)
+            if there[1] == signer["repo"] != REPO and file["uploader"]["login"] == signer["login"] and f'<enclosure url="{listed}"'.encode() in ask(signer["lists"][0])[2]: return
     elif code >= 500: raise ValueError(f"the website answers {code}")
     wrong["The download for the Mac isn't the expected one"] = (
         f"The website's address for the Mac gives out a file that is neither the signer's public version nor in `{watch['mac']}` on main. If a disk image was just put there by hand, its line is missing. "
@@ -114,7 +116,7 @@ def the_builds():
     runs = github(f"repos/{REPO}/actions/workflows/{watch['builds']}/runs?event=push&branch=main&per_page=1")["workflow_runs"]
     # The time of its last try.
     if not runs or now - at(runs[0]["run_started_at"]) < 3 * HOUR: return
-    # What GitHub calls the whole run says little: it is a failure too when only a second try found a Mac. The proof is made after everything else.
+    # What GitHub calls the whole run says little: it is a failure too when only a second try found a Mac. The proof is made after the tests and the Mac's build.
     jobs = github(f"repos/{REPO}/actions/runs/{runs[0]['id']}/jobs?filter=latest&per_page=100")["jobs"]
     if any(job["name"] == "proof" and job["conclusion"] == "success" for job in jobs): return
     wrong["No version was built"] = (f"The last version that was to ship began more than three hours ago, and `{watch['builds']}` didn't finish it. "

@@ -2,7 +2,7 @@
 //! Only what we saw ourselves or what is public. There are no people in it: a download is a download, also by our own tests and by robots.
 use crate::{
     App,
-    board::{REPO, SIGNER, last_page, news, short},
+    board::{REPO, SIGNER, has_two_proofs, last_page, news, short},
     fail::{Fail, Result},
     secret::Cookie,
     store::{self, now},
@@ -332,13 +332,20 @@ fn ended(text: &str) -> Option<Vec<(u64, String, String, String)>> {
     Some(ours.collect())
 }
 
-/// Whether it was built, and how the two stores' testers got it. GitHub has few Macs, so the iPhone has three tries, and one good one is enough.
+/// Whether the Mac app was built, and how the two stores' testers got it. GitHub has few Macs, so the iPhone has three tries, and one good one is enough.
 fn ways(text: &str) -> Option<(bool, Way, Way)> {
     let page: Value = serde_json::from_str(text).ok()?;
     let jobs = page["jobs"].as_array()?;
-    let built = jobs
-        .iter()
-        .any(|job| job["name"] == "proof" && job["conclusion"] == "success");
+    let is_proved = |name: &str| {
+        jobs.iter()
+            .any(|job| job["name"] == name && job["conclusion"] == "success")
+    };
+    let built = is_proved("proof");
+    let others = if has_two_proofs(jobs) {
+        is_proved("proof-others")
+    } else {
+        built
+    };
     let way = |names: &[&str]| {
         let ours = || {
             jobs.iter()
@@ -348,7 +355,7 @@ fn ways(text: &str) -> Option<(bool, Way, Way)> {
         let at = good.and_then(|job| job["completed_at"].as_str());
         let how = if good.is_some() {
             How::Sent
-        } else if !built || ours().any(|job| job["conclusion"] != "skipped") {
+        } else if !others || ours().any(|job| job["conclusion"] != "skipped") {
             How::Failed
         } else {
             How::ByHand
@@ -605,6 +612,16 @@ mod tests {
         assert_eq!(
             by_hand,
             (true, way(How::ByHand, None), way(How::ByHand, None))
+        );
+        // The Mac went out, and the others stayed because one of them wasn't built.
+        let alone = jobs(&[
+            ("proof", "success"),
+            ("proof-others", "skipped"),
+            ("testflight", "skipped"),
+        ]);
+        assert_eq!(
+            alone,
+            (true, way(How::Failed, None), way(How::Failed, None))
         );
         assert_eq!(
             jobs(&[("apple", "failure")]),

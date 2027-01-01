@@ -535,7 +535,7 @@ fn releases(text: &str) -> Option<Vec<(u64, String)>> {
 }
 
 /// Which apps a finished run sent on, and which it should have but didn't. GitHub has few Macs, so the iPhone has three tries, and one good one is enough.
-/// Without the proof none may leave. With it the Mac's signer takes the Mac app.
+/// Without its proof none may leave. With it the Mac's signer takes the Mac app. Earlier one proof was for all.
 /// What a run wasn't told to send is in neither: Windows, and earlier the others too, go out by hand.
 fn went(text: &str) -> Option<(Vec<&'static str>, Vec<&'static str>)> {
     let page: Value = serde_json::from_str(text).ok()?;
@@ -546,13 +546,22 @@ fn went(text: &str) -> Option<(Vec<&'static str>, Vec<&'static str>)> {
             .filter(|job| names.iter().any(|name| job["name"] == *name));
         ours.filter_map(|job| job["conclusion"].as_str()).collect()
     };
-    let proof = ended(&["proof"]).contains(&"success");
+    let of_others = if has_two_proofs(jobs) {
+        "proof-others"
+    } else {
+        "proof"
+    };
     let (mut went, mut missing) = (vec![], vec![]);
-    for (app, names) in [
-        ("Mac", &["proof"][..]),
-        ("iPhone", &["testflight", "testflight-2", "testflight-3"]),
-        ("Android", &["google-play"]),
+    for (app, proof, names) in [
+        ("Mac", "proof", &["proof"][..]),
+        (
+            "iPhone",
+            of_others,
+            &["testflight", "testflight-2", "testflight-3"],
+        ),
+        ("Android", of_others, &["google-play"]),
     ] {
+        let proof = ended(&[proof]).contains(&"success");
         let ended = ended(names);
         if proof && ended.contains(&"success") {
             went.push(app);
@@ -561,6 +570,11 @@ fn went(text: &str) -> Option<(Vec<&'static str>, Vec<&'static str>)> {
         }
     }
     Some((went, missing))
+}
+
+/// Since 2027 the Mac has a proof of its own, and the other three have one together.
+pub fn has_two_proofs(jobs: &[Value]) -> bool {
+    jobs.iter().any(|job| job["name"] == "proof-others")
 }
 
 /// The number of the last page: `<https://…&page=1723>; rel="last"`.
@@ -711,6 +725,23 @@ mod tests {
         // Before the stores had their jobs, and while one is switched off, it goes by hand.
         let by_hand = [("proof", "success"), ("testflight", "skipped")];
         assert!(says(&by_hand).is_empty());
+
+        // Two proofs: the Mac went out, and the others stayed because one of them wasn't built.
+        let alone = [
+            ("proof", "success"),
+            ("together", "skipped"),
+            ("proof-others", "skipped"),
+            ("testflight", "skipped"),
+            ("google-play", "skipped"),
+        ];
+        assert_eq!(says(&alone), ["iPhone", "Android"]);
+        let all = [
+            ("proof", "success"),
+            ("proof-others", "success"),
+            ("testflight", "success"),
+            ("google-play", "success"),
+        ];
+        assert!(says(&all).is_empty());
 
         let run = |from: &str, commit: &str| json!({ "id": 1, "head_sha": commit, "head_repository": { "full_name": from } });
         let sha = "a".repeat(40);
