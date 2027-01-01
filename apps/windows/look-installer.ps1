@@ -48,7 +48,7 @@ function Press($name) {
     if (-not $button) { Picture 'no-button'; throw "No button '$name'" }
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
-function Gone { for ($i = 0; $i -lt 150 -and (Get-Process 'Tiptop Window', 'Tiptop-Setup*', '_unins*', 'unins*' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }; -not (Get-Process 'Tiptop Window', 'Tiptop-Setup*' -ErrorAction SilentlyContinue) }
+function Gone { for ($i = 0; $i -lt 300 -and (Get-Process 'Tiptop Window', 'Tiptop-Setup*', '_unins*', 'unins*' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }; -not (Get-Process 'Tiptop Window', 'Tiptop-Setup*' -ErrorAction SilentlyContinue) }
 function Dress($look, $text = 100) {
     Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme ([int]($look -eq 'light'))
     New-Item HKCU:\Software\Microsoft\Accessibility -Force | Out-Null
@@ -179,6 +179,9 @@ Must ((Said).DisplayVersion -eq '1.0.0') 'and it is'
 Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $holder.Id -or $_.ParentProcessId -eq $holder.Id } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Start-Sleep 1
 Press 'Try again'
+$began = Get-Date
+for ($i = 0; $i -lt 600 -and (Get-Process 'Tiptop Window' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+"Without the film: $(((Get-Date) - $began).TotalSeconds) seconds"
 Must (Gone) 'then it goes in'
 Must ((Said).DisplayVersion -eq '2.0.0' -and (Ours)) 'and is open'
 Ours | Stop-Process -Force

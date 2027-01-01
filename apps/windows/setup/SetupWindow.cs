@@ -226,9 +226,11 @@ sealed class SetupWindow : Window
         var (clock, shown) = (Stopwatch.StartNew(), 0.0);
         while (!isOver && shown < 1)
         {
-            await Frame();
             var time = Math.Min(1, clock.Elapsed.TotalSeconds / 1.5);
             var wanted = of == Page.Removing ? time : Math.Min(time, part);
+            // Nothing new to show: the PC has the files to write.
+            if (wanted <= shown) { await Task.Delay(30); continue; }
+            await Frame();
             shown = Math.Max(shown, Math.Min(wanted, shown + 0.04));
             if (!isOver) Set(shown);
         }
@@ -246,10 +248,13 @@ sealed class SetupWindow : Window
         if (!Look.IsStill)
         {
             asleep.Visibility = Visibility.Hidden;
-            for (var clock = Stopwatch.StartNew(); ;)
+            // Half a second. A PC that is busy for a moment shows the turn later, and doesn't leave it out.
+            var (clock, time) = (Stopwatch.StartNew(), 0.0);
+            while (true)
             {
                 await Frame();
-                var time = Math.Min(1, clock.Elapsed.TotalSeconds / 0.5);
+                time = Math.Min(1, time + Math.Min(0.05, clock.Elapsed.TotalSeconds) / 0.5);
+                clock.Restart();
                 var eased = 1 - Math.Pow(1 - time, 3);
                 awake.Source = pictures[(int)Math.Round(eased * 15)];
                 awake.Margin = new Thickness(9 - 9 * eased, 0, 0, 0);
