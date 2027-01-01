@@ -88,22 +88,17 @@ impl Drop for Place {
 }
 
 #[test]
-fn a_release_knows_the_macs_key_and_our_address_only() {
-    let mac = include_str!("../../../../apps/mac/Config/App.xcconfig");
-    let key = mac
-        .lines()
-        .find_map(|line| line.strip_prefix("TIPTOP_UPDATE_KEY = "));
-    let ours = Source::ours();
-    assert_eq!(STANDARD.encode(ours.key), key.unwrap().trim());
-    assert!(
-        ours.only_https
-            && ours
-                .list
-                .starts_with("https://updates.tiptop.biskremer.com/")
+fn a_release_knows_our_key_and_our_address_only() {
+    let ours = Source::ours().unwrap();
+    assert_eq!(STANDARD.encode(ours.key), KEY);
+    assert!(ours.only_https);
+    assert_eq!(
+        ours.list,
+        "https://updates.tiptop.biskremer.com/windows.txt"
     );
-    assert!(
-        ours.files
-            .starts_with("https://github.com/BiskremMuhammad/tiptop-updates/")
+    assert_eq!(
+        ours.files,
+        "https://github.com/BiskremMuhammad/tiptop-updates/releases/download"
     );
 }
 

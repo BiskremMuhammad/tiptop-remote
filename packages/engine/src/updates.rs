@@ -41,18 +41,13 @@ pub(crate) struct Source {
 }
 
 impl Source {
-    pub(crate) fn ours() -> Self {
-        Self {
+    pub(crate) fn ours() -> Option<Self> {
+        Some(Self {
             list: "https://updates.tiptop.biskremer.com/windows.txt".into(),
             files: "https://github.com/BiskremMuhammad/tiptop-updates/releases/download".into(),
-            // `TIPTOP_UPDATE_KEY` of the Mac app, and a test holds the two together.
-            key: [
-                0x58, 0xb7, 0x58, 0x12, 0x85, 0x18, 0xdd, 0xfc, 0xc0, 0x5d, 0x8f, 0xa3, 0x7c, 0x97,
-                0x2c, 0x79, 0x4a, 0x86, 0xe6, 0xd5, 0x5b, 0x43, 0xce, 0xb6, 0x8b, 0x21, 0x09, 0x66,
-                0x91, 0xa4, 0xec, 0x8d,
-            ],
+            key: STANDARD.decode(KEY).ok()?.try_into().ok()?,
             only_https: true,
-        }
+        })
     }
 
     /// For trying a real update on GitHub's machine. Never in a release.
@@ -67,6 +62,8 @@ impl Source {
     }
 }
 
+/// The public half of our update key, the same as `TIPTOP_UPDATE_KEY` of the Mac app. `.github/release/test.sh` compares the two.
+const KEY: &str = "WLdYEoUY3fzAXY+jfJcseUqG5tVbQ862iyEJZpGk7I0=";
 const PURPOSE: &str = "tiptop windows update v1";
 const FILE: &str = "Tiptop-Setup.exe";
 const LARGEST_LIST: usize = 4096;

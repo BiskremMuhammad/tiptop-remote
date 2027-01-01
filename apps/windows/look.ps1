@@ -119,7 +119,7 @@ foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
     See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look late:300 shot:session-slow-$look press:Leave wait:1800 shot:left-$look"
     # Esc goes back one page at a time, and Done too.
-    foreach ($scene in ([ordered]@{ none = 'Up_to_date'; offline = 'No_internet'; found = '1.27.130_is_here'; loading = 'Downloading_1.27.130,_40%'; ready = '1.27.130_is_ready'; unsafe = 'The_update_wasn’t_safe,_so_Tiptop_left_it_out' }).GetEnumerator()) {
+    foreach ($scene in ([ordered]@{ none = 'Up_to_date'; offline = 'No_internet'; found = '1.27.130_is_here'; loading = 'Downloading_1.27.130,_40%'; ready = '1.27.130_is_ready'; unsafe = "The_update_wasn’t_safe,_so_Tiptop_left_it_out" }).GetEnumerator()) {
         $more = switch ($scene.Key) {
             'found' { "press:Done wait:900 shot:update-dot-$look" }
             'loading' { 'press:Cancel says:1.27.130_is_here' }

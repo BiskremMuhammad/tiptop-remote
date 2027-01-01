@@ -45,7 +45,11 @@ impl Updater {
         if !matches!(moving::package(), Ok(None)) {
             return Err(UpdateError::Failed);
         }
-        Ok(Self::with(Source::ours(), folder, own))
+        Ok(Self::with(
+            Source::ours().ok_or(UpdateError::Failed)?,
+            folder,
+            own,
+        ))
     }
 
     /// Deletes what the last update left. Not while one is loaded.
