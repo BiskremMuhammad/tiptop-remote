@@ -41,6 +41,24 @@ sealed class SetupWindow : Window
     bool isOver, wasStopped;
     IntPtr handle;
 
+    /// As soft as in the app: a blur of 26, which WPF counts three times as wide. Drawn once into a picture, because a blur costs the processor more
+    /// than all the rest of this window, for every frame.
+    static Image Shadow(Brush shade, double scale)
+    {
+        const double around = 80, wide = 264, high = 39;
+        var oval = new Ellipse { Width = wide, Height = high, Fill = shade, Margin = new Thickness(around), Effect = new BlurEffect { Radius = 78, RenderingBias = RenderingBias.Quality } };
+        var whole = new Size(wide + 2 * around, high + 2 * around);
+        oval.Measure(whole);
+        oval.Arrange(new Rect(whole));
+        var drawn = new RenderTargetBitmap((int)Math.Ceiling(whole.Width * scale), (int)Math.Ceiling(whole.Height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        drawn.Render(oval);
+        drawn.Freeze();
+        var picture = new Image { Source = drawn, Width = whole.Width, Height = whole.Height };
+        Canvas.SetLeft(picture, 88 - around);
+        Canvas.SetTop(picture, 303 - around);
+        return picture;
+    }
+
     static Image Picture() => new() { Width = 440, Height = 352, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(9, 0, 0, 0) };
 
     public SetupWindow(Page start, IWork? work)
@@ -58,14 +76,7 @@ sealed class SetupWindow : Window
         (asleep.Source, awake.Source) = (Look.Picture("asleep", scale), Look.Picture("turn-00", scale));
         foreach (var one in new[] { asleep, awake }) RenderOptions.SetBitmapScalingMode(one, BitmapScalingMode.HighQuality);
         var stage = new Canvas { Width = 440, Height = 352 };
-        // As soft as in the app: a blur of 26, which WPF counts three times as wide.
-        if (look.Shadow is { } shade)
-        {
-            var shadow = new Ellipse { Width = 264, Height = 39, Fill = shade, Effect = new BlurEffect { Radius = 78, RenderingBias = RenderingBias.Quality }, CacheMode = new BitmapCache() };
-            Canvas.SetLeft(shadow, 88);
-            Canvas.SetTop(shadow, 303);
-            stage.Children.Add(shadow);
-        }
+        if (look.Shadow is { } shade) stage.Children.Add(Shadow(shade, scale));
         stage.Children.Add(asleep);
         stage.Children.Add(awake);
         pc = new Border { Child = stage, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
