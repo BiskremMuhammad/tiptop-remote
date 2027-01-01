@@ -4,6 +4,7 @@ use crate::{
     config::mailbox,
     fail::{Fail, Result},
     limits::{Rule, caller},
+    release,
     secret::{Cookie, Hash, random, text},
     store::{self, Id, User},
     team, testers,
@@ -323,6 +324,7 @@ fn inside(db: &rusqlite::Transaction, user: &User, cookie: &Hash) -> Result<Valu
         .transpose()?;
     Ok(
         json!({ "state": "in", "email": user.email, "role": user.role, "ways": ways, "passkeys": passkeys, "testersToDo": to_do, "sessions": sessions, "log": log,
+        "releaseKey": release::shown(db, user)?,
         "code": store::count(db, "authenticators", &user.id)? > 0, "recoveryLeft": store::count(db, "recovery", &user.id)? }),
     )
 }

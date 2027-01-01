@@ -6,6 +6,7 @@ mod fail;
 mod insights;
 mod limits;
 mod login;
+mod release;
 mod second;
 mod secret;
 mod store;
@@ -200,6 +201,7 @@ pub fn router(config: Config) -> Result<Router, String> {
         .route("/api/setup", post(second::set_up))
         .route("/api/passkey", post(second::add_passkey))
         .route("/api/code", post(second::add_code))
+        .route("/api/releasekey", post(release::add_key))
         .route("/api/ask", post(second::ask))
         .route("/api/do", post(second::act));
     Ok(router
