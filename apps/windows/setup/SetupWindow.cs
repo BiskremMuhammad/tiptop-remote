@@ -193,6 +193,7 @@ sealed class SetupWindow : Window
             isOver = true;
             var hasOne = System.IO.File.Exists(Program.App);
             Show(to == Page.Removing ? Page.RemoveFailed : wasStopped ? hasOne ? Page.Update : Page.Install : hasOne ? Page.UpdateFailed : Page.Failed);
+            Activate();
             return;
         }
         part = 1;

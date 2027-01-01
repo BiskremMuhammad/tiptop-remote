@@ -166,9 +166,10 @@ begin
     Says('That didn’t work', 'Open the file again.', 'Close', '');
 end;
 
-// $54: visible, without taking the front or the keyboard. $94: the same, hidden.
-function SetWindowPos(Handle, Behind: HWND; X, Y, Width, Height: Integer; How: Cardinal): Boolean;
-external 'SetWindowPos@user32.dll stdcall';
+function SetWindowLong(Handle: HWND; Which, Value: Longint): Longint;
+external 'SetWindowLongW@user32.dll stdcall';
+function SetLayeredWindowAttributes(Handle: HWND; Key: Cardinal; Opacity: Byte; How: Cardinal): Boolean;
+external 'SetLayeredWindowAttributes@user32.dll stdcall';
 
 // How far it is, of 1000. Somebody who cancels is heard here too, and then Inno Setup takes back what it did.
 procedure CurInstallProgressChanged(Part, All: Integer);
@@ -178,18 +179,21 @@ begin
   if not IsStopping and CheckForMutexes('Tiptop-Setup-stop-' + IntToStr(Window)) then begin
     IsStopping := True;
     Log('Our window calls it off');
-    // Inno Setup takes a cancel only while its own window is visible (`TMainForm.Close`). So for this moment it is, far outside of every screen.
-    SetWindowPos(WizardForm.Handle, 0, -32000, -32000, 1, 1, $54);
+    // Inno Setup takes a cancel only while its own window is shown (`TMainForm.Close`). So for this moment it is, fully transparent.
+    SetWindowLong(WizardForm.Handle, -20, $80080);
+    SetLayeredWindowAttributes(WizardForm.Handle, 0, 0, 2);
+    WizardForm.Visible := True;
     WizardForm.CancelButton.Visible := True;
     WizardForm.CancelButton.Enabled := True;
     WizardForm.Close;
-    SetWindowPos(WizardForm.Handle, 0, -32000, -32000, 1, 1, $94);
+    WizardForm.Visible := False;
   end;
 end;
 
 procedure CancelButtonClick(Page: Integer; var Cancel, Confirm: Boolean);
 begin
   Confirm := False;
+  Log('It is called off');
 end;
 
 // Windows can't move or delete a program that runs, and Tiptop stays near the clock. Only the one in this folder: the Store's has the same name.
