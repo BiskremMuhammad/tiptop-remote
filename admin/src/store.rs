@@ -119,6 +119,15 @@ CREATE TABLE IF NOT EXISTS looks (at INTEGER PRIMARY KEY, ms INTEGER) STRICT;
 CREATE TABLE IF NOT EXISTS ships (run INTEGER PRIMARY KEY, ended TEXT NOT NULL, body TEXT NOT NULL) STRICT;
 -- How often each Mac version was loaded until that day, counted since 1970.
 CREATE TABLE IF NOT EXISTS downloads (day INTEGER NOT NULL, build INTEGER NOT NULL, loaded INTEGER NOT NULL, PRIMARY KEY (day, build)) STRICT;
+-- A super admin's second passkey, only for releasing. It is apart from `passkeys`, so it can never sign anybody in.
+CREATE TABLE IF NOT EXISTS release_keys (
+    user BLOB PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+    id BLOB NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    -- The public half, as SPKI. Nothing in this file says whose key counts for a release: that stands in the update repository.
+    key BLOB NOT NULL,
+    made INTEGER NOT NULL
+) STRICT;
 ";
 
 pub struct Store(Mutex<Connection>);
