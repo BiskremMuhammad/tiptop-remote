@@ -433,6 +433,25 @@ fn a_plain_copy_keeps_its_folder() {
 }
 
 #[test]
+fn a_plain_copy_stops_once_a_package_has_the_lists() {
+    let all = std::env::temp_dir().join(format!("tiptop taken over {}", std::process::id()));
+    let plain = all.join("Tiptop Remote");
+    let ask = || own_folder(plain.to_str().unwrap().into());
+    let new = all.join("Packages").join(OWN_FAMILY).join("LocalState");
+    // Installed but never opened, or stopped in the middle: the old lists still count.
+    fs::create_dir_all(new.join(FOLDER)).unwrap();
+    assert!(ask().is_ok());
+    fs::write(sealed(&new.join(FOLDER), MARK), [1]).unwrap();
+    let why = format!("{:?}", ask().unwrap_err());
+    assert!(why.contains("has taken over"), "{why}");
+    // Removed, and Windows takes its folder along.
+    fs::remove_dir_all(&new).unwrap();
+    assert!(ask().is_ok());
+    assert!(!plain.exists());
+    fs::remove_dir_all(&all).unwrap();
+}
+
+#[test]
 fn only_the_apps_own_package_may_take_the_lists() {
     let own = Some(OWN_FAMILY.to_string());
     assert_eq!(only_own(own.clone()).unwrap(), own);

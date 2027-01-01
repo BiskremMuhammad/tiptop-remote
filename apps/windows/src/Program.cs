@@ -84,7 +84,11 @@ sealed partial class App : Application, IXamlMetadataProvider
         Run(model);
         var isQuiet = Updates.IsBackQuietly() || Environment.GetCommandLineArgs().Contains(LoginItem.Quietly);
         if (!isQuiet) window.Activate();
-        if (Native.IsPackaged) updates = new(window, () => this.model!, Quit);
+        if (Native.IsPackaged)
+        {
+            if (model.Host.IsChosen) LoginItem.TakeOver();
+            updates = new(window, () => this.model!, Quit);
+        }
 #if DEMO
         if (Demo.IsOn) Demo.Act(window, model);
 #endif
@@ -96,6 +100,12 @@ sealed partial class App : Application, IXamlMetadataProvider
         try { return model = new(window!.DispatcherQueue, window.Handle, asNew, model?.Settings); }
         catch (Exception error)
         {
+            if (Words.IsTakenOver(error))
+            {
+                LoginItem.Set(false);
+                // Windows started it, and nobody asked for it.
+                if (Environment.GetCommandLineArgs().Contains(LoginItem.Quietly)) Environment.Exit(0);
+            }
             Native.MessageBox(0, Words.CannotStart(error), "Tiptop can’t start", 0x10);
             Environment.Exit(1);
             throw;
