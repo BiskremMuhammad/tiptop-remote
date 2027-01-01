@@ -29,7 +29,8 @@ static partial class Demo
         before[Array.IndexOf(before, "--steps") + 1] = before[Array.IndexOf(before, "--after") + 1];
         return before;
     }
-    public static bool IsOn => Has("--demo");
+    /// The variable is for the installer's test, because nobody can tell the installer what to start Tiptop with.
+    public static bool IsOn => Has("--demo") || Environment.GetEnvironmentVariable("TIPTOP_DEMO") == "1";
     /// Two devices were paired with this PC by hand. The second has a long name.
     public static bool HasPaired => Environment.GetCommandLineArgs().Contains("--paired");
     /// As if the key was gone after Windows Hello was set up again: this PC may be opened, one of the account's devices is saved, and the account is missing.

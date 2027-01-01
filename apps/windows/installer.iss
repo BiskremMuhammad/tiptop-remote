@@ -163,7 +163,7 @@ begin
   else if Why = 'arm' then
     Says('Tiptop doesn’t run here', 'It needs an Intel or AMD processor.', 'Close', '')
   else
-    Says('That didn’t work', 'Open the file again.', 'Close', '');
+    Says('That didn’t work', 'Download Tiptop again.', 'Close', '');
 end;
 
 function SetWindowLong(Handle: HWND; Which, Value: Longint): Longint;

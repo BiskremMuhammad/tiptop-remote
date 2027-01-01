@@ -73,7 +73,8 @@ sealed class SetupWindow : Window
         note = Words(15, look.Soft, 380, 4);
         note.MinHeight = 21 * look.TextScale;
         foreach (var one in new[] { title, note }) AutomationProperties.SetLiveSetting(one, AutomationLiveSetting.Polite);
-        (slot.Margin, slot.MinHeight) = (new Thickness(0, 24, 0, 28), 84);
+        // A second row of words still fits into 560.
+        (slot.Margin, slot.MinHeight) = (new Thickness(0, 24, 0, look.TextScale > 1 ? 28 : 7), 84);
         words.Children.Add(title);
         words.Children.Add(note);
         words.Children.Add(slot);
@@ -108,6 +109,15 @@ sealed class SetupWindow : Window
         HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, above, 0, 0), LineHeight = size * look.TextScale * (size == 28 ? 1.25 : 1.4), LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
     };
 
+    /// Two rows equally long, so that no word stands alone: as narrow as it gets without one more row.
+    static void Even(TextBlock words, double width)
+    {
+        double High(double at) { words.MaxWidth = at; words.Measure(new Size(at, double.PositiveInfinity)); return words.DesiredSize.Height; }
+        var (high, least) = (High(width), width / 2);
+        for (var most = width; most - least > 2;) { var middle = (least + most) / 2; if (High(middle) > high) least = middle; else width = most = middle; }
+        words.MaxWidth = width;
+    }
+
     /// The PC keeps its size, unless this screen has no room for the words and the button below it.
     void Fit()
     {
@@ -117,7 +127,7 @@ sealed class SetupWindow : Window
         if (SystemParameters.WorkArea.Height < 560) MinHeight = SystemParameters.WorkArea.Height;
     }
 
-    static double Light(Page page) => page switch { Page.Install or Page.Installing or Page.Updating => 0.3, Page.Update or Page.Newer or Page.Other or Page.Remove or Page.Removing => 1, _ => 0 };
+    static double Light(Page page) => page switch { Page.Install or Page.Installing or Page.Updating => 0.3, Page.Update or Page.Newer or Page.Remove or Page.Removing => 1, _ => 0 };
     bool IsWorking => page is Page.Installing or Page.Updating or Page.Removing;
 
     void Show(Page next)
@@ -133,7 +143,8 @@ sealed class SetupWindow : Window
             Page.OldWindows => ("Tiptop needs Windows 11", "This PC has an older one."),
             Page.Arm => ("Tiptop doesn’t run here", "It needs an Intel or AMD processor."),
             Page.Newer => ("You have a newer Tiptop", ""),
-            Page.Other => ("One step left", "Remove the old Tiptop in Settings, then try again."),
+            // First there, then here. Otherwise this PC stands in the lists twice.
+            Page.Other => ("Remove the old Tiptop first", "On another device, remove this PC from your account. Then remove Tiptop here."),
             Page.Failed => ("That didn’t work", "Nothing was installed."),
             Page.UpdateFailed => ("That didn’t work", "Your old Tiptop is still here."),
             Page.Remove => ("Remove Tiptop?", "Your device list stays on this PC."),
@@ -141,6 +152,7 @@ sealed class SetupWindow : Window
             Page.RemoveFailed => ("That didn’t work", "Tiptop is still on this PC."),
             _ => ("Removed", ""),
         };
+        Even(note, 380);
         slot.Children.Clear();
         bar = null;
         Button? focus = null;
@@ -153,18 +165,23 @@ sealed class SetupWindow : Window
             case Page.UpdateFailed: Press("Try again", () => Go(Page.Updating)); break;
             case Page.RemoveFailed: Press("Try again", () => Go(Page.Removing)); break;
             case Page.Newer: Press("Open Tiptop", () => _ = Open()); break;
-            case Page.Other: Press("Open Settings", () => { Begin("ms-settings:appsfeatures"); Close(); }); break;
+            case Page.Other:
+                Press("Open Settings", () => { Begin("ms-settings:appsfeatures"); Close(); });
+                slot.Children.Add(Link("Close", Close));
+                break;
             case Page.Remove:
                 Press("Remove", () => Go(Page.Removing));
                 slot.Children.Add(focus = Link("Cancel", Close));
                 break;
-            case Page.Installing or Page.Updating or Page.Removing: slot.Children.Add(bar = Bar(note.Text)); break;
+            // Windows doesn't say how far that is. Only the light goes out.
+            case Page.Removing: break;
+            case Page.Installing or Page.Updating: slot.Children.Add(bar = Bar(note.Text)); break;
             default: Press("Close", Close); break;
         }
         close.IsEnabled = next != Page.Removing;
         AutomationProperties.SetName(close, IsWorking ? "Cancel" : "Close");
         awake.Opacity = Light(next);
-        if (work == null && bar != null) Set(0.62);
+        if (work == null && IsWorking) Set(0.62);
         Dispatcher.BeginInvoke(new Action(() =>
         {
             // While it works nothing can be pressed but the X.
@@ -211,8 +228,7 @@ sealed class SetupWindow : Window
         {
             await Frame();
             var time = Math.Min(1, clock.Elapsed.TotalSeconds / 1.5);
-            // Windows says nothing while it removes. So it follows the time, and waits before the end.
-            var wanted = of == Page.Removing && part < 1 ? Math.Min(0.9, time) : Math.Min(time, part);
+            var wanted = of == Page.Removing ? time : Math.Min(time, part);
             shown = Math.Max(shown, Math.Min(wanted, shown + 0.04));
             if (!isOver) Set(shown);
         }

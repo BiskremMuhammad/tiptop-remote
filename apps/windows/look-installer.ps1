@@ -102,6 +102,8 @@ Until 'Install'
 Must (-not (Test-Path $folder)) 'nothing is installed before the press'
 Press 'Close'
 Must (Gone) 'closed, and nothing of it runs on'
+# The app that is opened below shows its pretend computers, because this machine has no security chip.
+$env:TIPTOP_DEMO = '1'
 Start-Process $one
 Until 'Install'
 Press 'Install'
@@ -115,8 +117,21 @@ Must (-not (Test-Path $folder) -and -not (Said)) 'cancelled half way, and nothin
 '== With our window'
 $began = Get-Date
 Press 'Install'
-for ($i = 0; $i -lt 200 -and (Ground); $i++) { try { Cut "film-$('{0:000}' -f $i)" } catch { }; Start-Sleep -Milliseconds 40 }
-"From the press until our window went: $([int]((Get-Date) - $began).TotalSeconds) seconds"
+# The middle of the screen, until a second after our window went.
+$screen = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$wide, $high = 1160, 800
+$jpeg = [Drawing.Imaging.ImageFormat]::Jpeg
+New-Item -ItemType Directory -Force "$Pictures\film" | Out-Null
+$went = $null
+for ($i = 0; $i -lt 1500 -and (-not $went -or ((Get-Date) - $went).TotalSeconds -lt 1); $i++) {
+    $picture = [Drawing.Bitmap]::new($wide, $high)
+    $drawn = [Drawing.Graphics]::FromImage($picture)
+    $drawn.CopyFromScreen([int](($screen.Width - $wide) / 2), [int](($screen.Height - $high) / 2), 0, 0, $picture.Size)
+    $picture.Save("$Pictures\film\$('{0:00000}' -f [int]((Get-Date) - $began).TotalMilliseconds).jpg", $jpeg)
+    $drawn.Dispose(); $picture.Dispose()
+    if (-not $went -and -not (Get-Process 'Tiptop Window' -ErrorAction SilentlyContinue)) { $went = Get-Date }
+}
+"From the press until our window went: $(($went - $began).TotalSeconds) seconds"
 Must (Gone) 'our window goes'
 Must (Ours) 'and Tiptop is open'
 Picture 'installed'
@@ -124,6 +139,8 @@ Ours | Stop-Process -Force
 Start-Process "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
 for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
 Must (-not (Test-Path $folder)) 'away again'
+
+Remove-Item Env:TIPTOP_DEMO
 
 '== The first time'
 New-Item -ItemType Directory -Force $lists | Out-Null
@@ -198,6 +215,8 @@ for ($i = 0; $i -lt 600 -and -not (Test-Path "$folder.before"); $i++) { Start-Sl
 Must (Test-Path "$folder.before") 'the old one is put aside first'
 Get-Process 'Tiptop-Setup*' | Stop-Process -Force
 Start-Sleep 2
+# Whoever is ended like that can't clean up. All the others do.
+$mess = @(Get-ChildItem $env:TEMP -Filter 'is-*' -Directory | ForEach-Object Name)
 Must ((Setup "$env:RUNNER_TEMP\setup-3.0.0\Tiptop-Setup.exe" '/AFTER=closed') -eq 0) 'the next try gets in'
 Must ((Said).DisplayVersion -eq '3.0.0' -and -not (Test-Path "$folder.before")) 'and leaves nothing behind'
 Start-Sleep 3
@@ -253,7 +272,10 @@ Until 'Remove Tiptop?'
 Press 'Close'
 Must ((Gone) -and (Test-Path $exe)) 'the same for whoever opens it in its folder'
 if (-not (Ours)) { Start-Process $exe '--demo'; Start-Sleep 5 }
-Must (-not (Get-ChildItem $env:TEMP -Filter 'is-*' -Directory)) 'nothing of the installers is left in the folder for such things'
+Start-Sleep 2
+$left = @(Get-ChildItem $env:TEMP -Filter 'is-*' -Directory | Where-Object Name -notin $mess)
+$left | ForEach-Object { $_.Name; Get-ChildItem $_ -Recurse | ForEach-Object FullName }
+Must (-not $left -and $mess.Count -le 2) 'nothing of the installers is left in the folder for such things'
 Set-ItemProperty $run 'Tiptop Remote' "`"$exe`" --in-background"
 if (-not (Test-Path $approved)) { New-Item $approved -Force | Out-Null }
 Set-ItemProperty $approved 'Tiptop Remote' ([byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
@@ -285,7 +307,7 @@ Get-ChildItem HKCU:\Software\Classes\AppUserModelId -ErrorAction SilentlyContinu
 New-Item -ItemType Directory -Force $store | Out-Null
 Set-Content "$store\moved.sealed" 'x'
 Start-Process "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe"
-Until 'One step left'
+Until 'Remove the old Tiptop first'
 Press 'Close'
 Must (Gone) 'closed'
 Must ((Setup "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe") -ne 0) 'it says no'
