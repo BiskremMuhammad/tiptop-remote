@@ -46,6 +46,8 @@ struct MainView: View {
         }
         .foregroundStyle(Theme.text)
         .font(.system(size: 15))
+        // Closing the window is leaving. A device that has this Mac open stays.
+        .background { WhenWindowCloses { [weak model] in model?.viewer.closeAll() }.accessibilityHidden(true) }
         .onAppear { [weak model] in model?.host.needsWindow = { [weak model] in model?.showWindow?() } }
     }
 }
