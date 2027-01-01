@@ -1,5 +1,17 @@
 # What's new
 
+## 1.27.0101
+
+### New
+- Tiptop for Windows has its own installer and updates itself
+- iPhone stays connected when you leave the app for a moment
+
+### Improved
+- New versions are shown while you're connected
+
+### Fixed
+- Closing the Mac window now disconnects
+
 ## 1.26.1231 (3)
 
 ### New
