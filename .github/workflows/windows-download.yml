@@ -1,0 +1,60 @@
+name: Windows download
+# Builds Tiptop-Setup.exe from main, for the website. By hand, and only after the owner released it in the environment "windows-download".
+# Whoever is signed in at GitHub can load what a run here built, so a run already makes it public. Nothing signs the file: GitHub's proof and its SHA-256 say where it comes from.
+on: workflow_dispatch
+permissions: { contents: read }
+concurrency: { group: windows-download, cancel-in-progress: false }
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    environment: windows-download
+    outputs: { sum: "${{ steps.made.outputs.sum }}" }
+    env: { SERVER: "${{ vars.SERVER }}", GOOGLE_APPLE: "${{ vars.GOOGLE_APPLE }}", GOOGLE_WEB: "${{ vars.GOOGLE_WEB }}", GOOGLE_DESKTOP: "${{ vars.GOOGLE_DESKTOP }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: rustup toolchain install --no-self-update
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: global.json }
+      - name: The version of the day of this commit
+        shell: bash
+        run: |
+          .github/release/version.sh number | tee -a "$GITHUB_OUTPUT"
+          .github/release/values.sh check
+        id: number
+      - run: .github/release/version.sh stamp "$VERSION"
+        shell: bash
+        env: { VERSION: "${{ steps.number.outputs.version }}" }
+      # Without Google's value the app offers only Apple. It isn't a secret once the file is out, so it is kept only out of the source and the log.
+      - name: The app
+        env: { GOOGLE_VALUE: "${{ secrets.GOOGLE_DESKTOP_VALUE }}" }
+        run: |
+          $env:TiptopServer, $env:TiptopAppleSignIn = $env:SERVER, 'YES'
+          if ($env:GOOGLE_VALUE) { $env:TiptopGoogleClient, $env:TiptopGoogleSecret = $env:GOOGLE_DESKTOP, $env:GOOGLE_VALUE } else { Write-Host '::warning::Without Google sign-in.' }
+          apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      - name: The installer
+        id: made
+        run: |
+          apps\windows\installer.ps1 -App "dist\app\Tiptop Remote" -Out out
+          "sum=$((Get-FileHash out\Tiptop-Setup.exe).Hash.ToLower())" | Tee-Object -Append $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: windows-download, path: out, if-no-files-found: error, retention-days: 14 }
+
+  # Runs nothing from the source.
+  proof:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { id-token: write, attestations: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: windows-download, path: made }
+      - env: { SUM: "${{ needs.build.outputs.sum }}" }
+        run: |
+          [[ $SUM =~ ^[0-9a-f]{64}$ ]] && echo "$SUM  made/Tiptop-Setup.exe" | sha256sum --check --strict
+          echo "SHA-256 of Tiptop-Setup.exe: \`$SUM\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-path: made/Tiptop-Setup.exe }
