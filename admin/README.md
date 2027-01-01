@@ -38,7 +38,8 @@ Who gets new versions first, for super admins and admins (`src/testers.rs`). Eac
 Versions, tests, and whether the server, the website and the signer answer. All of it is public anyway, and each value is taken by name (`src/board.rs`), so nothing else gets onto the page. It looks every five minutes at most, and only while somebody who is signed in watches: GitHub allows 60 questions an hour without a login. Watching alone doesn't keep a session alive.
 
 - **What nobody told it, it says so.** iPhone and Android testers have what our own release run handed to the stores, whatever GitHub calls the whole run (`stores` in `src/board.rs`). The stores' public versions need a key, so they are "Not known here yet".
-- **It can't release or stop anything.** "Release" for the Mac only opens the signer's own window on the owner's Mac, at one fixed address, and tells it nothing. The signer says what goes out, asks for the finger and decides.
+- **It can't decide that something goes out.** "Release to everybody" asks a super admin's second passkey, which is only for that and signs nobody in (`src/release.rs`). The server locks what it signed and starts the job in the update repository (`src/job.rs`). The job checks the yes with a public half that doesn't stand here. "Hold" and, for a day after a release, "Take back" need no finger: they can only keep something back. Our GitHub app may only start and stop jobs there. Each platform has its own files there, and its name is one of the signed lines. Windows has a list in our own form (`windows.txt`), and there is none before its first version. "Out for everybody" stands there only once the public list says so.
+- **It needs three settings:** `ADMIN_RELEASE_APP`, `ADMIN_RELEASE_KEY` and `ADMIN_RELEASE_LOCK`. Without them, or with a wrong one, the page starts all the same and "Release…" opens the signer's own window on the owner's Mac, as before.
 - **Pictures** in `page/img/` are twice as large as they are shown. Only they may stay in the browser, for an hour. "Appearance" is kept in the browser too, and nothing else.
 
 ## Insights
@@ -69,7 +70,7 @@ Where and how it runs: `deploy/README.md`.
 
 ```bash
 cargo test                      # in this folder
-node tests/press.mjs <folder>   # presses "Release" in Chromium and WebKit. <folder> holds playwright-core. Not in GitHub's checks, so run it after each change of page/
+node tests/press.mjs <folder>   # presses both ways to release in Chromium and WebKit. <folder> holds playwright-core. Not in GitHub's checks, so run it after each change of page/
 cargo run --example pretend     # with a pretend Google, to see it in a browser
 tiptop-admin --backup <file>    # a copy, also while it runs
 tiptop-admin --forget-second-step <email>   # for an admin who has lost everything

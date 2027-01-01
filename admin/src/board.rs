@@ -3,6 +3,7 @@
 use crate::{
     App,
     fail::{Fail, Result},
+    job::Platform,
     secret::Cookie,
     store::{self, now},
 };
@@ -19,6 +20,8 @@ use std::{
 const LOOK_AGAIN: Duration = Duration::from_secs(5 * 60);
 const ASK_STORES_AGAIN: Duration = Duration::from_secs(60 * 60);
 const LARGEST_ANSWER: u64 = 4 * 1024 * 1024;
+/// How `get` says that there is no such file.
+const NOT_THERE: &str = "status 404";
 pub const REPO: &str = "BiskremMuhammad/tiptop-remote";
 pub const SIGNER: &str = "tiptop-signer-biskremer[bot]";
 
@@ -26,6 +29,8 @@ pub const SIGNER: &str = "tiptop-signer-biskremer[bot]";
 #[derive(Clone)]
 pub struct Places {
     pub everybody: String,
+    /// What everybody gets on Windows, in our own form. None: nothing for Windows is released from here.
+    pub windows: Option<String>,
     pub testers: String,
     pub new: String,
     pub runs: String,
@@ -51,6 +56,7 @@ impl Default for Places {
         let github = "https://api.github.com/repos/BiskremMuhammad";
         Places {
             everybody: "https://updates.tiptop.biskremer.com/mac.xml".into(),
+            windows: Some("https://updates.tiptop.biskremer.com/windows.txt".into()),
             testers: "https://updates.tiptop.biskremer.com/early.xml".into(),
             new: format!("https://raw.githubusercontent.com/{REPO}/main/WHATS_NEW.md"),
             runs: format!("{github}/tiptop-remote/actions/runs?per_page=50"),
@@ -91,9 +97,11 @@ struct Seen {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-struct Version {
-    name: String,
-    build: u32,
+pub struct Version {
+    pub name: String,
+    pub build: u32,
+    /// As the list says it. Only the page reads it.
+    pub made: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -215,14 +223,32 @@ impl Board {
         self.get(&self.places.list).await
     }
 
+    /// What everybody gets, asked anew. None in it: nobody gets anything yet.
+    pub async fn everybody(&self, of: Platform) -> Option<Option<Version>> {
+        let answer = self.get(self.list_for(of)?).await;
+        match (of, answer) {
+            (Platform::Mac, answer) => version(&answer.ok()?).map(Some),
+            // There is no list before the first version, and again when that one is taken back.
+            (Platform::Windows, Err(why)) if why == NOT_THERE => Some(None),
+            (Platform::Windows, answer) => windows_version(&answer.ok()?).map(Some),
+        }
+    }
+
+    pub fn list_for(&self, of: Platform) -> Option<&str> {
+        match of {
+            Platform::Mac => Some(&self.places.everybody),
+            Platform::Windows => self.places.windows.as_deref(),
+        }
+    }
+
     /// The answer, and the header that says where more of it is.
     pub async fn get_all(&self, address: &str) -> Result<(String, String), String> {
         let (http, address) = (self.http.clone(), address.to_owned());
         let get = move || {
-            let mut answer = http
-                .get(&address)
-                .call()
-                .map_err(|error| error.to_string())?;
+            let mut answer = http.get(&address).call().map_err(|error| match error {
+                ureq::Error::StatusCode(404) => NOT_THERE.into(),
+                error => error.to_string(),
+            })?;
             if answer.status() != 200 {
                 return Err(format!("status {}", answer.status()));
             }
@@ -368,16 +394,40 @@ pub fn short(text: &str, most: usize) -> String {
 }
 
 /// The newest one in a list for the Mac. This only shows it: a Mac itself checks the signature.
-fn version(list: &str) -> Option<Version> {
+pub fn version(list: &str) -> Option<Version> {
     let value = |name: &str| {
         let (_, rest) = list.split_once(&format!("<sparkle:{name}>"))?;
         Some(rest.split_once('<')?.0.trim())
     };
-    let name = value("shortVersionString")?;
-    let is_name = name.len() <= 20 && name.bytes().all(|b| b.is_ascii_digit() || b == b'.');
     Some(Version {
-        name: is_name.then(|| name.to_owned())?,
+        name: name(value("shortVersionString")?)?,
         build: value("version")?.parse().ok()?,
+        made: list
+            .split_once("<pubDate>")
+            .and_then(|(_, rest)| rest.split_once('<'))
+            .map(|(made, _)| short(made, 40)),
+    })
+}
+
+fn name(text: &str) -> Option<String> {
+    let is_name =
+        (1..=20).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    is_name.then(|| text.to_owned())
+}
+
+/// What the list for Windows says: a signature, a first line, and then a word and its value on each line. There may be more of them later.
+/// This only shows it: a PC itself checks the signature.
+pub fn windows_version(list: &str) -> Option<Version> {
+    let mut lines = list.lines().skip(1);
+    if lines.next()? != "tiptop windows update v1" {
+        return None;
+    }
+    let all: Vec<_> = lines.filter_map(|line| line.split_once(' ')).collect();
+    let value = |word: &str| Some(all.iter().find(|(one, _)| *one == word)?.1);
+    Some(Version {
+        name: name(value("version")?)?,
+        build: value("build")?.parse().ok()?,
+        made: value("date").map(|date| short(date, 40)),
     })
 }
 
@@ -568,6 +618,20 @@ mod tests {
         assert_eq!(version(&list("new!", "1303")), None);
         assert_eq!(version(&list("1.2", "x")), None);
         assert_eq!(version("<rss></rss>"), None);
+
+        let text = "sign\ntiptop windows update v1\nversion 1.27.105\nbuild 1800\nsize 9\nsha256 a\ndate 2027-01-05T10:00:00Z\nlater more\n";
+        let good = windows_version(text).unwrap();
+        assert_eq!((&*good.name, good.build), ("1.27.105", 1800));
+        assert_eq!(good.made.as_deref(), Some("2027-01-05T10:00:00Z"));
+        for (old, new) in [
+            ("windows update", "mac update"),
+            ("version 1.27.105", "version new!"),
+            ("build 1800", "build x"),
+            ("build 1800\n", ""),
+        ] {
+            assert_eq!(windows_version(&text.replace(old, new)), None);
+        }
+        assert_eq!(windows_version(""), None);
     }
 
     #[test]

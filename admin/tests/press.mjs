@@ -1,4 +1,4 @@
-// Presses "Release…" and the Mac's row on Home, on the real page in Chromium and WebKit, and sees the signer's window come up.
+// Presses "Release to everybody" and sees what the page then says and sends. Until the setup ran: presses "Release…" and the Mac's row on Home, on the real page in Chromium and WebKit, and sees the signer's window come up.
 // node tests/press.mjs <folder with playwright-core> [folder of the page]. The signer here is a pretend one: nothing reaches the real one.
 // CHROMIUM and WEBKIT name another browser than the one that belongs to this Playwright.
 import { createRequire } from 'node:module'
@@ -20,7 +20,7 @@ function must(is, what) {
   if (!is) throw new Error('Not so: ' + what)
   console.log('  ' + what)
 }
-async function look(browser, { platform = 'MacIntel', role = 'super', testers }, path) {
+async function look(browser, { platform = 'MacIntel', role = 'super', testers, hub = { state: 'off' }, more = {} }, path) {
   const context = await browser.newContext(), errors = [], asked = []
   await context.addInitScript(name => Object.defineProperty(navigator, 'platform', { get: () => name }), platform)
   await context.route('**/*', route => {
@@ -31,7 +31,14 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers },
       asked.push([url.href, referer || '', origin || '', cookie || ''])
       return route.fulfill({ contentType: 'text/html', body: 'pretend signer' })
     }
-    if (url.pathname === '/api/me') return route.fulfill({ json: { ...me, role } })
+    if (url.pathname === '/api/me') return route.fulfill({ json: { ...me, role, ...more } })
+    if (url.pathname.startsWith('/api/release')) {
+      const body = route.request().postDataJSON()
+      if (body) (hub.got ??= []).push([url.pathname, body])
+      if (url.pathname === '/api/release/ask') return hub.no ? route.fulfill({ status: 409, json: { error: hub.no } }) : route.fulfill({ json: { publicKey: { challenge: 'eHk', rpId: 'admin.example.com', allowCredentials: [{ type: 'public-key', id: 'AQID' }], userVerification: 'required' } } })
+      if (body) hub.state = !url.pathname.endsWith('hold') ? 'going' : hub.state === 'out' ? 'takingBack' : 'holding'
+      return route.fulfill({ json: { mac: hub.state === 'off' ? hub : { canHold: ['ready', 'out'].includes(hub.state), everybody: ['out', 'takingBack'].includes(hub.state) ? fresh : old, ...hub, got: undefined }, windows: hub.windows || { state: 'off' } } })
+    }
     if (url.pathname === '/api/board') return route.fulfill({ json: { ...board, testers } })
     const file = page + (url.pathname.slice(1) || 'index.html')
     if (!existsSync(file)) return route.fulfill({ status: 404 })
@@ -57,10 +64,110 @@ async function opens({ context, tab, errors, asked }, what, press) {
   await context.close()
 }
 
+/** A passkey in the page itself: $no is the person who presses Cancel. */
+const finger = tab => tab.evaluate(() => {
+  const some = text => new TextEncoder().encode(text).buffer
+  CredentialsContainer.prototype.get = async ({ publicKey }) => {
+    window.asked = [publicKey.rpId, publicKey.userVerification, new TextDecoder().decode(publicKey.challenge), publicKey.allowCredentials.length]
+    if (window.no) throw new DOMException('', 'NotAllowedError')
+    return { id: 'AQID', rawId: new Uint8Array([1, 2, 3]).buffer, type: 'public-key', response: { authenticatorData: some('a'), clientDataJSON: some('c'), signature: some('s'), userHandle: null } }
+  }
+})
+const version = { id: 'x1', name: '1.2.4', build: 2 }, more = { releaseKey: { name: 'Mac', key: 'AAAA', made: Date.now() } }
+async function oneClick(browser) {
+  const hub = { state: 'ready', version }, it = await look(browser, { testers: fresh, hub, more, platform: 'iPhone' }, 'releases/mac')
+  const { tab, errors, context } = it, press = tab.getByRole('button', { name: 'Release to everybody' })
+  await finger(tab)
+  await tab.evaluate(() => { window.no = true })
+  await press.click()
+  await tab.getByText('Not released. It wasn’t confirmed.').first().waitFor()
+  must(JSON.stringify(hub.got) === JSON.stringify([['/api/release/ask', { for: 'mac', id: 'x1' }]]), 'without the finger nothing is sent')
+  must(await press.evaluate(one => one === document.activeElement), 'the keyboard is at the button again')
+  hub.no = 'another'
+  await press.click()
+  await tab.getByText('Another version waits now').first().waitFor()
+  hub.state = 'failed'
+  await tab.evaluate(() => look())
+  must(await tab.getByText('It didn’t go out.').first().isVisible() && !await tab.locator('#main').getByText('Another version waits now').count(), 'an old line goes when something else is so')
+  hub.state = 'ready'
+  await tab.evaluate(() => look())
+  delete hub.no
+  await tab.evaluate(() => { window.no = false })
+  await press.click()
+  await tab.getByText('Going out').first().waitFor()
+  must(JSON.stringify(await tab.evaluate(() => window.asked)) === JSON.stringify(['admin.example.com', 'required', 'xy', 1]), 'the passkey gets exactly the server’s question')
+  must(hub.got.at(-1)[0] === '/api/release' && hub.got.at(-1)[1].response.signature === 'cw' && !await press.count(), 'one finger, and it goes out')
+  must(await tab.getByText('Before: 1.2.3').isVisible(), 'the number has moved over, and the one from before stands below it')
+  hub.state = 'out'
+  await tab.getByText('Out for everybody').first().waitFor()
+  must(await tab.locator('#aloud').textContent() === 'Out for everybody', 'a screen reader hears it')
+  must(await tab.locator('.versus > div').last().getByText('1.2.4').isVisible(), 'everybody has the new one')
+  await tab.getByRole('button', { name: 'Take back…' }).click()
+  must(await tab.evaluate(() => document.activeElement.textContent) === 'Cancel' && hub.got.at(-1)[0] === '/api/release', 'Take back asks first, and the keyboard is on Cancel')
+  await tab.getByRole('button', { name: 'Take back', exact: true }).click()
+  await tab.getByText('Taking it back').first().waitFor()
+  must(JSON.stringify(hub.got.at(-1)) === JSON.stringify(['/api/release/hold', { for: 'mac', id: 'x1' }]), 'it goes out as a hold')
+  hub.state = 'back'
+  await tab.getByText('Taken back').first().waitFor()
+  hub.state = 'ready'
+  await tab.reload()
+  await tab.getByRole('button', { name: 'Hold…' }).click()
+  await tab.getByRole('button', { name: 'Hold', exact: true }).click()
+  await tab.getByText('Holding').first().waitFor()
+  hub.state = 'held'
+  await tab.getByText('Testers keep it. The next version can go out.').first().waitFor()
+  must(!await tab.locator('.act button').count(), 'what is held has no way back')
+  must(!it.asked.length && context.pages().length === 1, 'no window, nothing at localhost')
+  must(!errors.length, 'no errors ' + errors)
+  await context.close()
+
+  for (const [about, words, what] of [[{ hub: { state: 'failed', version, canHold: true, hasMail: true }, more }, 'It didn’t go out. GitHub’s mail says why.', 'a failure says so'], [{ hub: { state: 'ready', version, canHold: true, holdFailed: true }, more, no: 1 }, 'It isn’t held.', 'a hold that failed says so'], [{ hub: { state: 'ready', version }, more, role: 'admin' }, 'Only super admins release.', 'an admin has no button'],
+    [{ hub: { state: 'ready', version } }, 'Releasing is set up on the Mac first.', 'without the second passkey it says what is missing'], [{ hub: { state: 'nothing' }, more }, 'What’s new in 1.2.4', 'nothing waits, no button']]) {
+    const one = await look(browser, { testers: fresh, ...about }, 'releases/mac')
+    must(await one.tab.getByText(words).first().isVisible() && await one.tab.getByRole('button', { name: /^Release/ }).count() === (about.no || 0) && !one.errors.length, what)
+    await one.context.close()
+  }
+  const pc = { state: 'ready', version: { id: 'w1', name: '1.0.1', build: 9 }, everybody: { name: '1.0', build: 8 }, canHold: true }
+  const windows = await look(browser, { testers: fresh, hub: { state: 'ready', version, windows: pc }, more }, 'releases/windows')
+  must(await windows.tab.locator('.versus').getByText('1.0.1').isVisible() && await windows.tab.getByRole('button', { name: 'Release to everybody' }).count() === 1, 'Windows has the same button once it has its list')
+  await finger(windows.tab)
+  await windows.tab.evaluate(() => { window.no = true })
+  await windows.tab.getByRole('button', { name: 'Release to everybody' }).click()
+  await windows.tab.locator('.act .bad').waitFor()
+  await windows.tab.getByRole('button', { name: 'Mac', exact: true }).click()
+  must(!await windows.tab.locator('.act .bad').count(), 'what went wrong there doesn’t stand at the Mac')
+  await windows.context.close()
+  const first = { ...pc, everybody: null }
+  for (const [windows, all, words, buttons, what] of [[first, 'None yet', 'Hold…', 1, 'the first version for Windows has the button, and nobody has one yet'], [{ ...first, state: 'nothing', version: null, canHold: false }, 'None yet', 'Nothing to release yet.', 0, 'no version for Windows yet'],
+    [{ ...first, state: 'back', canHold: false }, 'None yet', 'Taken back', 0, 'the first one taken back'], [{ state: 'unknown' }, 'Not known here yet', 'We can’t see the versions right now.', 0, 'when nobody knows, it doesn’t say none']]) {
+    const one = await look(browser, { testers: fresh, hub: { state: 'ready', version, windows }, more }, 'releases/windows')
+    must(await one.tab.locator('.act').getByText(words).first().isVisible() && await one.tab.locator('.versus').getByText(all).count() > 0 && await one.tab.getByRole('button', { name: 'Release to everybody' }).count() === buttons && !one.errors.length, what)
+    await one.context.close()
+  }
+  const none = await look(browser, { testers: fresh }, 'releases/windows')
+  must(await none.tab.getByText('Releasing from here doesn’t work yet.').isVisible() && !/Microsoft|Store/.test(await none.tab.locator('#main').innerText()), 'nothing sends Windows to a store')
+  await none.context.close()
+  for (const [role, set, to, make, line] of [['admin', {}, 'you', 0, 0], ['super', {}, 'you', 1, 0], ['super', more, 'you', 0, 1], ['super', { ...more, isReleaseSetUp: true }, 'you', 0, 0], ['super', { ...more, isReleaseSetUp: true }, 'you/release', 0, 1]]) {
+    const you = await look(browser, { testers: fresh, role, more: set }, 'releases/mac')
+    await you.tab.goto('https://admin.example.com/#/' + to)
+    await you.tab.getByText('What happened').waitFor()
+    must(await you.tab.getByRole('button', { name: 'Make one' }).count() === make && await you.tab.getByText('Line for the setup').count() === line, `${role} at ${to}: ${make ? 'can make the passkey' : line ? 'finds the line for the setup' : 'nothing to do there'}`)
+    if (line) {
+      await you.tab.evaluate(() => { Clipboard.prototype.writeText = async () => { throw new Error() } })
+      await you.tab.getByRole('button', { name: 'Show', exact: true }).click()
+      must(await you.tab.locator('dialog code').innerText() === 'https://admin.example.com AAAA', 'the line has the address and the key')
+      await you.tab.getByRole('button', { name: 'Copy', exact: true }).click()
+      must(await you.tab.getByText('Copying didn’t work. Select the line.').isVisible() && await you.tab.locator('dialog code').count() === 1, 'if copying fails it says so')
+    }
+    await you.context.close()
+  }
+}
+
 for (const kind of [chromium, webkit]) {
   console.log(kind.name())
   const browser = await kind.launch({ executablePath: process.env[kind.name().toUpperCase()] })
   try {
+    await oneClick(browser)
     const release = await look(browser, { testers: fresh }, 'releases/mac')
     await release.tab.getByRole('button', { name: 'Release…' }).click()
     must(!release.asked.length, 'the first press only asks')

@@ -1,4 +1,4 @@
-use crate::board::Places;
+use crate::{board::Places, job::Settings};
 use std::{env, path::PathBuf, time::Duration};
 
 /// Google or Apple, asked in the browser. Their answer is a signed token that the browser posts to us, so there is no secret to keep.
@@ -63,6 +63,8 @@ pub struct Config {
     pub looks: bool,
     /// How long it waits before it asks a silent server once more.
     pub try_again: Duration,
+    /// What it needs to release. Without it there is no button.
+    pub release: Option<Settings>,
     /// Which build this is.
     pub build: String,
 }
@@ -79,6 +81,7 @@ impl Config {
             list_lives: Duration::from_secs(30),
             looks: false,
             try_again: Duration::from_secs(15),
+            release: None,
             build: String::new(),
         }
     }
@@ -120,6 +123,21 @@ impl Config {
             );
         }
         config.looks = true;
+        // Anything wrong here only takes the button away. It never keeps the page from starting.
+        let release = [
+            "ADMIN_RELEASE_APP",
+            "ADMIN_RELEASE_KEY",
+            "ADMIN_RELEASE_LOCK",
+        ]
+        .map(get);
+        if let [Some(app), Some(key), Some(lock)] = &release {
+            match Settings::read(app, key, lock) {
+                Ok(release) => config.release = Some(release),
+                Err(why) => tracing::error!(why, "no releasing"),
+            }
+        } else if release.iter().any(Option::is_some) {
+            tracing::error!("no releasing: a setting is missing");
+        }
         config.build = get("ADMIN_BUILD").unwrap_or_default();
         Ok(config)
     }
