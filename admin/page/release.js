@@ -29,7 +29,7 @@ function release(me, id, now) {
   const quietly = (words, work) => { const one = el('button', { type: 'button', class: 'link quietly' }, words); one.onclick = work; return one }
   const { store, updates } = PLATFORMS[id], it = releases[id]
   if (store) return says(now.testers ? `Releasing from here doesn’t work yet. It goes out by hand, at ${store}.` : 'Nothing to release yet.')
-  if (it?.state === 'off') return id === 'mac' ? releaseOnMac(me, now) : says(`Releasing for ${PLATFORMS[id].name} from here doesn’t work yet.`)
+  if (it?.state === 'off') return id === 'mac' ? releaseOnMac(me, now) : says('Releasing from here doesn’t work yet.')
   if (!it || it.state === 'unknown' || !now.testers || !now.all) return says('We can’t see the versions right now.')
   const state = standing(id), { version, canHold, holdFailed, hasMail } = it, isSuper = me.role === 'super'
   const mail = hasMail ? ' GitHub’s mail says why.' : ''
@@ -109,11 +109,11 @@ function releaseKey(me) {
     await show()
     if (who?.releaseKey) lineCard(who.releaseKey)
   })
-  if (!key) return part('Only for releasing', null, row('Release to everybody', me.isReleaseSetUp ? 'No passkey yet. It works only with the setup on the Mac' : 'No passkey yet. The setup on the Mac asks for it', button('Make one', add)))
+  if (!key) return part('Only for releasing', null, row('Release to everybody', 'Made during the setup on the Mac', button('Make one', add)))
   return part('Only for releasing', null,
-    row('Release to everybody', `${key.name}, since ${when(key.made)}`, button('Remove', () => sure('Remove the release passkey?', [['Nobody can release with it any more', 'A new one needs the setup on the Mac again']], 'Remove', { what: 'removeReleaseKey' }))),
+    row('Release to everybody', `${key.name}, since ${when(key.made)}`, button('Remove', () => sure('Remove the release passkey?', [['You can’t release from here any more', 'A new one needs the setup on the Mac again'], ['Is the device lost?', 'Then run the setup on the Mac too. Only that shuts it out everywhere']], 'Remove', { what: 'removeReleaseKey' }))),
     // Nobody needs it after the setup.
-    (!me.isReleaseSetUp || wanted()[1] === 'release') && row('Line for the setup', 'Not a secret', button('Show', () => lineCard(key))))
+    (!me.isReleaseSetUp || wanted()[1] === 'release') && row('Line for the setup', 'Only for your Mac', button('Show', () => lineCard(key))))
 }
 /** The page's address goes along: the signer and the job have to know it, and it stands in no file of ours. */
 function lineCard({ key }) {
@@ -150,10 +150,8 @@ function signerWindow() {
 }
 function askRelease(now) {
   if (!isMac) return openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, 'Release on your Mac'), el('p', {}, 'Open this page there. It asks for Touch ID.'), el('div', { class: 'end' }, closer('Done', 'main'))))
-  const step = (number, words, note) => row(words, note, null, el('span', { class: 'n' }, number))
   const start = el('button', { type: 'button', class: 'main' }, 'Continue')
   start.onclick = signerWindow
-  openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, `Release ${now.testers} to everybody?`), el('p', {}, 'Mac, build ' + now.build),
-    el('div', { class: 'group' }, step('1', 'You say yes', 'With Touch ID, in a small window on your Mac'), step('2', 'Your Mac checks and signs it', 'It says no when something is still open'), step('3', 'Everybody gets it', 'Their Macs update by themselves')),
+  openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, `Release ${now.testers} to everybody?`), el('p', {}, 'Until releasing is set up here, a small window on your Mac asks for Touch ID.'),
     el('div', { class: 'end' }, start, closer('Not now'))))
 }

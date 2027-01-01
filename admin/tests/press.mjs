@@ -138,7 +138,7 @@ async function oneClick(browser) {
   must(!await windows.tab.locator('.act .bad').count(), 'what went wrong there doesn’t stand at the Mac')
   await windows.context.close()
   const none = await look(browser, { testers: fresh }, 'releases/windows')
-  must(await none.tab.getByText('Releasing for Windows from here doesn’t work yet.').isVisible() && !/Microsoft|Store/.test(await none.tab.locator('#main').innerText()), 'nothing sends Windows to a store')
+  must(await none.tab.getByText('Releasing from here doesn’t work yet.').isVisible() && !/Microsoft|Store/.test(await none.tab.locator('#main').innerText()), 'nothing sends Windows to a store')
   await none.context.close()
   for (const [role, set, to, make, line] of [['admin', {}, 'you', 0, 0], ['super', {}, 'you', 1, 0], ['super', more, 'you', 0, 1], ['super', { ...more, isReleaseSetUp: true }, 'you', 0, 0], ['super', { ...more, isReleaseSetUp: true }, 'you/release', 0, 1]]) {
     const you = await look(browser, { testers: fresh, role, more: set }, 'releases/mac')

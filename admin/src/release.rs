@@ -35,10 +35,11 @@ pub fn new_key(app: &App, db: &Transaction, user: &User, cookie: Hash) -> Result
     if store::count(db, "release_keys", &user.id)? > 0 {
         return Err(Fail::FULL);
     }
+    // Its name is all that the device's sheet says about what the finger is for.
     // For somebody of its own: Apple keeps one passkey for each person and page, so for the same one it would replace the one for signing in.
     let (mut question, state) = app
         .passkeys
-        .start_passkey_registration(Uuid::new_v4(), "Release Tiptop", "Release Tiptop", None)
+        .start_passkey_registration(Uuid::new_v4(), PURPOSE, PURPOSE, None)
         .map_err(|_| Fail::BROKEN)?;
     if let Some(wishes) = &mut question.public_key.authenticator_selection {
         wishes.resident_key = Some(webauthn_rs_proto::ResidentKeyRequirement::Required);
@@ -111,7 +112,7 @@ fn public(passkey: &Passkey) -> Option<Vec<u8>> {
 
 // The button.
 
-/// The first of the lines that the passkey signs: what it is for.
+/// What the passkey is for: its name, and the first of the lines that it signs.
 const PURPOSE: &str = "Release to everybody";
 /// The page asks often while a version goes out.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);

@@ -187,7 +187,6 @@ dialog::backdrop{background:color-mix(in srgb,var(--base) 70%,transparent);anima
 .ask .said{margin:0 0 8px;font-size:13px}
 .end .small{color:var(--soft);margin-bottom:4px}
 .ask .said:empty{display:none}
-.n{width:24px;height:24px;border-radius:50%;background:var(--fill);display:grid;place-items:center;font-size:13px;font-weight:600;flex:none}
 .menu{padding:16px 20px;align-self:end;margin-bottom:16px;width:calc(100vw - 32px)}
 .menu a{padding-inline:12px}
 .menu a[aria-current] b{color:var(--accent)}
