@@ -323,6 +323,14 @@ impl Browser {
     }
 }
 
+/// Codes change every half minute. What counts codes from now on has ten seconds for it.
+pub async fn with_time_for_codes() {
+    let left = 30 - get_current_timestamp() % 30;
+    if left < 10 {
+        tokio::time::sleep(std::time::Duration::from_secs(left)).await;
+    }
+}
+
 /// The code that an authenticator shows, $steps from now.
 pub fn code(secret: &str, steps: i64) -> String {
     let now = get_current_timestamp() as i64 + steps * 30;

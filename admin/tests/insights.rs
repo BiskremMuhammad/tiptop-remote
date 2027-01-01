@@ -90,6 +90,7 @@ async fn world() -> (Places, Arc<World>) {
     let at = |path: &str| format!("{there}/{path}");
     let nothing = at("nothing");
     let places = Places {
+        windows: None,
         everybody: nothing.clone(),
         testers: nothing.clone(),
         new: nothing.clone(),

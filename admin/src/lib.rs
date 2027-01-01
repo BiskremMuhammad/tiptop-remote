@@ -4,8 +4,10 @@ mod board;
 mod config;
 mod fail;
 mod insights;
+mod job;
 mod limits;
 mod login;
+mod release;
 mod second;
 mod secret;
 mod store;
@@ -15,6 +17,7 @@ mod token;
 
 pub use board::Places;
 pub use config::{Config, Provider, database};
+pub use job::Settings as Release;
 pub use store::{Store, forget_second_step};
 
 use axum::{
@@ -46,6 +49,7 @@ const ASKED: Duration = Duration::from_secs(120);
 struct App {
     board: board::Board,
     website: testers::Website,
+    release: release::Releases,
     said: std::sync::Mutex<insights::Said>,
     config: Config,
     store: Store,
@@ -67,7 +71,7 @@ impl App {
     }
 }
 
-pub fn router(config: Config) -> Result<Router, String> {
+pub fn router(mut config: Config) -> Result<Router, String> {
     let store = Store::open(&config.database).map_err(|error| {
         format!(
             "Can't open the database {}: {error}",
@@ -81,6 +85,7 @@ pub fn router(config: Config) -> Result<Router, String> {
     let app = Arc::new(App {
         board: board::Board::new(config.places.clone()),
         website: testers::Website::default(),
+        release: release::Releases::new(config.release.take()),
         said: Default::default(),
         passkeys: passkeys.map_err(|error| error.to_string())?,
         asked: secret::Waiting::new(ASKED),
@@ -153,6 +158,13 @@ pub fn router(config: Config) -> Result<Router, String> {
             ),
         )
         .route(
+            "/release.js",
+            file(
+                "text/javascript; charset=utf-8",
+                include_bytes!("../page/release.js"),
+            ),
+        )
+        .route(
             "/insights.js",
             file(
                 "text/javascript; charset=utf-8",
@@ -200,6 +212,10 @@ pub fn router(config: Config) -> Result<Router, String> {
         .route("/api/setup", post(second::set_up))
         .route("/api/passkey", post(second::add_passkey))
         .route("/api/code", post(second::add_code))
+        .route("/api/releasekey", post(release::add_key))
+        .route("/api/release", get(release::now_at).post(release::release))
+        .route("/api/release/ask", post(release::ask))
+        .route("/api/release/hold", post(release::hold))
         .route("/api/ask", post(second::ask))
         .route("/api/do", post(second::act));
     Ok(router

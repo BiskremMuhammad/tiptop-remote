@@ -16,6 +16,7 @@ async fn admin(site: &Site) -> Browser {
 
 /// Sets up an authenticator while signing in. Gives back its secret and the recovery codes.
 async fn with_code(eve: &mut Browser) -> (String, Vec<String>) {
+    with_time_for_codes().await;
     let (status, new) = eve.post("/api/setup", json!({ "what": "addCode" })).await;
     assert_eq!(status, 200, "{new}");
     let secret = new["secret"].as_str().unwrap().to_owned();

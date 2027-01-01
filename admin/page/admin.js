@@ -7,7 +7,7 @@ const NAMES = { google: 'Google', apple: 'Apple' }
 const HAPPENED = {
   firstSignIn: 'First sign-in', signedIn: 'Signed in', signedOut: 'Signed out', signedOutEverywhere: 'Signed out everywhere', passkeyAdded: 'Passkey added', passkeyRemoved: 'Passkey removed',
   codeAdded: 'Authenticator added', codeRemoved: 'Authenticator removed', recoveryMade: 'New recovery codes', recoveryUsed: 'Recovery code used', wayAdded: 'Sign-in added', wayRemoved: 'Sign-in removed',
-  secondStepForgotten: 'Second step reset',
+  secondStepForgotten: 'Second step reset', releaseKeyAdded: 'Release passkey added', releaseKeyRemoved: 'Release passkey removed',
 }
 const ROLES = { super: 'Super admin', admin: 'Admin', support: 'Support', viewer: 'Viewer' }
 const WHY = {
@@ -15,6 +15,7 @@ const WHY = {
   last: 'This is the last one, so it stays.', full: 'You have too many passkeys. Remove one first.', passkeyFirst: 'Here you need a passkey.',
   notYours: 'Your role can’t do that.', yourself: 'Another super admin has to do that.', theirPasskeyFirst: 'They need a passkey first.', already: 'They’re in the team already.',
   alreadyTests: 'They’re a tester already.', tooManyTesters: 'There are too many testers.', noPlatform: 'Choose what they test.',
+  github: 'GitHub doesn’t answer. Try again in a moment.', another: 'Another version waits now. Look again.', noReleaseKey: 'Releasing is set up on the Mac first.',
   noAddress: 'That isn’t an email address.', notHere: 'That isn’t there any more.',
 }
 
@@ -53,11 +54,12 @@ async function usePasskey(question) {
   return { id: made.id, rawId: text(made.rawId), type: made.type,
     response: { authenticatorData: text(authenticatorData), clientDataJSON: text(clientDataJSON), signature: text(signature), userHandle: userHandle && text(userHandle) } }
 }
-async function makePasskey(question) {
+/** $to: where the server takes it. One for releasing is never one for signing in. */
+async function makePasskey(question, to = 'passkey') {
   const wants = question.publicKey
   const made = await navigator.credentials.create({ publicKey: { ...wants, challenge: bytes(wants.challenge), user: { ...wants.user, id: bytes(wants.user.id) }, excludeCredentials: ids(wants.excludeCredentials) } })
   const { attestationObject, clientDataJSON } = made.response
-  return ask('passkey', { name: '', passkey: { id: made.id, rawId: text(made.rawId), type: made.type, response: { attestationObject: text(attestationObject), clientDataJSON: text(clientDataJSON) } } })
+  return ask(to, { name: '', passkey: { id: made.id, rawId: text(made.rawId), type: made.type, response: { attestationObject: text(attestationObject), clientDataJSON: text(clientDataJSON) } } })
 }
 
 let wrong = { '?no': 'That sign-in can’t open this page.', '?later': WHY.provider, '?busy': WHY.tooMany }[location.search] || ''
@@ -182,18 +184,23 @@ function act(what, done) {
 /* ---------- What the pages say ---------- */
 
 const PLATFORMS = {
-  mac: { name: 'Mac', height: 176 },
+  mac: { name: 'Mac', height: 176, updates: 'Each Mac updates by itself.' },
   iphone: { name: 'iPhone and iPad', height: 206, store: 'Apple', testers: 'TestFlight' },
   android: { name: 'Android', height: 200, store: 'Google', testers: 'Google’s internal test' },
-  windows: { name: 'Windows', height: 184, store: 'Microsoft' },
+  windows: { name: 'Windows', height: 184, updates: 'Each PC updates by itself.' },
 }
 const IDS = Object.keys(PLATFORMS)
 /** A second version of the same day is "1.26.1231 (2)" in the text and "1.26.1231" everywhere else. */
 const plain = name => name.split(' ')[0]
 
+/** "Build 1756, today", or without the day when nobody says it. */
+function built({ build, made }) {
+  const time = Date.parse(made)
+  return `Build ${build}` + (time ? ', ' + when(time).split(',')[0].replace(/ \d{4}$/, '') : '')
+}
 /** What we know of one platform. Only what somebody told us: what nobody told us says so. */
 function known(id) {
-  const { new: news, testers, everybody, stores } = board
+  const { new: news, testers, stores } = board, everybody = releases.mac?.everybody || board.everybody
   const newest = news[0]?.version
   if (id === 'mac') {
     // The list for testers stays behind when everybody has something newer, and then they take that.
@@ -201,10 +208,13 @@ function known(id) {
     // The name alone doesn't tell two versions of one day apart. The build that went to the stores does.
     const sent = [stores?.iphone, stores?.android].find(one => one?.version === newest)
     const isNewest = one => Boolean(newest && one && one.name === plain(newest) && (sent ? one.build >= sent.build : newest === one.name))
-    return { testers: has?.name, build: has?.build, testersNote: has ? 'Early list, build ' + has.build : 'No answer', all: everybody?.name, allNote: everybody ? 'Download on the website' : 'No answer',
+    return { testers: has?.name, build: has?.build, testersNote: has ? built(has) : 'No answer', all: everybody?.name, allNote: everybody ? built(everybody) : 'No answer',
       hasNewest: isNewest(has), isOut: isNewest(everybody), canRelease: Boolean(testers && everybody && testers.build > everybody.build) }
   }
-  if (id === 'windows') return { testersNone: 'None yet', testersNote: 'No test version for Windows', allNote: 'Only Microsoft can say' }
+  if (id === 'windows') {
+    const { version, everybody: out } = releases.windows || {}
+    return { testers: version?.name, testersNone: 'None yet', testersNote: version ? built(version) : 'No test version for Windows', all: out?.name, allNote: out ? built(out) : '' }
+  }
   const one = stores?.[id]
   return { testers: one && plain(one.version), testersNone: stores ? 'Not known here yet' : 'No answer', testersNote: one ? `${PLATFORMS[id].testers}, build ${one.build}` : stores ? 'None of the last releases went there' : '',
     allNote: `Only ${PLATFORMS[id].store} can say`, hasNewest: Boolean(newest && one?.version === newest) }
@@ -243,15 +253,15 @@ function result(runs) {
 
 /** The middle of Releases: the devices, and which version is where. */
 function stage(at, now, choose) {
-  const side = (name, version, none, note) => el('div', {}, el('h3', {}, name), el('strong', { class: version ? '' : 'none' }, version || none), el('small', {}, note))
+  const side = (name, version, none, note, kind = '') => el('div', { class: kind }, el('h3', {}, name), el('strong', { class: !version ? 'none' : kind && 'soft' }, version || none), el('small', {}, note))
   // The devices are for the pointer only: the keyboard and a screen reader have the row above.
   return [el('div', { class: 'stage', 'aria-hidden': true }, ...IDS.map((one, i) => {
     const each = el('button', { type: 'button', tabIndex: -1 }, device(one, Math.round(PLATFORMS[one].height * 1.24)))
     each.dataset.at = (i - at + 4) % 4
     each.onclick = () => choose(one)
     return each
-  })), el('div', { class: 'versus num' }, side('Testers', now.testers, now.testersNone || 'No answer', now.testersNote), icon('arrow'),
-    side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote))]
+  })), el('div', { class: 'versus num' + (now.crosses === 'held' ? ' held' : '') }, side('Testers', now.testers, now.testersNone || 'No answer', now.testersNote), icon('arrow'),
+    side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote, now.crosses === 'arrives' ? 'arrives' : ''))]
 }
 
 const PAGES = { home: 'Home', releases: 'Releases', testers: 'Testers', insights: 'Insights', team: 'Team', server: 'Server', you: 'Your sign-in' }
@@ -279,7 +289,7 @@ const DRAW = {
     const names = { mac: 'Mac', iphone: 'iPhone, iPad', android: 'Android' }
     // The same window as behind "Release…". There the owner sees why it waits.
     const waits = (words, note) => {
-      if (!isMac || me.role !== 'super' || !['awake', 'stopped'].includes(signer)) return go('releases/mac', words, note)
+      if (releases.mac?.state !== 'off' || !isMac || me.role !== 'super' || !['awake', 'stopped'].includes(signer)) return go('releases/mac', words, note)
       const one = el('button', { type: 'button', class: 'row' }, el('div', {}, el('b', {}, words), el('small', {}, note)), icon('chev', 'chev'))
       one.onclick = signerWindow
       return one
@@ -304,7 +314,7 @@ const DRAW = {
       each.onclick = () => choose(one)
       return each
     }))
-    return [el('div', { class: 'hero' }, el('h1', { tabIndex: -1, class: 'mid' }, 'Releases'), choice, ...stage(at, now, choose),
+    return [el('div', { class: 'hero' }, el('h1', { tabIndex: -1, class: 'mid' }, 'Releases'), choice, ...stage(at, crossing(now, IDS[at]), choose),
       el('div', { class: 'act' }, ...release(me, IDS[at], now))),
     news && el('section', { class: 'group news' }, el('h2', {}, 'What’s new in ' + plain(news.version)),
       el('div', { class: 'cols' }, ...news.groups.map(group => el('div', {}, el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point))))))) ]
@@ -362,6 +372,7 @@ const DRAW = {
     return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Your sign-in'), el('p', {}, `${ROLES[me.role] || me.role}, ${me.email}`)), button('Sign out', async () => { await ask('out', {}); await again() })),
       el('div', { class: 'two' }, el('div', { class: 'stack' },
         part('Passkeys', button('Add', act({ what: 'addPasskey' }, async question => { await makePasskey(question); await again() })), ...me.passkeys.map(one => row(one.name, 'Since ' + when(one.made), button('Remove', act({ what: 'removePasskey', id: one.id }, again))))),
+        releaseKey(me),
         part('If you lose them', null, row('Recovery codes', me.recoveryLeft + ' left', button('Make new ones', act({ what: 'newRecovery' }, made => recovery(made.recovery)))),
           // It doesn't sign a super admin in, so there is none to set up.
           me.code ? row('Authenticator app', 'Set up', button('Remove', act({ what: 'removeCode' }, again))) : me.role !== 'super' && row('Authenticator app', 'Not set up', button('Set up', act({ what: 'addCode' }, authenticator)))),
@@ -385,7 +396,7 @@ const day = time => new Date(time).toLocaleDateString('en-GB', { day: 'numeric',
 function happened({ what, about }, who) {
   const [role, email] = [ROLES[about.split(' ')[0]], about.split(' ')[1]]
   return who + ' ' + ({ invited: `invited ${email} as ${role}`, invitationTakenBack: `took back the invitation for ${email}`, joined: 'joined', roleGiven: `made ${email} ${role === 'Admin' ? 'an' : 'a'} ${role}`,
-    memberRemoved: `removed ${email}`, firstSignIn: 'signed in for the first time', testerAdded: 'added a tester', testerChanged: 'changed what a tester tests', testerRemoved: 'removed a tester', testerAtStore: `noted a tester as done at ${{ iphone: 'Apple', android: 'Google' }[about]}`, secondStepForgotten: 'got a new start with the second step' }[what] || what)
+    memberRemoved: `removed ${email}`, released: `pressed “Release” for ${about}`, releaseHeld: `held ${about} back`, releaseKeyAdded: 'made a release passkey', releaseKeyRemoved: 'removed the release passkey', firstSignIn: 'signed in for the first time', testerAdded: 'added a tester', testerChanged: 'changed what a tester tests', testerRemoved: 'removed a tester', testerAtStore: `noted a tester as done at ${{ iphone: 'Apple', android: 'Google' }[about]}`, secondStepForgotten: 'got a new start with the second step' }[what] || what)
 }
 
 /** A button in a card. What goes wrong stands there too, so nothing that was typed is lost. */
@@ -463,39 +474,6 @@ function invitationCard(one) {
 }
 const sure = (title, rows, words, what) => asking(el('h2', {}, title), el('div', { class: 'group' }, ...rows.map(([one, note]) => row(one, note))), el('div', { class: 'end' }, said(), doing(words, () => act(what, done)()), closer('Cancel')))
 
-/* ---------- Releasing ---------- */
-
-/** The signer's own window on the owner's Mac. Everything that counts happens there: it says what goes out, asks for the finger and decides. This page tells it nothing. */
-const SIGNER = 'http://localhost:47201/?window'
-// An iPad calls itself a Mac, but has fingers.
-const isMac = /^Mac/.test(navigator.platform) && !navigator.maxTouchPoints
-
-function release(me, id, now) {
-  const says = words => [el('p', { class: 'soft' }, words)]
-  if (id === 'windows') return says('Windows goes out by hand, at Microsoft.')
-  if (id !== 'mac') return says(now.testers ? `Releasing from here doesn’t work yet. It goes out by hand, at ${PLATFORMS[id].store}.` : 'Nothing to release yet.')
-  if (!now.testers || !now.all) return says('We can’t see the versions right now.')
-  if (!now.canRelease) return says(now.hasNewest || !board.new[0] ? 'Everybody has what the testers have.' : plain(board.new[0].version) + ' isn’t with the testers yet.')
-  if (me.role !== 'super') return says('Only super admins release.')
-  const one = el('button', { type: 'button', class: 'main' }, 'Release…')
-  one.onclick = () => askRelease(now)
-  return [one]
-}
-/** Only after a press by a person. */
-function signerWindow() {
-  window.open(SIGNER, '_blank', 'popup,noopener,noreferrer,width=420,height=600')
-  openCard(el('div', { class: 'ask' }, el('h2', {}, 'Go on in the small window'), el('p', {}, 'Nothing opened? Release from your Mac.'), el('div', { class: 'end' }, closer('Done', 'main'))))
-}
-function askRelease(now) {
-  if (!isMac) return openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, 'Release on your Mac'), el('p', {}, 'Open this page there. It asks for Touch ID.'), el('div', { class: 'end' }, closer('Done', 'main'))))
-  const step = (number, words, note) => row(words, note, null, el('span', { class: 'n' }, number))
-  const start = el('button', { type: 'button', class: 'main' }, 'Continue')
-  start.onclick = signerWindow
-  openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, `Release ${now.testers} to everybody?`), el('p', {}, 'Mac, build ' + now.build),
-    el('div', { class: 'group' }, step('1', 'You say yes', 'With Touch ID, in a small window on your Mac'), step('2', 'Your Mac checks and signs it', 'It says no when something is still open'), step('3', 'Everybody gets it', 'Their Macs update by themselves')),
-    el('div', { class: 'end' }, start, closer('Not now'))))
-}
-
 /* ---------- Cards ---------- */
 
 function openCard(inside, kind = '') {
@@ -558,7 +536,7 @@ function draw() {
   if (!shown) return
   const fresh = document.getElementById('fresh')
   const line = looked()
-  const now = JSON.stringify([shown, wanted()[1], OWN[shown] ? OWN[shown]() : { ...board, at: board?.at && 1 }, board ? '' : silence])
+  const now = JSON.stringify([shown, wanted()[1], !OWN[shown] && [releases, pressed, who.releaseKey], OWN[shown] ? OWN[shown]() : { ...board, at: board?.at && 1 }, board ? '' : silence])
   // Only what changed is drawn again, so the keyboard's place isn't lost.
   if (now === drawn && fresh) return void (fresh.textContent = line)
   const wasReleases = drawn.startsWith('["releases"')
@@ -571,10 +549,13 @@ function draw() {
     parts[0].querySelectorAll('.choice button').forEach((one, i) => main.querySelectorAll('.choice button')[i].setAttribute('aria-pressed', one.getAttribute('aria-pressed')))
     for (const name of ['.versus', '.act']) main.querySelector(name).replaceWith(parts[0].querySelector(name))
     main.querySelector('.news')?.remove()
-    if (parts[1]) main.firstChild.after(parts[1])
+    // Not after the first one: that may be a line about what went wrong.
+    if (parts[1]) main.querySelector('.act').closest('.hero').after(parts[1])
+    sayAloud()
     return void (fresh.textContent = line)
   }
   main.replaceChildren(...(wrong ? [said()] : []), ...parts, el('p', { class: 'fresh soft small', id: 'fresh' }, line))
+  sayAloud()
 }
 
 let next
@@ -585,6 +566,7 @@ async function look() {
   if (!document.hidden) {
     try {
       if (shown === 'insights') await askInsights()
+      else if (shown === 'releases' || shown === 'home') [board] = await Promise.all([ask('board'), lookRelease()])
       else board = await ask('board')
       silence = ''
     } catch (error) {
@@ -594,7 +576,7 @@ async function look() {
     draw()
   }
   clearTimeout(next)
-  next = setTimeout(look, (shown === 'insights' ? numbers?.github.at : board?.at) ? 30000 : 2000)
+  next = setTimeout(look, (shown === 'insights' ? numbers?.github.at : board?.at) ? (isMoving() ? 5000 : 30000) : 2000)
 }
 // Also at the front door, where somebody may paste the link from an invitation.
 addEventListener('hashchange', () => { if (shown || main.querySelector('.logo')) show().then(() => scrollTo(0, 0)) })

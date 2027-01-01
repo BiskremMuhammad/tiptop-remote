@@ -3,6 +3,7 @@
 use crate::{
     App,
     fail::{Fail, Result},
+    job::Platform,
     secret::Cookie,
     store::{self, now},
 };
@@ -26,6 +27,8 @@ pub const SIGNER: &str = "tiptop-signer-biskremer[bot]";
 #[derive(Clone)]
 pub struct Places {
     pub everybody: String,
+    /// What everybody gets on Windows. None: nothing for Windows is released from here yet.
+    pub windows: Option<String>,
     pub testers: String,
     pub new: String,
     pub runs: String,
@@ -51,6 +54,7 @@ impl Default for Places {
         let github = "https://api.github.com/repos/BiskremMuhammad";
         Places {
             everybody: "https://updates.tiptop.biskremer.com/mac.xml".into(),
+            windows: None,
             testers: "https://updates.tiptop.biskremer.com/early.xml".into(),
             new: format!("https://raw.githubusercontent.com/{REPO}/main/WHATS_NEW.md"),
             runs: format!("{github}/tiptop-remote/actions/runs?per_page=50"),
@@ -91,9 +95,11 @@ struct Seen {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-struct Version {
-    name: String,
-    build: u32,
+pub struct Version {
+    pub name: String,
+    pub build: u32,
+    /// As the list says it. Only the page reads it.
+    pub made: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -213,6 +219,18 @@ impl Board {
 
     pub async fn testers_online(&self) -> Result<String, String> {
         self.get(&self.places.list).await
+    }
+
+    /// What everybody gets, asked anew.
+    pub async fn everybody(&self, of: Platform) -> Option<Version> {
+        version(&self.get(self.list_for(of)?).await.ok()?)
+    }
+
+    pub fn list_for(&self, of: Platform) -> Option<&str> {
+        match of {
+            Platform::Mac => Some(&self.places.everybody),
+            Platform::Windows => self.places.windows.as_deref(),
+        }
     }
 
     /// The answer, and the header that says where more of it is.
@@ -368,7 +386,7 @@ pub fn short(text: &str, most: usize) -> String {
 }
 
 /// The newest one in a list for the Mac. This only shows it: a Mac itself checks the signature.
-fn version(list: &str) -> Option<Version> {
+pub fn version(list: &str) -> Option<Version> {
     let value = |name: &str| {
         let (_, rest) = list.split_once(&format!("<sparkle:{name}>"))?;
         Some(rest.split_once('<')?.0.trim())
@@ -378,6 +396,10 @@ fn version(list: &str) -> Option<Version> {
     Some(Version {
         name: is_name.then(|| name.to_owned())?,
         build: value("version")?.parse().ok()?,
+        made: list
+            .split_once("<pubDate>")
+            .and_then(|(_, rest)| rest.split_once('<'))
+            .map(|(made, _)| short(made, 40)),
     })
 }
 

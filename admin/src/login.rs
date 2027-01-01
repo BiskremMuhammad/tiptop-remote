@@ -4,6 +4,7 @@ use crate::{
     config::mailbox,
     fail::{Fail, Result},
     limits::{Rule, caller},
+    release,
     secret::{Cookie, Hash, random, text},
     store::{self, Id, User},
     team, testers,
@@ -268,7 +269,9 @@ pub async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<
         if let Some(cookie) = Cookie::Session.read(&headers)
             && let Some(user) = store::session(db, &cookie)?
         {
-            return inside(db, &user, &cookie).map(Json);
+            let mut me = inside(db, &user, &cookie)?;
+            me["isReleaseSetUp"] = json!(app.release.is_set_up());
+            return Ok(Json(me));
         }
         let Ok((user, is_recovered, _)) = half(&app, db, &headers) else {
             let ways: Vec<_> = app.checkers.iter().map(|one| one.provider.name).collect();
@@ -323,6 +326,7 @@ fn inside(db: &rusqlite::Transaction, user: &User, cookie: &Hash) -> Result<Valu
         .transpose()?;
     Ok(
         json!({ "state": "in", "email": user.email, "role": user.role, "ways": ways, "passkeys": passkeys, "testersToDo": to_do, "sessions": sessions, "log": log,
+        "releaseKey": release::shown(db, user)?,
         "code": store::count(db, "authenticators", &user.id)? > 0, "recoveryLeft": store::count(db, "recovery", &user.id)? }),
     )
 }

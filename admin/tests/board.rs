@@ -17,7 +17,7 @@ use std::{
 use tiptop_admin::Places;
 use tower::ServiceExt;
 
-const LIST: &str = "<sparkle:version>7</sparkle:version><sparkle:shortVersionString>1.2.3</sparkle:shortVersionString>";
+const LIST: &str = "<pubDate>Wed, 30 Dec 2026 22:06:39 +0200</pubDate><sparkle:version>7</sparkle:version><sparkle:shortVersionString>1.2.3</sparkle:shortVersionString>";
 
 const SHA: &str = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";
 
@@ -74,6 +74,7 @@ async fn world() -> (Places, Arc<AtomicU32>, Arc<AtomicU32>) {
     tokio::spawn(async { axum::serve(listener, app).await });
     let at = |path: &str| format!("{there}/{path}");
     let places = Places {
+        windows: None,
         everybody: at("list"),
         testers: at("nothing"),
         new: at("new"),
@@ -124,7 +125,7 @@ async fn who_is_signed_in_sees_only_what_is_on_the_list() {
     board["at"] = json!(0);
     assert_eq!(
         board,
-        json!({ "at": 0, "missing": ["testers"], "everybody": { "name": "1.2.3", "build": 7 }, "testers": null,
+        json!({ "at": 0, "missing": ["testers"], "everybody": { "name": "1.2.3", "build": 7, "made": "Wed, 30 Dec 2026 22:06:39 +0200" }, "testers": null,
             "stores": { "iphone": { "version": "1.2.3 (2)", "build": 1723 }, "android": null, "runs": [{ "id": 4, "missing": ["Android"] }] },
             "new": [{ "version": "1.2.3", "groups": [{ "name": "Fixed", "points": ["A thing", "Another"] }] }],
             "runs": [{ "id": 1, "kind": "CI", "title": "A <b>title</b>", "merged": true, "status": "completed", "result": "success",

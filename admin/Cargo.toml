@@ -12,6 +12,8 @@ publish = false
 unsafe_code = "deny"
 
 [dependencies]
+# The same one that jsonwebtoken and the connection to GitHub use.
+aws-lc-rs = "1"
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }
 base64 = "0.23"
 getrandom = "0.4"
@@ -35,7 +37,6 @@ webauthn-rs-proto = "=0.6.3"
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["query"] }
-aws-lc-rs = "1"
 http-body-util = "0.1"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 tower = { version = "0.5", features = ["util"] }

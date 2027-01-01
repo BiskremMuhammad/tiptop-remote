@@ -5,6 +5,7 @@ use crate::{
     fail::{Fail, Result},
     limits::{Rule, caller},
     login::{half, has_way, leave_for},
+    release,
     secret::{Cookie, Hash, hash, random, text},
     store::{self, Id, User, now},
     team::{self, Role},
@@ -38,6 +39,9 @@ pub enum Asked {
     /// The proof is good for exactly this.
     Proof(What, PasskeyAuthentication),
     NewPasskey(PasskeyRegistration),
+    /// Only for releasing, see `release`.
+    NewReleaseKey(PasskeyRegistration),
+    Release(release::Question),
 }
 
 /// What needs a fresh proof.
@@ -58,16 +62,20 @@ pub enum What {
     AddTester { email: String, on: Vec<Platform> },
     SetTester { email: String, on: Vec<Platform> },
     TesterDone { email: String, on: Platform },
+    AddReleaseKey,
+    RemoveReleaseKey,
 }
 
 impl What {
-    /// Everything about oneself is for everybody. About others it takes the role, and always a passkey: never a code.
+    /// Everything about oneself is for everybody. About others, and for what goes to everybody, it takes the role, and always a passkey: never a code.
     fn may(&self, user: &User) -> Result<bool> {
         let (is_about_others, may) = match self {
             What::Invite { .. }
             | What::TakeBack { .. }
             | What::SetRole { .. }
-            | What::RemoveMember { .. } => (true, user.is_super()),
+            | What::RemoveMember { .. }
+            | What::AddReleaseKey
+            | What::RemoveReleaseKey => (true, user.is_super()),
             What::AddTester { .. } | What::SetTester { .. } | What::TesterDone { .. } => {
                 (true, testers::may_see(user))
             }
@@ -99,7 +107,7 @@ pub struct Do {
 #[derive(Deserialize)]
 pub struct New {
     name: String,
-    passkey: RegisterPublicKeyCredential,
+    pub passkey: RegisterPublicKeyCredential,
 }
 
 #[derive(Deserialize)]
@@ -245,7 +253,7 @@ fn begin(
 }
 
 /// Only from words of ours: what a browser says about itself is free text.
-fn browser(headers: &HeaderMap) -> String {
+pub fn browser(headers: &HeaderMap) -> String {
     let says = headers
         .get(USER_AGENT)
         .and_then(|text| text.to_str().ok())
@@ -442,7 +450,7 @@ fn settled(
 
 // MARK: With a fresh proof
 
-fn session(db: &Transaction, headers: &HeaderMap) -> Result<(User, Hash)> {
+pub fn session(db: &Transaction, headers: &HeaderMap) -> Result<(User, Hash)> {
     let cookie = Cookie::Session.read(headers).ok_or(Fail::OUT)?;
     Ok((store::session(db, &cookie)?.ok_or(Fail::OUT)?, cookie))
 }
@@ -560,6 +568,11 @@ pub async fn act(
             }
             What::TesterDone { email, on } => {
                 testers::done(db, &user, &email, on)?;
+                json!({})
+            }
+            What::AddReleaseKey => release::new_key(&app, db, &user, cookie)?,
+            What::RemoveReleaseKey => {
+                release::remove_key(db, &user)?;
                 json!({})
             }
         };

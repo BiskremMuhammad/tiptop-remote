@@ -90,6 +90,14 @@ impl Key {
             "authenticatorData": B64.encode(auth), "clientDataJSON": B64.encode(client), "signature": B64.encode(signature.to_der()), "userHandle": B64.encode(&self.user) } })
     }
 
+    pub fn sign_bytes(&self, bytes: &[u8]) -> Signature {
+        self.key.sign(bytes)
+    }
+
+    pub fn user(&self) -> &[u8] {
+        &self.user
+    }
+
     pub fn of(mut self, user: &[u8]) -> Key {
         self.user = user.into();
         self
