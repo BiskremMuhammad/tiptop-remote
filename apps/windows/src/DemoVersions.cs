@@ -10,7 +10,7 @@ static partial class Demo
     sealed class PretendVersions(string scene) : IVersions, INewer, ILoaded
     {
         readonly TaskCompletionSource stopped = new();
-        public string Name => "1.27.130";
+        public string Name => "1.27.0130";
         public uint Build => 1900;
         public Task<INewer?> Look(uint highest) => scene switch { "none" => Task.FromResult<INewer?>(null), "offline" => throw new UpdateFailed(UpdateTrouble.Offline), _ => Task.FromResult<INewer?>(this) };
         public async Task<ILoaded> Load(Action<int> percent)

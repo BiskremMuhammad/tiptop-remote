@@ -10,7 +10,7 @@ export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/loca
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
-	v="$$major.$$(date +%y).$$(date +%-m%d)"; \
+	v="$$major.$$(date +%y).$$(date +%m%d)"; \
 	sed -i '' -E "s/(MARKETING_VERSION: )\"[^\"]*\"/\1\"$$v\"/" apps/mac/project.yml apps/ios/project.yml; \
 	echo "Version $$v"
 

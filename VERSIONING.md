@@ -11,7 +11,7 @@ A merge to `main` ships no app. A version ships when a pull request puts it on t
    ```
    # What's new
 
-   ## 1.27.105
+   ## 1.27.0105
 
    ### New
    - See all screens of a computer at once
@@ -30,12 +30,12 @@ A merge to `main` ships no app. A version ships when a pull request puts it on t
 5. **When everybody can have the Mac version:** `.github/release/on-github.sh` shows the text for GitHub's page of releases, and `on-github.sh publish` puts it there. It goes by the public list, so it can't be too early.
 
 - **A run failed or was stopped:** open it and press "Re-run failed jobs". It stays the same version, and needs no new pull request. If a newer merge stopped the tests, do that first in CI or Windows of the same commit.
-- **A second one on the same day:** `## 1.27.105 (2)` on top. People see the same name.
+- **A second one on the same day:** `## 1.27.0105 (2)` on top. People see the same name.
 - **After a stopped version:** ship a new entry, on the same day with `(2)`.
 - **Leave the file alone otherwise.** A corrected text ships nothing: the run stops before it builds. But that run is then the newest one, and a version that isn't signed yet would be passed over. Correct the text in the stores and on GitHub's page instead.
 - **A try without shipping:** start "Release" by hand under Actions. It builds without waiting for tests, and gets no proof, so nothing of it can be signed or sent.
 
-## Shape: `MAJOR.YY.MDD`
+## Shape: `MAJOR.YY.MMDD`
 
 A date version, stamped with the day the release is cut.
 
@@ -43,11 +43,11 @@ A date version, stamped with the day the release is cut.
 |---|---|---|
 | `MAJOR` | The marketing version. `0` until the first public release, `1` since then (29 December 2026). Moves only on the owner's explicit word | `1` |
 | `YY` | Two-digit year | `26` |
-| `MDD` | Month × 100 + day: no leading zero on the month, always two digits for the day | `1223` |
+| `MMDD` | Month and day, always four digits, so January to September have a zero in front | `1223` |
 
-So 2026-12-29 is `1.26.1229`, and 2027-01-05 is `1.27.105`.
+So 2026-12-29 is `1.26.1229`, and 2027-01-05 is `1.27.0105`.
 
-Three parts, because Apple rejects a fourth. Each new date compares higher than the last, which the stores require.
+Three parts, because Apple rejects a fourth. Each new date compares higher than the last, which the stores require. They and Windows compare the parts as numbers, so `0105` and `105` are the same day to them. **People and our own files always get the four digits.** Nothing of ours compares names to find out what is newer: that is what the build number is for.
 
 ## Rules
 
@@ -73,14 +73,14 @@ A separate count for each store. They never need to match across platforms.
 - **Mac:** `make release` counts the commits, so every release from `main` has a higher number, also the second one of a day. In `project.yml` it stays `1`. Updates go by this number, so with the update key in it a release takes no number from anywhere else.
 - **From a branch `release/…`** (`make release BRANCH=release/…`): merge it into `main` afterwards, before the next release and never squashed. Otherwise `main` could reach the same number with other code, and a Mac would never take that one. Such a branch has a pull request with green checks before a release is made from it.
 - **Android:** `make android-release` counts the commits and makes that the `versionCode`. Only from `main`, never by hand. Android takes no lower one, and Play takes each only once, so a second upload needs a new commit.
-- **Windows:** a release takes the number of commits, as on the Mac. The app and the installer go by it, and neither ever goes back to a lower one. In a package, the Store keeps the fourth part for itself, and the number of commits has to be in it. So `package.ps1` makes `YY.MDD.<commits>.0` out of the same version, such as `26.1229.1061.0` for `1.26.1229`. The app itself always says `1.26.1229`.
+- **Windows:** a release takes the number of commits, as on the Mac. The app and the installer go by it, and neither ever goes back to a lower one. In a package, the Store keeps the fourth part for itself, and the number of commits has to be in it. So `package.ps1` makes `YY.MMDD.<commits>.0` out of the same version, without a zero in front, which the Store doesn't take: `27.105.1800.0` for `1.27.0105`. In the same way Windows keeps the numbers of a file as `1.27.105.1800`. The app itself, the installer and the list always say `1.27.0105`.
 
 ## Tags
 
 Tag every store submission as `<platform>/v<version>+<build>`. Where the build number isn't known yet, use the first 8 characters of the commit. Never for the Mac: `make feed` counts only tags that end in a build number.
 
 ```
-mac/v1.26.1229+1050    android/v1.27.105+12
+mac/v1.26.1229+1050    android/v1.27.0105+12
 ```
 
 The release jobs will create the tags. Nobody does it by hand. The Mac's comes with `on-github.sh publish`.
@@ -112,7 +112,7 @@ The copy from the website updates itself by the same rules as the Mac app. Its l
 ```
 <64 bytes of Ed25519 in base64>
 tiptop windows update v1
-version 1.27.105
+version 1.27.0105
 build 1800
 size 98765432
 sha256 <64 small hex letters>

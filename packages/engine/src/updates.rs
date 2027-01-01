@@ -4,7 +4,7 @@
 //! ```text
 //! <the Ed25519 signature of everything below, in base64>
 //! tiptop windows update v1
-//! version 1.27.105
+//! version 1.27.0105
 //! build 1800
 //! size 98765432
 //! sha256 <64 small hex letters>
@@ -117,14 +117,13 @@ fn parse(signed: &[u8]) -> Option<Version> {
     let mut next = |name: &str| lines.next()?.strip_prefix(name)?.strip_prefix(' ');
     let (name, build, size) = (next("version")?, next("build")?, next("size")?);
     let (sum, _date) = (next("sha256")?, next("date")?);
-    let is_number = |text: &str| {
-        (1..=10).contains(&text.len())
-            && !text.starts_with('0')
-            && text.bytes().all(|byte| byte.is_ascii_digit())
-    };
+    let are_digits =
+        |text: &str| (1..=10).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+    let is_number = |text: &str| are_digits(text) && !text.starts_with('0');
     let is_name = name.len() <= 12
         && name.split('.').count() == 3
-        && name.split('.').all(|part| part == "0" || is_number(part));
+        // Month and day have a zero in front until September.
+        && name.split('.').all(are_digits);
     if !is_name || !is_number(build) || !is_number(size) || sum.len() != 64 {
         return None;
     }

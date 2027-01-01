@@ -13,7 +13,8 @@ namespace Tiptop;
 /// Which version this is, and where to turn.
 sealed partial class HelpView : UserControl
 {
-    internal static string Version => typeof(HelpView).Assembly.GetName().Version is { } own ? $"{own.Major}.{own.Minor}.{own.Build}" : "";
+    /// The name as it was given. The numbers that Windows keeps lose the zero of 1.27.0105.
+    internal static string Version => (typeof(HelpView).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false) is [System.Reflection.AssemblyInformationalVersionAttribute own]) ? own.InformationalVersion : "";
 
     readonly Button licences;
     /// Back from the licences the keyboard is where it was.

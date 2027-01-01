@@ -65,7 +65,7 @@ await Test("a new version comes when nobody is there", async () =>
     var steps = "";
     updates.Changed += () => steps += $"{updates.Said}|";
     await updates.Tick();
-    Same("1.27.130 is here|Downloading 1.27.130|Downloading 1.27.130|Preparing 1.27.130…|1.27.130 is ready|", steps);
+    Same("1.27.0130 is here|Downloading 1.27.0130|Downloading 1.27.0130|Preparing 1.27.0130…|1.27.0130 is ready|", steps);
     Same((true, 1900u), (updates.HasNewer, pc.Notes.Highest));
     await pc.After(60);
     Same("", pc.Did);
@@ -105,7 +105,7 @@ await Test("somebody connects between the question and the start", async () =>
     pc.BusyAfter = 1;
     await pc.After(60);
     Same("", pc.Did);
-    Same("1.27.130 is ready", updates.Words);
+    Same("1.27.0130 is ready", updates.Words);
 });
 await Test("a version that doesn't go in isn't tried for ever", async () =>
 {
@@ -125,7 +125,7 @@ await Test("a version that doesn't go in isn't tried for ever", async () =>
     // By hand always, and a newer one has its own tries.
     var again = pc.Make();
     await again.Press();
-    Same("1.27.130 is ready", again.Words);
+    Same("1.27.0130 is ready", again.Words);
     await again.Press();
     Same("noted 1900, Opens, quit", pc.Did);
     pc.Did = "";
@@ -153,7 +153,7 @@ await Test("with the switch off it only says so", async () =>
     var pc = new PretendPc { IsOn = false, Idle = TimeSpan.FromHours(1) };
     var updates = pc.Make();
     await updates.Tick();
-    Same(("1.27.130 is here", "Update", 0), (updates.Words, updates.Button, pc.Loads));
+    Same(("1.27.0130 is here", "Update", 0), (updates.Words, updates.Button, pc.Loads));
     await updates.Press();
     Same("Restart Tiptop", updates.Button);
     await pc.After(60);
@@ -177,11 +177,11 @@ await Test("looks about once an hour, and only says so while a computer is open"
     before = pc.Looks;
     for (var minute = 0; minute < 200; minute++) await pc.After(60);
     Same(true, pc.Looks - before is >= 3 and <= 5);
-    Same((true, "1.27.130 is here", "Update", 0, ""), (updates.HasNewer, updates.Words, updates.Button, pc.Loads, pc.Did));
+    Same((true, "1.27.0130 is here", "Update", 0, ""), (updates.HasNewer, updates.Words, updates.Button, pc.Loads, pc.Did));
     // Afterwards it loads soon.
     (pc.IsBusy, pc.Idle) = (false, TimeSpan.Zero);
     for (var minute = 0; minute < 10; minute++) await pc.After(60);
-    Same(("1.27.130 is ready", 1), (updates.Words, pc.Loads));
+    Same(("1.27.0130 is ready", 1), (updates.Words, pc.Loads));
     before = pc.Looks;
     // Somebody put the clock back.
     (pc.IsBusy, pc.Now) = (false, 1000);
@@ -195,7 +195,7 @@ await Test("one that was taken back while this PC slept doesn't go in", async ()
         var pc = new PretendPc();
         var updates = pc.Make();
         await updates.Tick();
-        Same("1.27.130 is ready", updates.Words);
+        Same("1.27.0130 is ready", updates.Words);
         (pc.Build, pc.LooksWith, pc.Idle) = (build, looksWith, TimeSpan.FromDays(2));
         // The first minute after two days. Whoever ends the app then gets nothing either.
         pc.Now += 2 * 24 * 60 * 60;
@@ -222,7 +222,7 @@ await Test("says what went wrong only to whoever asked", async () =>
         Same(true, updates.HasNewer);
         pc.LoadsWith = null;
         await updates.Press();
-        Same("1.27.130 is ready", updates.Words);
+        Same("1.27.0130 is ready", updates.Words);
     }
     // Offline is no reason to leave it for today, and a wrong file is.
     foreach (var (trouble, loads) in new[] { (UpdateTrouble.Offline, 2), (UpdateTrouble.Unsafe, 1) })
@@ -230,7 +230,7 @@ await Test("says what went wrong only to whoever asked", async () =>
         var pc = new PretendPc { LoadsWith = trouble };
         var updates = pc.Make();
         await updates.Tick();
-        Same("1.27.130 is here", updates.Words);
+        Same("1.27.0130 is here", updates.Words);
         await pc.After(60 * 60);
         Same(loads, pc.Loads);
     }
@@ -240,10 +240,10 @@ await Test("one that was called off or taken back doesn't go in", async () =>
     var pc = new PretendPc { Idle = TimeSpan.FromHours(1), Holds = new() };
     var updates = pc.Make();
     var loading = updates.Tick();
-    Same(("Downloading 1.27.130, 40%", "Cancel"), (updates.Words, updates.Button));
+    Same(("Downloading 1.27.0130, 40%", "Cancel"), (updates.Words, updates.Button));
     await updates.Press();
     await loading;
-    Same(("1.27.130 is here", "Update", ""), (updates.Words, updates.Button, pc.Did));
+    Same(("1.27.0130 is here", "Update", ""), (updates.Words, updates.Button, pc.Did));
     pc.Holds = null;
     await pc.After(60 * 60);
     Same(1, pc.Loads);
@@ -251,7 +251,7 @@ await Test("one that was called off or taken back doesn't go in", async () =>
     pc = new();
     updates = pc.Make();
     await updates.Tick();
-    Same("1.27.130 is ready", updates.Words);
+    Same("1.27.0130 is ready", updates.Words);
     (pc.Build, pc.Idle) = (0, TimeSpan.FromMinutes(1));
     await pc.After(60 * 60);
     Same((false, true, "Up to date"), (updates.HasNewer, pc.IsThrownAway, updates.Words));
@@ -1569,7 +1569,7 @@ sealed class PretendPc : IVersions, INewer, ILoaded
     void Do(string what) => Did += Did == "" ? what : ", " + what;
 
     public uint Build { get; set; } = 1900;
-    public string Name => "1.27.130";
+    public string Name => "1.27.0130";
     public Task<INewer?> Look(uint highest)
     {
         Looks++;
