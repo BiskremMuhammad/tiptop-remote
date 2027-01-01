@@ -11,6 +11,9 @@ no() { local what=$1; shift; if "$@" >/dev/null 2>&1; then echo "$what: it didn'
 commit() { GIT_COMMITTER_DATE=$1; git add -A && git commit -q --allow-empty -m x; }
 number() { "$run" number | tr '\n' ' '; }
 
+root=$(cd "$(dirname "$run")/../.." && pwd)
+is 'Windows takes updates of the same key as the Mac' "$(sed -nE 's/^const KEY: &str = "(.*)";$/\1/p' "$root/packages/engine/src/updates.rs")" "$(sed -n 's/^TIPTOP_UPDATE_KEY = //p' "$root/apps/mac/Config/App.xcconfig")"
+
 mkdir -p apps/mac/Tests apps/ios server
 for app in mac ios; do printf 'base:\n    MARKETING_VERSION: "1.26.1229"\n    CURRENT_PROJECT_VERSION: 1\n' > apps/$app/project.yml; done
 commit '2026-12-29T10:00:00Z'
