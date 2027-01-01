@@ -1,10 +1,11 @@
 #!/bin/bash
 # So that nothing is tested twice, or without a reason. For ci.yml and windows.yml.
-# A pull request tests only the platforms that read a file it changes. The one that ships, so changes WHATS_NEW.md, tests everything.
+# A pull request tests only the platforms that read a file it changes. The one that ships, so changes WHATS_NEW.md, tests everything that main can't name as green.
 # main tests nothing, but for three things: what ships, a server that isn't online yet, and new libraries, because only main fills the caches.
-# Even then it leaves out what its pull request has just tested:
+# Even then it leaves out what its pull request has just tested, and a pull request what main has:
 # Each platform has a fingerprint of all files it reads. A run says in the name of its last job, "Tested: …", which fingerprints were green, and when.
-# On main a platform is left out only when the pull request that was merged, or the commit before, was green with the very same fingerprint within a day.
+# A platform is left out only when it was green with the very same fingerprint within a day: on main in the pull request that was merged or at the commit before,
+# in a pull request to main at the commit of main that it would be merged to. Main passes on what it took over, with the hour of the test itself.
 # Whatever can't be told, it tests.
 #   look <workflow file> <platform>…   writes for each <platform>-key, <platform>-was when it is tested already, and <platform>-rest when there is no reason to
 #   clean <platform>                   deletes what that platform says it doesn't read, before its tests. So a wrong list here makes them red.
@@ -68,11 +69,16 @@ case "${1:-}" in
 look)
     file=$2; shift 2
     now=$(($(date +%s) / 3600)) green=
-    if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] && merged=$(git rev-parse -q --verify HEAD^2) && before=$(git rev-parse -q --verify HEAD^1); then
-        # Only main fills the caches that all pull requests start from.
-        if git diff --quiet HEAD^1 HEAD -- Cargo.lock rust-toolchain.toml 'apps/windows/*.csproj' 'apps/android/*.kts' apps/android/gradle; then
-            green="$(said "$merged" pull_request || true) $(said "$before" push || true)"
-        fi
+    if merged=$(git rev-parse -q --verify HEAD^2) && before=$(git rev-parse -q --verify HEAD^1); then
+        case "$GITHUB_EVENT_NAME $GITHUB_REF ${GITHUB_BASE_REF:-}" in
+        "push refs/heads/main "*)
+            # Only main fills the caches that all pull requests start from.
+            if git diff --quiet HEAD^1 HEAD -- Cargo.lock rust-toolchain.toml 'apps/windows/*.csproj' 'apps/android/*.kts' apps/android/gradle; then
+                green="$(said "$merged" pull_request || true) $(said "$before" push || true)"
+            fi;;
+        # It is checked out as it would be merged, so the commit before is main.
+        "pull_request refs/pull/"*" main") green=$(said "$before" push || true);;
+        esac
     fi
     for platform; do
         key=$(key "$platform") was=
@@ -87,5 +93,5 @@ look)
         else echo "$platform: to be tested" >&2; fi
     done;;
 clean) git ls-files -z | U=$(unread "$2") perl -0ne 'print if s/\0$//r =~ /$ENV{U}/' | xargs -0 rm -f -- ;;
-*) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 1;;
+*) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 1;;
 esac
