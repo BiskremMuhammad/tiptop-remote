@@ -77,6 +77,21 @@ async fn the_release_passkey_is_apart_from_the_one_for_signing_in() {
         401
     );
 
+    // Nor is it a second step, also when it says the name of the right one.
+    let mut other = site.browser();
+    other.first_step("google", "1", FIRST).await;
+    let mut named = release.clone().of(&id);
+    for is_named in [false, true] {
+        if is_named {
+            named.id = key.id.clone();
+        }
+        let (status, question) = other.post("/api/second/ask", json!({})).await;
+        assert_eq!(status, 200);
+        let answer = json!({ "passkey": named.sign(&question) });
+        assert_eq!(other.post("/api/second", answer).await.0, 401);
+        assert_eq!(other.me().await["state"], "half");
+    }
+
     // One at a time, and a new one only after the old one is gone.
     assert_eq!(add(&mut sam, &key).await.1["error"], "full");
     assert_eq!(
@@ -188,7 +203,7 @@ struct Hub {
 type Shared = Arc<Mutex<Hub>>;
 
 fn held(build: u32) -> Value {
-    json!({ "id": format!("{build:032x}"), "version": "1.2.3", "build": build, "zip": "b".repeat(64), "list": "c".repeat(64), "time": 1000, "locked": "x" })
+    json!({ "for": "mac", "id": format!("{build:032x}"), "version": "1.2.3", "build": build, "zip": "b".repeat(64), "list": "c".repeat(64), "time": 1000, "locked": "x" })
 }
 
 fn is_in(hub: &Hub, headers: &HeaderMap) -> bool {
@@ -254,6 +269,18 @@ async fn hub() -> (String, Shared) {
             }),
         )
         .route(
+            &format!("{repo}/contents/held-windows.json"),
+            get(async || {
+                let mut held = held(3);
+                held["for"] = json!("windows");
+                held.to_string()
+            }),
+        )
+        .route(
+            "/windows",
+            get("<sparkle:version>2</sparkle:version><sparkle:shortVersionString>1.0</sparkle:shortVersionString>"),
+        )
+        .route(
             &format!("{repo}/actions/workflows/release.yml/runs"),
             get(async |State(hub): State<Shared>| hub.lock().unwrap().runs.to_string()),
         )
@@ -276,7 +303,7 @@ async fn hub() -> (String, Shared) {
             "/list",
             get(async |State(hub): State<Shared>| {
                 let out = hub.lock().unwrap().out;
-                format!("<sparkle:version>{out}</sparkle:version><sparkle:shortVersionString>1.2.2</sparkle:shortVersionString>")
+                format!("<pubDate>Wed, 30 Dec 2026 22:06:39 +0200</pubDate><sparkle:version>{out}</sparkle:version><sparkle:shortVersionString>1.2.2</sparkle:shortVersionString>")
             }),
         )
         .with_state(hub.clone());
@@ -288,9 +315,14 @@ async fn hub() -> (String, Shared) {
 
 /// A site that can release, its GitHub, and a super admin with both passkeys.
 async fn ready() -> (Site, Shared, Browser, Key, Key) {
+    ready_with(false).await
+}
+
+async fn ready_with(windows: bool) -> (Site, Shared, Browser, Key, Key) {
     let (address, hub) = hub().await;
     let site = Site::with(|config| {
         config.places.everybody = format!("{address}/list");
+        config.places.windows = windows.then(|| format!("{address}/windows"));
         let mut release = Release::read("12", &app_key(), &lock()).unwrap();
         release.github = address;
         config.release = Some(release);
@@ -305,12 +337,17 @@ async fn ready() -> (Site, Shared, Browser, Key, Key) {
 #[tokio::test]
 async fn one_press_hands_the_locked_yes_to_the_job() {
     let (site, hub, mut sam, _, release) = ready().await;
-    let (_, now) = sam.get("/api/release").await;
+    let (_, all) = sam.get("/api/release").await;
+    assert_eq!(all["windows"], json!({ "state": "off" }));
+    let now = &all["mac"];
     assert_eq!(now["state"], "ready");
     assert_eq!(now["version"]["build"], 8);
-    assert_eq!(now["everybody"], json!({ "name": "1.2.2", "build": 7 }));
+    assert_eq!(
+        now["everybody"],
+        json!({ "name": "1.2.2", "build": 7, "made": "Wed, 30 Dec 2026 22:06:39 +0200" })
+    );
 
-    let wish = json!({ "id": now["version"]["id"] });
+    let wish = json!({ "for": "mac", "id": now["version"]["id"] });
     let (status, question) = sam.post("/api/release/ask", wish).await;
     assert_eq!(status, 200, "{question}");
     let answer = release.sign(&question);
@@ -334,13 +371,16 @@ async fn one_press_hands_the_locked_yes_to_the_job() {
     let lines: Vec<&str> = text.split('\n').collect();
     let (id, b, c) = (format!("{:032x}", 8), "b".repeat(64), "c".repeat(64));
     assert_eq!(
-        lines[..6],
-        ["Release to everybody", &id, "1.2.3", "8", &b, &c]
+        lines[..7],
+        ["Release to everybody", "mac", &id, "1.2.3", "8", &b, &c]
     );
-    assert_eq!(lines.len(), 7);
+    assert_eq!(lines.len(), 8);
+    assert_eq!(yes["for"], "mac");
 
-    assert_eq!(sam.get("/api/release").await.1["state"], "going");
-    let (_, again) = sam.post("/api/release/ask", json!({ "id": id })).await;
+    assert_eq!(sam.get("/api/release").await.1["mac"]["state"], "going");
+    let (_, again) = sam
+        .post("/api/release/ask", json!({ "for": "mac", "id": id }))
+        .await;
     assert_eq!(again["error"], "another", "it goes out already");
     assert_eq!(
         site.ask::<String>("SELECT about FROM log WHERE what = 'released'"),
@@ -351,9 +391,11 @@ async fn one_press_hands_the_locked_yes_to_the_job() {
 #[tokio::test]
 async fn nothing_goes_out_without_the_right_yes() {
     let (site, hub, mut sam, key, release) = ready().await;
-    let id = json!({ "id": format!("{:032x}", 8) });
+    let id = json!({ "for": "mac", "id": format!("{:032x}", 8) });
     // Another version waits than the page showed.
-    let (_, other) = sam.post("/api/release/ask", json!({ "id": "x" })).await;
+    let (_, other) = sam
+        .post("/api/release/ask", json!({ "for": "mac", "id": "x" }))
+        .await;
     assert_eq!(other["error"], "another");
 
     let wrong: [fn(&mut Key); 4] = [
@@ -418,7 +460,7 @@ async fn nothing_goes_out_without_the_right_yes() {
 #[tokio::test]
 async fn what_github_says_is_not_trusted_and_a_failure_is_no_release() {
     let (site, hub, mut sam, _, release) = ready().await;
-    let id = json!({ "id": format!("{:032x}", 8) });
+    let id = json!({ "for": "mac", "id": format!("{:032x}", 8) });
     sam.get("/api/release").await;
     // A login that GitHub took back is made anew.
     hub.lock().unwrap().good = "taken back".into();
@@ -439,6 +481,8 @@ async fn what_github_says_is_not_trusted_and_a_failure_is_no_release() {
         ("id", json!("../x")),
         ("zip", json!("B")),
         ("build", json!("8")),
+        ("for", json!("windows")),
+        ("for", json!("else")),
     ] {
         let mut bad = held(8);
         bad[name] = value;
@@ -459,7 +503,12 @@ async fn without_the_settings_there_is_no_button() {
     let site = Site::new().await;
     let mut sam = site.browser();
     sam.join("1", FIRST).await;
-    assert_eq!(sam.get("/api/release").await.1, json!({ "state": "off" }));
+    let off = json!({ "state": "off" });
+    assert_eq!(
+        sam.get("/api/release").await.1,
+        json!({ "mac": off, "windows": off })
+    );
+    assert_eq!(sam.me().await["isReleaseSetUp"], false);
     let small = PrivateDecryptingKey::generate(KeySize::Rsa2048).unwrap();
     let small: PublicKeyX509Der = small.public_key().as_der().unwrap();
     let small = BASE64_STANDARD.encode(small.as_ref());
@@ -473,7 +522,7 @@ async fn without_the_settings_there_is_no_button() {
 async fn hold_needs_no_finger_but_the_role_and_the_right_version() {
     let (site, hub, mut sam, _, _) = ready().await;
     let id = format!("{:032x}", 8);
-    let wish = json!({ "id": id });
+    let wish = json!({ "for": "mac", "id": id });
     assert_eq!(
         site.browser()
             .post("/api/release/hold", wish.clone())
@@ -484,7 +533,9 @@ async fn hold_needs_no_finger_but_the_role_and_the_right_version() {
     site.sql("UPDATE users SET role = 'admin'");
     assert_eq!(sam.post("/api/release/hold", wish.clone()).await.0, 403);
     site.sql("UPDATE users SET role = 'super'");
-    let (_, other) = sam.post("/api/release/hold", json!({ "id": "x" })).await;
+    let (_, other) = sam
+        .post("/api/release/hold", json!({ "for": "mac", "id": "x" }))
+        .await;
     assert_eq!(other["error"], "another");
     assert!(hub.lock().unwrap().started.is_empty());
 
@@ -492,8 +543,8 @@ async fn hold_needs_no_finger_but_the_role_and_the_right_version() {
     let started = hub.lock().unwrap().started.clone();
     assert_eq!(started.len(), 1);
     let word = open(started[0]["inputs"]["yes"].as_str().unwrap());
-    assert_eq!(word, json!({ "hold": id }));
-    assert_eq!(sam.get("/api/release").await.1["state"], "holding");
+    assert_eq!(word, json!({ "for": "mac", "hold": id }));
+    assert_eq!(sam.get("/api/release").await.1["mac"]["state"], "holding");
     // Neither again nor out while the job is at it.
     for path in ["/api/release/hold", "/api/release/ask"] {
         assert_eq!(sam.post(path, wish.clone()).await.1["error"], "another");
@@ -515,7 +566,9 @@ async fn taking_back_ends_after_a_day() {
             let mut hub = hub.lock().unwrap();
             (hub.held, hub.out, hub.released) = (None, 8, Some(out(at)));
         }
-        let answer = sam.post("/api/release/hold", json!({ "id": id })).await;
+        let answer = sam
+            .post("/api/release/hold", json!({ "for": "mac", "id": id }))
+            .await;
         assert_eq!(answer.0, status, "{}", answer.1);
     }
 }
@@ -524,12 +577,61 @@ async fn taking_back_ends_after_a_day() {
 async fn when_github_stutters_nobody_says_that_nothing_went_out() {
     let (_site, hub, mut sam, _, release) = ready().await;
     hub.lock().unwrap().stutters = true;
-    let wish = json!({ "id": format!("{:032x}", 8) });
+    let wish = json!({ "for": "mac", "id": format!("{:032x}", 8) });
     let (_, question) = sam.post("/api/release/ask", wish).await;
     assert_eq!(
         sam.post("/api/release", release.sign(&question)).await.0,
         200
     );
     assert_eq!(hub.lock().unwrap().started.len(), 1);
-    assert_eq!(sam.get("/api/release").await.1["state"], "going");
+    assert_eq!(sam.get("/api/release").await.1["mac"]["state"], "going");
+}
+
+#[tokio::test]
+async fn windows_has_its_own_files_and_its_own_line() {
+    let (site, hub, mut sam, _, release) = ready_with(true).await;
+    let (_, all) = sam.get("/api/release").await;
+    assert_eq!(all["windows"]["version"]["build"], 3);
+    assert_eq!(all["mac"]["version"]["build"], 8);
+    // The id of one is nothing for the other.
+    let id = format!("{:032x}", 3);
+    let wrong = json!({ "for": "mac", "id": id });
+    assert_eq!(
+        sam.post("/api/release/ask", wrong).await.1["error"],
+        "another"
+    );
+    let wish = json!({ "for": "windows", "id": id });
+    let (_, question) = sam.post("/api/release/ask", wish).await;
+    assert_eq!(
+        sam.post("/api/release", release.sign(&question)).await.0,
+        200
+    );
+    let yes = open(
+        hub.lock().unwrap().started[0]["inputs"]["yes"]
+            .as_str()
+            .unwrap(),
+    );
+    assert_eq!(yes["for"], "windows");
+    let client = BASE64_STANDARD
+        .decode(yes["client"].as_str().unwrap())
+        .unwrap();
+    let client: Value = serde_json::from_slice(&client).unwrap();
+    let text = B64.decode(client["challenge"].as_str().unwrap()).unwrap();
+    assert!(text.starts_with(format!("Release to everybody\nwindows\n{id}\n").as_bytes()));
+    let (_, all) = sam.get("/api/release").await;
+    assert_eq!(
+        (&all["windows"]["state"], &all["mac"]["state"]),
+        (&json!("going"), &json!("ready"))
+    );
+    assert_eq!(
+        site.ask::<String>("SELECT about FROM log WHERE what = 'released'"),
+        "1.2.3 for Windows"
+    );
+
+    // Without its list nobody can release for it.
+    let (_site, _, mut sam, _, _) = ready().await;
+    let wish = json!({ "for": "windows", "id": id });
+    for path in ["/api/release/ask", "/api/release/hold"] {
+        assert_eq!(sam.post(path, wish.clone()).await.0, 404);
+    }
 }

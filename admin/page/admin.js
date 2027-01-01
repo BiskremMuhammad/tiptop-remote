@@ -15,7 +15,7 @@ const WHY = {
   last: 'This is the last one, so it stays.', full: 'You have too many passkeys. Remove one first.', passkeyFirst: 'Here you need a passkey.',
   notYours: 'Your role can’t do that.', yourself: 'Another super admin has to do that.', theirPasskeyFirst: 'They need a passkey first.', already: 'They’re in the team already.',
   alreadyTests: 'They’re a tester already.', tooManyTesters: 'There are too many testers.', noPlatform: 'Choose what they test.',
-  github: 'GitHub doesn’t answer. Try again in a moment.', another: 'Another version waits now. Look again.', noReleaseKey: 'You need a passkey for releasing first.',
+  github: 'GitHub doesn’t answer. Try again in a moment.', another: 'Another version waits now. Look again.', noReleaseKey: 'Releasing is set up on the Mac first.',
   noAddress: 'That isn’t an email address.', notHere: 'That isn’t there any more.',
 }
 
@@ -184,18 +184,23 @@ function act(what, done) {
 /* ---------- What the pages say ---------- */
 
 const PLATFORMS = {
-  mac: { name: 'Mac', height: 176 },
+  mac: { name: 'Mac', height: 176, updates: 'Each Mac updates by itself.' },
   iphone: { name: 'iPhone and iPad', height: 206, store: 'Apple', testers: 'TestFlight' },
   android: { name: 'Android', height: 200, store: 'Google', testers: 'Google’s internal test' },
-  windows: { name: 'Windows', height: 184, store: 'Microsoft' },
+  windows: { name: 'Windows', height: 184, updates: 'Each PC updates by itself.' },
 }
 const IDS = Object.keys(PLATFORMS)
 /** A second version of the same day is "1.26.1231 (2)" in the text and "1.26.1231" everywhere else. */
 const plain = name => name.split(' ')[0]
 
+/** "Build 1756, today", or without the day when nobody says it. */
+function built({ build, made }) {
+  const time = Date.parse(made)
+  return `Build ${build}` + (time ? ', ' + when(time).split(',')[0].replace(/ \d{4}$/, '') : '')
+}
 /** What we know of one platform. Only what somebody told us: what nobody told us says so. */
 function known(id) {
-  const { new: news, testers, stores } = board, everybody = releasing?.everybody || board.everybody
+  const { new: news, testers, stores } = board, everybody = releases.mac?.everybody || board.everybody
   const newest = news[0]?.version
   if (id === 'mac') {
     // The list for testers stays behind when everybody has something newer, and then they take that.
@@ -203,10 +208,13 @@ function known(id) {
     // The name alone doesn't tell two versions of one day apart. The build that went to the stores does.
     const sent = [stores?.iphone, stores?.android].find(one => one?.version === newest)
     const isNewest = one => Boolean(newest && one && one.name === plain(newest) && (sent ? one.build >= sent.build : newest === one.name))
-    return { testers: has?.name, build: has?.build, testersNote: has ? 'Early list, build ' + has.build : 'No answer', all: everybody?.name, allNote: everybody ? 'Download on the website' : 'No answer',
+    return { testers: has?.name, build: has?.build, testersNote: has ? built(has) : 'No answer', all: everybody?.name, allNote: everybody ? built(everybody) : 'No answer',
       hasNewest: isNewest(has), isOut: isNewest(everybody), canRelease: Boolean(testers && everybody && testers.build > everybody.build) }
   }
-  if (id === 'windows') return { testersNone: 'None yet', testersNote: 'No test version for Windows', allNote: 'Only Microsoft can say' }
+  if (id === 'windows') {
+    const { version, everybody: out } = releases.windows || {}
+    return { testers: version?.name, testersNone: 'None yet', testersNote: version ? built(version) : 'No test version for Windows', all: out?.name, allNote: out ? built(out) : '' }
+  }
   const one = stores?.[id]
   return { testers: one && plain(one.version), testersNone: stores ? 'Not known here yet' : 'No answer', testersNote: one ? `${PLATFORMS[id].testers}, build ${one.build}` : stores ? 'None of the last releases went there' : '',
     allNote: `Only ${PLATFORMS[id].store} can say`, hasNewest: Boolean(newest && one?.version === newest) }
@@ -281,7 +289,7 @@ const DRAW = {
     const names = { mac: 'Mac', iphone: 'iPhone, iPad', android: 'Android' }
     // The same window as behind "Release…". There the owner sees why it waits.
     const waits = (words, note) => {
-      if (releasing?.state !== 'off' || !isMac || me.role !== 'super' || !['awake', 'stopped'].includes(signer)) return go('releases/mac', words, note)
+      if (releases.mac?.state !== 'off' || !isMac || me.role !== 'super' || !['awake', 'stopped'].includes(signer)) return go('releases/mac', words, note)
       const one = el('button', { type: 'button', class: 'row' }, el('div', {}, el('b', {}, words), el('small', {}, note)), icon('chev', 'chev'))
       one.onclick = signerWindow
       return one
@@ -306,7 +314,7 @@ const DRAW = {
       each.onclick = () => choose(one)
       return each
     }))
-    return [el('div', { class: 'hero' }, el('h1', { tabIndex: -1, class: 'mid' }, 'Releases'), choice, ...stage(at, IDS[at] === 'mac' ? crossing(now) : now, choose),
+    return [el('div', { class: 'hero' }, el('h1', { tabIndex: -1, class: 'mid' }, 'Releases'), choice, ...stage(at, crossing(now, IDS[at]), choose),
       el('div', { class: 'act' }, ...release(me, IDS[at], now))),
     news && el('section', { class: 'group news' }, el('h2', {}, 'What’s new in ' + plain(news.version)),
       el('div', { class: 'cols' }, ...news.groups.map(group => el('div', {}, el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point))))))) ]
@@ -408,8 +416,8 @@ function doing(words, work, kind = 'main') {
   }
   return one
 }
-function copying(link, kind, words = 'Copy link') {
-  const copy = doing(words, async () => {
+function copying(link, kind) {
+  const copy = doing('Copy link', async () => {
     try {
       await navigator.clipboard.writeText(link)
       copy.textContent = 'Copied'
@@ -528,7 +536,7 @@ function draw() {
   if (!shown) return
   const fresh = document.getElementById('fresh')
   const line = looked()
-  const now = JSON.stringify([shown, wanted()[1], !OWN[shown] && [releasing, pressed, who.releaseKey], OWN[shown] ? OWN[shown]() : { ...board, at: board?.at && 1 }, board ? '' : silence])
+  const now = JSON.stringify([shown, wanted()[1], !OWN[shown] && [releases, pressed, who.releaseKey], OWN[shown] ? OWN[shown]() : { ...board, at: board?.at && 1 }, board ? '' : silence])
   // Only what changed is drawn again, so the keyboard's place isn't lost.
   if (now === drawn && fresh) return void (fresh.textContent = line)
   const wasReleases = drawn.startsWith('["releases"')

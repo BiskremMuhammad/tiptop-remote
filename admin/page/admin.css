@@ -285,5 +285,5 @@ code{font:500 15px/1.6 ui-monospace,Menlo,monospace;user-select:all;overflow-wra
 .held .i{opacity:.35}
 @media(prefers-reduced-motion:reduce){.arrives strong{animation:come .2s!important}.spin{animation-duration:4s!important}}
 @media(max-width:760px){.act{min-height:148px}.act .link{min-height:44px;margin-top:4px}.act .state{font-size:22px}}
-.ask code{overflow-wrap:anywhere;user-select:all}
+.ask .whole{display:block;width:100%;padding:12px;border-radius:10px;background:var(--fill);font-size:13px;text-align:start}
 .aloud{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

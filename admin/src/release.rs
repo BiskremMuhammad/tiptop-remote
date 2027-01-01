@@ -3,7 +3,7 @@
 use crate::{
     App, board,
     fail::{Fail, Result},
-    job::{Done, Held, Job, Released, Run, Settings},
+    job::{Done, Held, Job, Platform, Released, Settings},
     second::{Asked, New, browser, session},
     secret::{Cookie, Hash},
     store::{self, User, now},
@@ -117,13 +117,22 @@ const PURPOSE: &str = "Release to everybody";
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
 /// Seconds until the job that was started has to be seen at GitHub.
 const JOB_BEGINS: i64 = 120;
+/// Seconds until what the job did has to be seen.
+const PUBLISHES: i64 = 1800;
 /// How long the job takes a version back.
 const TAKES_BACK: i64 = 24 * 3600;
 
 pub struct Releases {
     job: Option<Arc<Job>>,
+    /// In the order of `Platform::ALL`.
+    each: [One; 2],
+}
+
+/// One platform.
+#[derive(Default)]
+struct One {
     seen: tokio::sync::Mutex<Option<(Instant, Result<Seen>)>>,
-    /// What was pressed here last. After a restart what GitHub shows has to do.
+    /// What was pressed here last. After a restart what the job wrote down has to do.
     sent: Mutex<Option<Sent>>,
 }
 
@@ -168,10 +177,18 @@ struct Sent {
 struct Seen {
     held: Option<Held>,
     released: Released,
-    run: Option<Run>,
+    runs: Vec<Run>,
     /// The build that everybody gets, and its name.
     out: u32,
     everybody: Option<board::Version>,
+}
+
+#[derive(Clone, Copy)]
+struct Run {
+    /// In seconds.
+    began: i64,
+    is_running: bool,
+    is_good: bool,
 }
 
 /// What the passkey was asked to sign. It counts once.
@@ -201,8 +218,10 @@ enum State {
     Held,
     /// It was out, and everybody is offered the one from before.
     Back,
-    /// The job runs, and after a restart we don't know for what.
+    /// The job runs, and nobody pressed anything about this here.
     Busy,
+    /// Nothing new goes out until the owner allows it on the Mac.
+    Stopped,
 }
 
 /// How it stands, as the page gets it.
@@ -224,11 +243,20 @@ impl Releases {
     pub fn new(settings: Option<Settings>) -> Self {
         Releases {
             job: settings.map(|settings| Arc::new(Job::new(settings))),
-            seen: tokio::sync::Mutex::default(),
-            sent: Mutex::default(),
+            each: Default::default(),
         }
     }
 
+    pub fn is_set_up(&self) -> bool {
+        self.job.is_some()
+    }
+
+    fn of(&self, platform: Platform) -> &One {
+        &self.each[platform as usize]
+    }
+}
+
+impl One {
     fn sent(&self) -> Option<Sent> {
         self.sent
             .lock()
@@ -247,9 +275,13 @@ impl Releases {
 }
 
 /// How it stands, and what waits.
-async fn look(app: &App, is_fresh: bool) -> Result<(Now, Option<Held>)> {
+async fn look(app: &App, of: Platform, is_fresh: bool) -> Result<(Now, Option<Held>)> {
     let job = app.release.job.clone().ok_or(Fail::NOT_HERE)?;
-    let mut seen = app.release.seen.lock().await;
+    if app.board.list_for(of).is_none() {
+        return Err(Fail::NOT_HERE);
+    }
+    let one = app.release.of(of);
+    let mut seen = one.seen.lock().await;
     let known = seen
         .as_ref()
         .filter(|(at, _)| !is_fresh && at.elapsed() < LOOK_AGAIN);
@@ -257,85 +289,94 @@ async fn look(app: &App, is_fresh: bool) -> Result<(Now, Option<Held>)> {
         known.clone()
     } else {
         let asks = tokio::task::spawn_blocking(move || {
-            Ok((job.held()?, job.released()?, job.last_run()?))
+            Ok((job.held(of)?, job.released(of)?, job.runs()?))
         });
-        let (asked, out) = tokio::join!(asks, app.board.everybody());
+        let (asked, out) = tokio::join!(asks, app.board.everybody(of));
         let asked = asked.unwrap_or(Err(Fail::BROKEN));
-        let new = asked.and_then(|(held, released, run)| {
+        let new = asked.and_then(|(held, released, runs)| {
             let everybody = out.ok_or(Fail::GITHUB)?;
+            let runs = app.store.with(|db| {
+                let mut find = db.prepare("SELECT unixepoch(?1)")?;
+                let mut all = vec![];
+                for run in runs {
+                    let began = find.query_row([&run.created_at], |row| row.get(0))?;
+                    let Some(began) = began else { continue };
+                    let is_running = run.status != "completed";
+                    let is_good = run.conclusion.as_deref() == Some("success");
+                    all.push(Run {
+                        began,
+                        is_running,
+                        is_good,
+                    });
+                }
+                Ok(all)
+            })?;
+            let out = everybody.build;
+            let everybody = Some(everybody);
             Ok(Seen {
                 held,
                 released,
-                run,
-                out: everybody.build,
-                everybody: Some(everybody),
+                runs,
+                out,
+                everybody,
             })
         });
         // Also when it failed: nobody asks GitHub faster for that.
         *seen = Some((Instant::now(), new.clone()));
         new
     }?;
-    let began = match &now_seen.run {
-        Some(run) => app.store.with(|db| {
-            let find = "SELECT unixepoch(?1)";
-            Ok(db.query_row(find, [&run.created_at], |row| row.get::<_, Option<i64>>(0))?)
-        })?,
-        None => None,
-    };
-    let mut now = stands(&now_seen, began, app.release.sent(), now() / 1000);
+    let mut now = stands(&now_seen, one.sent(), now() / 1000);
     now.everybody = now_seen.everybody;
     Ok((now, now_seen.held))
 }
 
-/// $began: when the last run began. $sent: what was pressed here.
-fn stands(seen: &Seen, began: Option<i64>, sent: Option<Sent>, now: i64) -> Now {
-    let (released, out) = (&seen.released, seen.out);
-    let status = seen
-        .run
-        .as_ref()
-        .map(|run| (run.status.as_str(), run.conclusion.as_deref()));
-    let is_running = status.is_some_and(|(status, _)| status != "completed");
-    let is_good = status.is_some_and(|(_, end)| end == Some("success"));
-    let is_back = |id: &str| {
-        released
-            .out
-            .as_ref()
-            .is_some_and(|one| one.is_back && one.id == id)
-    };
-    let is_held = |id: &str| released.held.as_ref().is_some_and(|one| one.id == id);
-    // GitHub's clock may be a little behind ours.
-    let of_ours = |sent: &Sent| began.is_some_and(|began| began >= sent.at - 5);
-    // Once the job is through, what it did only needs to come online.
-    let is_under_way = |sent: &Sent| match of_ours(sent) {
-        true => is_running || is_good,
-        false => now - sent.at <= JOB_BEGINS,
-    };
-    let can_take_back = |id: &str| {
-        let one = released
-            .out
-            .as_ref()
-            .filter(|one| one.id == id && !one.is_back);
-        one.is_some_and(|one| now - one.at < TAKES_BACK)
-    };
+/// $sent: what was pressed here.
+fn stands(seen: &Seen, sent: Option<Sent>, now: i64) -> Now {
+    let mut all = before_a_stop(seen, sent, now);
+    let is_over = !matches!(
+        all.state,
+        State::Out | State::Going | State::Holding | State::TakingBack | State::Busy
+    );
+    if seen.released.is_stopped() && is_over {
+        all = Now {
+            state: State::Stopped,
+            ..Now::default()
+        };
+    }
+    all
+}
 
-    let is_hold = sent.as_ref().is_some_and(|sent| sent.is_hold);
+fn before_a_stop(seen: &Seen, sent: Option<Sent>, now: i64) -> Now {
+    let (released, out) = (&seen.released, seen.out);
+    let went = |id: &str| released.out.as_ref().filter(|one| one.id == id);
+    let is_back = |id: &str| went(id).is_some_and(|one| one.is_back);
+    let is_held = |id: &str| released.held.as_ref().is_some_and(|one| one.id == id);
+    let can_take_back =
+        |id: &str| went(id).is_some_and(|one| !one.is_back && now - one.at < TAKES_BACK);
+    // The first run after the press. GitHub's clock may be a little behind ours.
+    let run = sent.as_ref().and_then(|sent| {
+        let after = seen.runs.iter().filter(|run| run.began >= sent.at - 5);
+        after.min_by_key(|run| run.began)
+    });
+    let is_refused = run.is_some_and(|run| !run.is_running && !run.is_good);
+
     let mut failed_hold = None;
     // Over when it was held or taken back since, or when a newer one waits.
     let sent = sent.filter(|sent| {
-        let is_past = seen
-            .held
-            .as_ref()
-            .is_some_and(|held| held.id != sent.version.id);
-        let is_over = is_past && !is_running;
-        !is_back(&sent.version.id) && !is_held(&sent.version.id) && !is_over
+        let id = &sent.version.id;
+        let is_past = seen.held.as_ref().is_some_and(|held| held.id != *id);
+        !is_back(id) && !is_held(id) && !(is_past && !run.is_some_and(|run| run.is_running))
     });
     if let Some(sent) = sent {
-        let (version, is_ours) = (Some(sent.version.clone()), of_ours(&sent));
-        let id = &sent.version.id;
-        if is_under_way(&sent) && (sent.is_hold || out < sent.version.build) {
-            let was_out = released.out.as_ref().is_some_and(|one| one.id == *id);
+        let (id, version) = (&sent.version.id, Some(sent.version.clone()));
+        let is_under_way = match run {
+            // What it did only needs to come online.
+            Some(run) => run.is_running || run.is_good && now - sent.at <= PUBLISHES,
+            None => now - sent.at <= JOB_BEGINS,
+        };
+        if is_under_way && (sent.is_hold || out < sent.version.build) {
             let state = match sent.is_hold {
-                true if was_out => State::TakingBack,
+                true if went(id).is_some() => State::TakingBack,
                 true => State::Holding,
                 false => State::Going,
             };
@@ -346,7 +387,7 @@ fn stands(seen: &Seen, began: Option<i64>, sent: Option<Sent>, now: i64) -> Now 
             };
         }
         if sent.is_hold {
-            failed_hold = Some((sent, is_ours));
+            failed_hold = Some(sent);
         } else if out >= sent.version.build {
             let can_hold = can_take_back(id);
             return Now {
@@ -361,31 +402,23 @@ fn stands(seen: &Seen, began: Option<i64>, sent: Option<Sent>, now: i64) -> Now 
                 state: State::Failed,
                 version,
                 can_hold,
-                has_mail: is_ours,
+                has_mail: is_refused,
                 ..Now::default()
             };
         }
     }
 
-    let mut all = if is_running {
+    let mut all = if seen.runs.iter().any(|run| run.is_running) {
         Now {
             state: State::Busy,
             ..Now::default()
         }
     } else if let Some(held) = waits(seen) {
-        // What failed there may have been a hold.
-        let is_about_it = !is_hold && began.is_some_and(|began| began >= held.time);
-        let has_failed = is_about_it && !is_good;
-        let state = if has_failed {
-            State::Failed
-        } else {
-            State::Ready
-        };
+        // A run that failed may have been for something else: a try of the setup, or another platform.
         Now {
-            state,
+            state: State::Ready,
             version: Some(held.into()),
             can_hold: true,
-            has_mail: has_failed,
             ..Now::default()
         }
     } else {
@@ -400,7 +433,7 @@ fn stands(seen: &Seen, began: Option<i64>, sent: Option<Sent>, now: i64) -> Now 
                 () if one.is_back => State::Back,
                 () if out == one.build => State::Out,
                 // The list is on its way. Not for ever: then something else is wrong.
-                () if out < one.build && now - one.at < 3600 => State::Going,
+                () if out < one.build && now - one.at < PUBLISHES => State::Going,
                 () => return Now::default(),
             };
             let can_hold = state == State::Out && can_take_back(&one.id);
@@ -412,10 +445,10 @@ fn stands(seen: &Seen, began: Option<i64>, sent: Option<Sent>, now: i64) -> Now 
             }
         })
     };
-    if let Some((sent, is_ours)) = failed_hold
+    if let Some(sent) = failed_hold
         && all.version.as_ref() == Some(&sent.version)
     {
-        (all.hold_failed, all.has_mail) = (true, is_ours);
+        (all.hold_failed, all.has_mail) = (true, is_refused);
     }
     all
 }
@@ -437,16 +470,28 @@ pub async fn now_at(Shared(app): Shared<Arc<App>>, headers: HeaderMap) -> Result
         .with(|db| store::is_session(db, &cookie))?
         .then_some(())
         .ok_or(Fail::OUT)?;
-    if app.release.job.is_none() {
-        return Ok(Json(json!({ "state": "off" })));
+    let mut all = serde_json::Map::new();
+    for of in Platform::ALL {
+        let is_off = !app.release.is_set_up() || app.board.list_for(of).is_none();
+        let one = match is_off {
+            true => json!({ "state": "off" }),
+            // One that can't be seen doesn't hide the other.
+            false => match look(&app, of, false).await {
+                Ok((now, _)) => json!(now),
+                Err(_) => json!({ "state": "unknown" }),
+            },
+        };
+        all.insert(of.name().into(), one);
     }
-    Ok(Json(json!(look(&app, false).await?.0)))
+    Ok(Json(all.into()))
 }
 
 /// The version that the page showed when somebody pressed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wish {
+    #[serde(rename = "for")]
+    platform: Platform,
     id: String,
 }
 
@@ -468,7 +513,7 @@ pub async fn ask(
         .optional()?
         .ok_or(Fail::NO_RELEASE_KEY)
     })?;
-    let (now_at, held) = look(&app, true).await?;
+    let (now_at, held) = look(&app, wish.platform, true).await?;
     let can_go = matches!(now_at.state, State::Ready | State::Failed);
     let held = held
         .filter(|held| can_go && held.id == wish.id)
@@ -495,6 +540,7 @@ pub async fn ask(
 /// The job builds the same lines from its own files.
 fn lines(held: &Held, time: i64) -> String {
     let Held {
+        platform,
         id,
         version,
         build,
@@ -502,7 +548,8 @@ fn lines(held: &Held, time: i64) -> String {
         list,
         ..
     } = held;
-    format!("{PURPOSE}\n{id}\n{version}\n{build}\n{zip}\n{list}\n{time}")
+    let platform = platform.name();
+    format!("{PURPOSE}\n{platform}\n{id}\n{version}\n{build}\n{zip}\n{list}\n{time}")
 }
 
 pub async fn release(
@@ -532,6 +579,7 @@ pub async fn release(
     }
     let said = &answer.response;
     let yes = json!({
+        "for": asked.held.platform,
         "auth": BASE64_STANDARD.encode(&said.authenticator_data),
         "client": BASE64_STANDARD.encode(&said.client_data_json),
         "sign": BASE64_STANDARD.encode(&said.signature),
@@ -541,10 +589,19 @@ pub async fn release(
     tokio::task::spawn_blocking(move || job.start(&yes))
         .await
         .map_err(|_| Fail::BROKEN)??;
-    app.release.note((&held).into(), pressed, false).await;
+    let one = app.release.of(held.platform);
+    one.note((&held).into(), pressed, false).await;
     app.store
-        .with(|db| store::note(db, &user, "released", &held.version))?;
+        .with(|db| store::note(db, &user, "released", &named(held.platform, &held.version)))?;
     Ok(Json(json!({})))
+}
+
+/// For the log.
+fn named(platform: Platform, version: &str) -> String {
+    match platform {
+        Platform::Mac => version.into(),
+        Platform::Windows => format!("{version} for Windows"),
+    }
 }
 
 /// Before a release that version then never goes to everybody, and for a day after it everybody is offered the one from before again.
@@ -559,18 +616,28 @@ pub async fn hold(
         let (user, _) = session(db, &headers)?;
         user.is_super().then_some(user).ok_or(Fail::NOT_YOURS)
     })?;
-    let (now_at, _) = look(&app, true).await?;
+    let (now_at, _) = look(&app, wish.platform, true).await?;
     let version = now_at
         .version
         .filter(|one| now_at.can_hold && one.id == wish.id);
     let version = version.ok_or(Fail::ANOTHER)?;
-    let (pressed, word) = (now() / 1000, json!({ "hold": version.id }));
+    let (pressed, word) = (
+        now() / 1000,
+        json!({ "for": wish.platform, "hold": version.id }),
+    );
     tokio::task::spawn_blocking(move || job.start(&word))
         .await
         .map_err(|_| Fail::BROKEN)??;
-    app.release.note(version.clone(), pressed, true).await;
-    app.store
-        .with(|db| store::note(db, &user, "releaseHeld", &version.name))?;
+    let one = app.release.of(wish.platform);
+    one.note(version.clone(), pressed, true).await;
+    app.store.with(|db| {
+        store::note(
+            db,
+            &user,
+            "releaseHeld",
+            &named(wish.platform, &version.name),
+        )
+    })?;
     Ok(Json(json!({})))
 }
 
@@ -611,6 +678,7 @@ mod tests {
 
     fn held(build: u32) -> Held {
         Held {
+            platform: Platform::Mac,
             id: format!("{build:032x}"),
             version: "1.2.3".into(),
             build,
@@ -620,20 +688,19 @@ mod tests {
         }
     }
 
-    const RUNNING: Option<(&str, Option<&str>)> = Some(("in_progress", None));
-    const GOOD: Option<(&str, Option<&str>)> = Some(("completed", Some("success")));
-    const BAD: Option<(&str, Option<&str>)> = Some(("completed", Some("failure")));
+    fn run(began: i64, is_running: bool, is_good: bool) -> Vec<Run> {
+        vec![Run {
+            began,
+            is_running,
+            is_good,
+        }]
+    }
 
-    fn seen(held: Option<Held>, run: Option<(&str, Option<&str>)>, out: u32) -> Seen {
-        let run = run.map(|(status, conclusion)| Run {
-            status: status.into(),
-            conclusion: conclusion.map(Into::into),
-            created_at: String::new(),
-        });
+    fn seen(held: Option<Held>, runs: Vec<Run>, out: u32) -> Seen {
         Seen {
             held,
             released: Released::default(),
-            run,
+            runs,
             out,
             everybody: None,
         }
@@ -660,60 +727,65 @@ mod tests {
 
     #[test]
     fn it_says_out_only_when_the_list_does() {
-        let is = |seen, began, sent, now| stands(&seen, began, sent, now).state;
+        let is = |seen, sent, now| stands(&seen, sent, now).state;
         // Nothing was pressed here, also after a restart.
-        assert_eq!(is(seen(None, None, 7), None, None, 2000), State::Nothing);
+        assert_eq!(is(seen(None, vec![], 7), None, 2000), State::Nothing);
         assert_eq!(
-            is(seen(Some(held(7)), None, 7), None, None, 2000),
+            is(seen(Some(held(7)), vec![], 7), None, 2000),
             State::Nothing
         );
+        assert_eq!(is(seen(Some(held(8)), vec![], 7), None, 2000), State::Ready);
+        let failed = || run(1100, false, false);
         assert_eq!(
-            is(seen(Some(held(8)), None, 7), None, None, 2000),
-            State::Ready
-        );
-        assert_eq!(
-            is(seen(Some(held(8)), BAD, 7), Some(900), None, 2000),
+            is(seen(Some(held(8)), failed(), 7), None, 2000),
             State::Ready,
-            "about another one"
+            "it may have been a try"
         );
         assert_eq!(
-            is(seen(Some(held(8)), BAD, 7), Some(1100), None, 2000),
-            State::Failed
-        );
-        assert_eq!(
-            is(seen(Some(held(8)), RUNNING, 7), Some(1100), None, 2000),
+            is(seen(Some(held(8)), run(1100, true, false), 7), None, 2000),
             State::Busy
         );
         // Pressed here.
         let sent = || sent(8, false);
         assert_eq!(
-            is(seen(Some(held(8)), BAD, 7), Some(1100), sent(), 1510),
+            is(seen(Some(held(8)), failed(), 7), sent(), 1510),
             State::Going,
             "the run is an older one"
         );
-        assert_eq!(
-            is(seen(Some(held(8)), BAD, 7), Some(1100), sent(), 1700),
-            State::Failed,
+        let never = stands(&seen(Some(held(8)), failed(), 7), sent(), 1700);
+        assert!(
+            never.state == State::Failed && !never.has_mail,
             "it never began"
         );
-        assert!(!stands(&seen(Some(held(8)), BAD, 7), Some(1100), sent(), 1700).has_mail);
         assert_eq!(
-            is(seen(Some(held(8)), RUNNING, 7), Some(1502), sent(), 9000),
+            is(seen(Some(held(8)), run(1502, true, false), 7), sent(), 9000),
             State::Going
         );
+        let good = || run(1502, false, true);
         assert_eq!(
-            is(seen(None, GOOD, 7), Some(1502), sent(), 9000),
+            is(seen(None, good(), 7), sent(), 2000),
             State::Going,
             "the list isn't there yet"
         );
         assert_eq!(
-            is(seen(None, GOOD, 8), Some(1502), sent(), 9000),
-            State::Out
+            is(seen(None, good(), 7), sent(), 9000),
+            State::Failed,
+            "it never came"
         );
-        let failed = stands(&seen(Some(held(8)), BAD, 7), Some(1502), sent(), 1510);
-        assert!(failed.state == State::Failed && failed.has_mail && failed.can_hold);
+        assert_eq!(is(seen(None, good(), 8), sent(), 9000), State::Out);
+        let refused = || run(1502, false, false);
+        let all = stands(&seen(Some(held(8)), refused(), 7), sent(), 1510);
+        assert!(all.state == State::Failed && all.has_mail && all.can_hold);
+        // What ran after ours says nothing about ours.
+        let both = [run(1900, false, true), refused()].concat();
+        assert_eq!(
+            is(seen(Some(held(8)), both, 7), sent(), 2000),
+            State::Failed
+        );
+        let both = [run(1900, false, false), good()].concat();
+        assert_eq!(is(seen(Some(held(8)), both, 7), sent(), 2000), State::Going);
         // The next one waits.
-        let next = stands(&seen(Some(held(9)), GOOD, 8), Some(900), sent(), 9000);
+        let next = stands(&seen(Some(held(9)), good(), 8), sent(), 9000);
         assert_eq!(
             (next.state, next.version),
             (State::Ready, Some((&held(9)).into()))
@@ -721,45 +793,46 @@ mod tests {
     }
 
     #[test]
-    fn a_held_version_and_one_taken_back_say_so() {
+    fn a_held_version_one_taken_back_and_a_stop_say_so() {
         let with = |mut seen: Seen, out: Option<Done>, held: Option<Done>| {
-            seen.released = Released { out, held };
+            (seen.released.out, seen.released.held) = (out, held);
             seen
         };
+        let good = || run(1502, false, true);
         // For a day it can be taken back, also after a restart.
-        let out = with(seen(None, GOOD, 8), done(8, false), None);
+        let out = with(seen(None, good(), 8), done(8, false), None);
         for sent in [None, sent(8, false)] {
-            let fresh = stands(&out, Some(1502), sent.clone(), 2000);
+            let fresh = stands(&out, sent.clone(), 2000);
             assert!(fresh.state == State::Out && fresh.can_hold);
-            let later = stands(&out, Some(1502), sent, 1510 + TAKES_BACK);
+            let later = stands(&out, sent, 1510 + TAKES_BACK);
             assert!(later.state == State::Out && !later.can_hold);
         }
-        let is = |seen: &Seen, began, sent, now| stands(seen, began, sent, now).state;
-        assert_eq!(is(&out, Some(1502), sent(8, true), 1501), State::TakingBack);
-        let back = with(seen(None, GOOD, 7), done(8, true), None);
+        let is = |seen: &Seen, sent, now| stands(seen, sent, now).state;
+        assert_eq!(is(&out, sent(8, true), 1501), State::TakingBack);
+        let back = with(seen(None, good(), 7), done(8, true), None);
         // Also when a stop did it, and somebody had released it here.
         for sent in [None, sent(8, true), sent(8, false)] {
-            assert_eq!(is(&back, Some(1502), sent, 2000), State::Back);
+            assert_eq!(is(&back, sent, 2000), State::Back);
         }
-        let on_its_way = with(seen(None, GOOD, 8), done(8, true), None);
+        let on_its_way = with(seen(None, good(), 8), done(8, true), None);
         assert_eq!(
-            is(&on_its_way, Some(1502), None, 2000),
+            is(&on_its_way, None, 2000),
             State::TakingBack,
             "the list still offers it"
         );
 
-        let before = seen(Some(held(8)), RUNNING, 7);
-        assert_eq!(is(&before, Some(1502), sent(8, true), 2000), State::Holding);
-        let kept = with(seen(Some(held(8)), GOOD, 7), done(7, false), done(8, false));
-        assert_eq!(is(&kept, Some(1502), sent(8, true), 2000), State::Held);
-        assert!(!stands(&kept, Some(1502), None, 2000).can_hold);
-        // The hold didn't work, so it can still go out.
-        let failed = stands(
-            &seen(Some(held(8)), BAD, 7),
-            Some(1502),
-            sent(8, true),
-            2000,
+        let before = seen(Some(held(8)), run(1502, true, false), 7);
+        assert_eq!(is(&before, sent(8, true), 2000), State::Holding);
+        let kept = with(
+            seen(Some(held(8)), good(), 7),
+            done(7, false),
+            done(8, false),
         );
+        assert_eq!(is(&kept, sent(8, true), 2000), State::Held);
+        assert!(!stands(&kept, None, 2000).can_hold);
+        // The hold didn't work, so it can still go out.
+        let refused = || run(1502, false, false);
+        let failed = stands(&seen(Some(held(8)), refused(), 7), sent(8, true), 2000);
         assert!(
             failed.state == State::Ready
                 && failed.hold_failed
@@ -767,8 +840,7 @@ mod tests {
                 && failed.can_hold
         );
         let failed = stands(
-            &with(seen(None, BAD, 8), done(8, false), None),
-            Some(1502),
+            &with(seen(None, refused(), 8), done(8, false), None),
             sent(8, true),
             2000,
         );
@@ -776,13 +848,29 @@ mod tests {
         // Something newer went out by another way.
         assert_eq!(
             is(
-                &with(seen(None, None, 9), done(8, false), None),
-                None,
+                &with(seen(None, vec![], 9), done(8, false), None),
                 None,
                 2000
             ),
             State::Nothing
         );
+
+        for (word, state) in [
+            ("null", State::Back),
+            ("false", State::Back),
+            ("{\"at\": 1}", State::Stopped),
+            ("true", State::Stopped),
+        ] {
+            let mut stopped = back.clone();
+            let text = format!("{{\"out\": null, \"held\": null, \"stop\": {word}}}");
+            let Released { out, held, .. } = back.released.clone();
+            stopped.released = Released {
+                out,
+                held,
+                ..serde_json::from_str(&text).unwrap()
+            };
+            assert_eq!(is(&stopped, None, 2000), state, "{word}");
+        }
     }
 
     #[test]
@@ -792,7 +880,7 @@ mod tests {
         assert_eq!(
             lines,
             format!(
-                "Release to everybody\n{}\n1.2.3\n8\n{b}\n{c}\n1800000000",
+                "Release to everybody\nmac\n{}\n1.2.3\n8\n{b}\n{c}\n1800000000",
                 "0".repeat(31) + "8"
             )
         );

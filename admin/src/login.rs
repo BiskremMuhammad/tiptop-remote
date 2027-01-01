@@ -269,7 +269,9 @@ pub async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<
         if let Some(cookie) = Cookie::Session.read(&headers)
             && let Some(user) = store::session(db, &cookie)?
         {
-            return inside(db, &user, &cookie).map(Json);
+            let mut me = inside(db, &user, &cookie)?;
+            me["isReleaseSetUp"] = json!(app.release.is_set_up());
+            return Ok(Json(me));
         }
         let Ok((user, is_recovered, _)) = half(&app, db, &headers) else {
             let ways: Vec<_> = app.checkers.iter().map(|one| one.provider.name).collect();

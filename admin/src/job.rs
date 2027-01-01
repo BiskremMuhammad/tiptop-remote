@@ -14,7 +14,7 @@ use base64::{
     prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD as B64},
 };
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     sync::{Mutex, PoisonError},
@@ -67,9 +67,38 @@ impl Settings {
     }
 }
 
+/// What a release is for. Each has its own files in the update repository, and its name is one of the lines that are signed.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Mac,
+    Windows,
+}
+
+impl Platform {
+    pub const ALL: [Platform; 2] = [Platform::Mac, Platform::Windows];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Platform::Mac => "mac",
+            Platform::Windows => "windows",
+        }
+    }
+
+    /// The file with what waits, and the one with what the job did.
+    fn files(self) -> [&'static str; 2] {
+        match self {
+            Platform::Mac => ["held.json", "released.json"],
+            Platform::Windows => ["held-windows.json", "released-windows.json"],
+        }
+    }
+}
+
 /// The version that waits for a yes, as the signer on the owner's Mac wrote it down.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Held {
+    #[serde(rename = "for")]
+    pub platform: Platform,
     pub id: String,
     pub version: String,
     pub build: u32,
@@ -84,6 +113,9 @@ pub struct Held {
 pub struct Released {
     pub out: Option<Done>,
     pub held: Option<Done>,
+    /// A stop by the owner or the agents. Only the Mac lifts it.
+    #[serde(default)]
+    pub stop: Value,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -117,6 +149,10 @@ impl Held {
 }
 
 impl Released {
+    pub fn is_stopped(&self) -> bool {
+        !matches!(self.stop, Value::Null | Value::Bool(false))
+    }
+
     fn is_right(&self) -> bool {
         let all = [&self.out, &self.held];
         all.into_iter()
@@ -125,7 +161,7 @@ impl Released {
     }
 }
 
-/// The last time that the job was started.
+/// One time that the job was started.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Run {
     pub status: String,
@@ -158,24 +194,25 @@ impl Job {
     }
 
     /// The version that waits, asked anew. None: there is none.
-    pub fn held(&self) -> Result<Option<Held>> {
-        self.file("contents/held.json?ref=main", "held.json", Held::is_right)
+    pub fn held(&self, of: Platform) -> Result<Option<Held>> {
+        let held: Option<Held> = self.file(of.files()[0], Held::is_right)?;
+        if held.as_ref().is_some_and(|held| held.platform != of) {
+            return Err(wrong("held for another platform"));
+        }
+        Ok(held)
     }
 
-    pub fn released(&self) -> Result<Released> {
-        let path = "contents/released.json?ref=main";
-        Ok(self
-            .file(path, "released.json", Released::is_right)?
-            .unwrap_or_default())
+    pub fn released(&self, of: Platform) -> Result<Released> {
+        let file = self.file(of.files()[1], Released::is_right)?;
+        Ok(file.unwrap_or_default())
     }
 
     fn file<T: DeserializeOwned>(
         &self,
-        path: &str,
         name: &'static str,
         is_right: fn(&T) -> bool,
     ) -> Result<Option<T>> {
-        let (status, text) = self.ask(path, None)?;
+        let (status, text) = self.ask(&format!("contents/{name}?ref=main"), None)?;
         match status {
             404 => Ok(None),
             200 => Some(read(&text)?)
@@ -186,18 +223,19 @@ impl Job {
         }
     }
 
-    pub fn last_run(&self) -> Result<Option<Run>> {
+    /// The last ones, whatever they were for: the job is one for all, and the setup tries it too.
+    pub fn runs(&self) -> Result<Vec<Run>> {
         #[derive(Deserialize)]
         struct Page {
             workflow_runs: Vec<Run>,
         }
         let path =
-            "actions/workflows/release.yml/runs?branch=main&event=workflow_dispatch&per_page=1";
+            "actions/workflows/release.yml/runs?branch=main&event=workflow_dispatch&per_page=10";
         let (status, text) = self.ask(path, None)?;
         if status != 200 {
             return Err(wrong("runs"));
         }
-        Ok(read::<Page>(&text)?.workflow_runs.into_iter().next())
+        Ok(read::<Page>(&text)?.workflow_runs)
     }
 
     /// $word: what the owner's passkey signed, or what to hold. A no from here means that GitHub surely didn't take it.

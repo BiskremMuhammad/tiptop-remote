@@ -335,6 +335,7 @@ async fn nobody_becomes_a_super_admin_without_a_passkey() {
     );
     let (_, new) = ann.post("/api/setup", json!({ "what": "addCode" })).await;
     let secret = new["secret"].as_str().unwrap().to_owned();
+    with_time_for_codes().await;
     let first = json!({ "code": code(&secret, -1) });
     assert_eq!(ann.post("/api/code", first).await.0, 200);
     let one = person(&mut sam, NEW).await;

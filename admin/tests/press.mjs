@@ -37,7 +37,7 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
       if (body) (hub.got ??= []).push([url.pathname, body])
       if (url.pathname === '/api/release/ask') return hub.no ? route.fulfill({ status: 409, json: { error: hub.no } }) : route.fulfill({ json: { publicKey: { challenge: 'eHk', rpId: 'admin.example.com', allowCredentials: [{ type: 'public-key', id: 'AQID' }], userVerification: 'required' } } })
       if (body) hub.state = !url.pathname.endsWith('hold') ? 'going' : hub.state === 'out' ? 'takingBack' : 'holding'
-      return route.fulfill({ json: { canHold: ['ready', 'out'].includes(hub.state), everybody: ['out', 'takingBack'].includes(hub.state) ? fresh : old, ...hub } })
+      return route.fulfill({ json: { mac: hub.state === 'off' ? hub : { canHold: ['ready', 'out'].includes(hub.state), everybody: ['out', 'takingBack'].includes(hub.state) ? fresh : old, ...hub, got: undefined }, windows: hub.windows || { state: 'off' } } })
     }
     if (url.pathname === '/api/board') return route.fulfill({ json: { ...board, testers } })
     const file = page + (url.pathname.slice(1) || 'index.html')
@@ -81,7 +81,7 @@ async function oneClick(browser) {
   await tab.evaluate(() => { window.no = true })
   await press.click()
   await tab.getByText('Not released. It wasn’t confirmed.').first().waitFor()
-  must(JSON.stringify(hub.got) === JSON.stringify([['/api/release/ask', { id: 'x1' }]]), 'without the finger nothing is sent')
+  must(JSON.stringify(hub.got) === JSON.stringify([['/api/release/ask', { for: 'mac', id: 'x1' }]]), 'without the finger nothing is sent')
   must(await press.evaluate(one => one === document.activeElement), 'the keyboard is at the button again')
   hub.no = 'another'
   await press.click()
@@ -106,7 +106,7 @@ async function oneClick(browser) {
   must(await tab.evaluate(() => document.activeElement.textContent) === 'Cancel' && hub.got.at(-1)[0] === '/api/release', 'Take back asks first, and the keyboard is on Cancel')
   await tab.getByRole('button', { name: 'Take back', exact: true }).click()
   await tab.getByText('Taking it back').first().waitFor()
-  must(JSON.stringify(hub.got.at(-1)) === JSON.stringify(['/api/release/hold', { id: 'x1' }]), 'it goes out as a hold')
+  must(JSON.stringify(hub.got.at(-1)) === JSON.stringify(['/api/release/hold', { for: 'mac', id: 'x1' }]), 'it goes out as a hold')
   hub.state = 'back'
   await tab.getByText('Taken back').first().waitFor()
   hub.state = 'ready'
@@ -122,18 +122,38 @@ async function oneClick(browser) {
   await context.close()
 
   for (const [about, words, what] of [[{ hub: { state: 'failed', version, canHold: true, hasMail: true }, more }, 'It didn’t go out. GitHub’s mail says why.', 'a failure says so'], [{ hub: { state: 'ready', version, canHold: true, holdFailed: true }, more, no: 1 }, 'It isn’t held.', 'a hold that failed says so'], [{ hub: { state: 'ready', version }, more, role: 'admin' }, 'Only super admins release.', 'an admin has no button'],
-    [{ hub: { state: 'ready', version } }, 'You need a passkey for releasing first.', 'without the second passkey it says what is missing'], [{ hub: { state: 'nothing' }, more }, 'What’s new in 1.2.4', 'nothing waits, no button']]) {
+    [{ hub: { state: 'ready', version } }, 'Releasing is set up on the Mac first.', 'without the second passkey it says what is missing'], [{ hub: { state: 'nothing' }, more }, 'What’s new in 1.2.4', 'nothing waits, no button']]) {
     const one = await look(browser, { testers: fresh, ...about }, 'releases/mac')
     must(await one.tab.getByText(words).first().isVisible() && await one.tab.getByRole('button', { name: /^Release/ }).count() === (about.no || 0) && !one.errors.length, what)
     await one.context.close()
   }
-  const you = await look(browser, { testers: fresh }, 'releases/mac')
-  for (const [to, count] of [['you', 0], ['you/release', 1]]) {
+  const pc = { state: 'ready', version: { id: 'w1', name: '1.0.1', build: 9 }, everybody: { name: '1.0', build: 8 }, canHold: true }
+  const windows = await look(browser, { testers: fresh, hub: { state: 'ready', version, windows: pc }, more }, 'releases/windows')
+  must(await windows.tab.locator('.versus').getByText('1.0.1').isVisible() && await windows.tab.getByRole('button', { name: 'Release to everybody' }).count() === 1, 'Windows has the same button once it has its list')
+  await finger(windows.tab)
+  await windows.tab.evaluate(() => { window.no = true })
+  await windows.tab.getByRole('button', { name: 'Release to everybody' }).click()
+  await windows.tab.locator('.act .bad').waitFor()
+  await windows.tab.getByRole('button', { name: 'Mac', exact: true }).click()
+  must(!await windows.tab.locator('.act .bad').count(), 'what went wrong there doesn’t stand at the Mac')
+  await windows.context.close()
+  const none = await look(browser, { testers: fresh }, 'releases/windows')
+  must(await none.tab.getByText('Releasing for Windows from here doesn’t work yet.').isVisible() && !/Microsoft|Store/.test(await none.tab.locator('#main').innerText()), 'nothing sends Windows to a store')
+  await none.context.close()
+  for (const [role, set, to, make, line] of [['admin', {}, 'you', 0, 0], ['super', {}, 'you', 1, 0], ['super', more, 'you', 0, 1], ['super', { ...more, isReleaseSetUp: true }, 'you', 0, 0], ['super', { ...more, isReleaseSetUp: true }, 'you/release', 0, 1]]) {
+    const you = await look(browser, { testers: fresh, role, more: set }, 'releases/mac')
     await you.tab.goto('https://admin.example.com/#/' + to)
     await you.tab.getByText('What happened').waitFor()
-    must(await you.tab.getByRole('button', { name: 'Make one' }).count() === count, count ? 'the setup’s address offers the second passkey' : 'nobody else is asked to make one')
+    must(await you.tab.getByRole('button', { name: 'Make one' }).count() === make && await you.tab.getByText('Line for the setup').count() === line, `${role} at ${to}: ${make ? 'can make the passkey' : line ? 'finds the line for the setup' : 'nothing to do there'}`)
+    if (line) {
+      await you.tab.evaluate(() => { Clipboard.prototype.writeText = async () => { throw new Error() } })
+      await you.tab.getByRole('button', { name: 'Show', exact: true }).click()
+      must(await you.tab.locator('dialog code').innerText() === 'https://admin.example.com AAAA', 'the line has the address and the key')
+      await you.tab.getByRole('button', { name: 'Copy', exact: true }).click()
+      must(await you.tab.getByText('Copying didn’t work. Select the line.').isVisible() && await you.tab.locator('dialog code').count() === 1, 'if copying fails it says so')
+    }
+    await you.context.close()
   }
-  await you.context.close()
 }
 
 for (const kind of [chromium, webkit]) {
