@@ -35,7 +35,8 @@ function Look($name, $file, $options) {
         if ($options) { Start-Process $file $options } else { Start-Process $file }
         Start-Sleep 6
         Picture "$name-$look"
-        Get-Process 'Tiptop-Setup*', '_iu*', 'unins*' -ErrorAction SilentlyContinue | Stop-Process -Force
+        # An uninstaller goes on from a copy of itself under another name.
+        Get-Process | Where-Object { $_.Name -like 'Tiptop-Setup*' -or $_.Name -like 'unins*' -or $_.Name -like '_un*' -or $_.Name -like '_iu*' } | Stop-Process -Force
         Start-Sleep 1
     }
 }
@@ -146,6 +147,7 @@ Must ((Get-ItemProperty $apps | Where-Object DisplayName -eq 'Tiptop Remote').Un
 Look 'installer-remove' "$folder\unins000.exe" '/SILENT /ASK'
 Must (Test-Path $exe) 'nothing is removed before the press'
 if (-not (Ours)) { Start-Process $exe '--demo'; Start-Sleep 5 }
+Must (-not (Get-Process | Where-Object { $_.MainWindowTitle -eq 'Tiptop Remote' -and $_.Name -ne 'Tiptop Remote' })) 'no window of an installer is left open'
 Set-ItemProperty $run 'Tiptop Remote' "`"$exe`" --in-background"
 if (-not (Test-Path $approved)) { New-Item $approved -Force | Out-Null }
 Set-ItemProperty $approved 'Tiptop Remote' ([byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))

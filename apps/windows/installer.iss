@@ -29,6 +29,7 @@ OutputBaseFilename=Tiptop-Setup
 SetupIconFile=Tiptop.ico
 WizardStyle=modern dynamic
 WizardSmallImageFile=Logos\Square150x150Logo.scale-100.png
+WizardSmallImageFileDynamicDark=Logos\Square150x150Logo.scale-100.png
 UninstallDisplayIcon={app}\{#Exe}
 UninstallDisplayName={#Name}
 Compression=lzma2/max
