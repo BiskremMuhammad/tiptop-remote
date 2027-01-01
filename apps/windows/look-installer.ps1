@@ -55,7 +55,8 @@ function Dress($look, $text = 100) {
     Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor $text
 }
 # What the installers unpack goes away again with them.
-function Folders { @(Get-ChildItem $env:TEMP -Filter 'is-*' -Directory | ForEach-Object Name) }
+# Only Inno Setup's uninstaller can't delete itself. Its next run does that (`DeleteResidualTempUninstallDirs`).
+function Folders { @(Get-ChildItem $env:TEMP -Filter 'is-*' -Directory | Where-Object { -not (Test-Path "$($_.FullName)\_unins-done.tmp") } | ForEach-Object Name) }
 function Mess($when) {
     for ($i = 0; $i -lt 50 -and ($left = @(Folders | Where-Object { $_ -notin $script:known })); $i++) { Start-Sleep -Milliseconds 200 }
     $left | ForEach-Object { $_; Get-ChildItem "$env:TEMP\$_" -Recurse | ForEach-Object FullName }

@@ -317,7 +317,15 @@ sealed partial class MainWindow : Window
     {
         Native.Cloak(Handle, true);
         var (frames, isDone) = (0, false);
-        void Count(object? sender, object e) { if (++frames >= 4) Done(); }
+        var timer = DispatcherQueue.CreateTimer();
+        void After(double seconds) { timer.Stop(); (timer.Interval, timer.IsRepeating) = (TimeSpan.FromSeconds(seconds), false); timer.Start(); }
+        // Drawn isn't shown yet: what Windows puts on the screen comes up to a fifth of a second later.
+        void Count(object? sender, object e)
+        {
+            if (++frames < 4) return;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Count;
+            After(0.25);
+        }
         void Done()
         {
             if (isDone) return;
@@ -326,11 +334,9 @@ sealed partial class MainWindow : Window
             Native.Cloak(Handle, false);
         }
         root.Loaded += (_, _) => { if (!isDone) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Count; };
-        var timer = DispatcherQueue.CreateTimer();
-        (timer.Interval, timer.IsRepeating) = (TimeSpan.FromSeconds(1.5), false);
         timer.Tick += (_, _) => Done();
         // When Windows starts Tiptop, that is only once somebody opens the window.
-        VisibilityChanged += (_, e) => { if (e.Visible && !isDone) timer.Start(); };
+        VisibilityChanged += (_, e) => { if (e.Visible && !isDone && frames == 0) After(1.5); };
     }
 
     public void ComeForward()
