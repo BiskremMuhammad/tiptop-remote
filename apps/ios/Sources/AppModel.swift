@@ -12,6 +12,14 @@ final class AppModel {
     /// Nil without an account server.
     private(set) var notices: Notices?
     @ObservationIgnored private var isAway = false
+    #if DEBUG
+    /// A test doesn't wait so long.
+    @ObservationIgnored private var behind = BehindLock(longest: ProcessInfo.processInfo.environment["TIPTOP_STAYS"].flatMap(Int.init).map { .seconds($0) } ?? BehindLock.longest)
+    #else
+    @ObservationIgnored private var behind = BehindLock()
+    #endif
+    @ObservationIgnored private var watch: Task<Void, Never>?
+    @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
 
     init() throws {
         UserDefaults.standard.register(defaults: [ClipboardSync.setting: true, IdleClose.setting: 0])
@@ -93,22 +101,71 @@ final class AppModel {
         }
     }
 
-    /// In the background nothing stays open. Opening again asks again.
-    func wentAway() {
+    // MARK: Leaving, and coming back
+
+    /// An opening ends. An open computer stays connected behind the lock for a moment, see `BehindLock`. `mayStay`: a lock lies over the app.
+    func wentAway(mayStay: Bool) {
         isAway = true
-        // A moment longer, so the other computer hears it now. A suspended app would leave it waiting.
-        var task = UIBackgroundTaskIdentifier.invalid
-        func done() { UIApplication.shared.endBackgroundTask(task); task = .invalid }
-        task = UIApplication.shared.beginBackgroundTask { done() }
         viewer.isInUse = false
-        viewer.closeAll()
+        viewer.cancel()
         account?.pause()
-        Task { try? await Task.sleep(for: .seconds(2)); if task != .invalid { done() } }
+        let before = background
+        background = UIApplication.shared.beginBackgroundTask(withName: "Close the computer") { [weak self] in
+            // iOS wants to stop the app now.
+            self?.close()
+            self?.endBackground()
+        }
+        if before != .invalid { UIApplication.shared.endBackgroundTask(before) }
+        let isOpen = mayStay && background != .invalid && viewer.session?.hasPicture == true
+        guard behind.leave(isOpen: isOpen, phoneIsLocked: Self.phoneIsLocked), let session = viewer.session else { return close() }
+        session.goBehindLock()
+        watch?.cancel()
+        watch = Task { [weak self] in
+            while let rest = self?.restBehindLock {
+                try? await Task.sleep(for: min(rest, .seconds(1)))
+                guard !Task.isCancelled else { return }
+            }
+            self?.close()
+        }
     }
+
+    /// Nil when it has to close now.
+    private var restBehindLock: Duration? {
+        guard viewer.session != nil, behind.isWaiting, !behind.isOver(), !Self.phoneIsLocked else { return nil }
+        return behind.rest()
+    }
+    /// iOS says it some seconds after the phone was locked, and there is no sooner sign.
+    private static var phoneIsLocked: Bool { !UIApplication.shared.isProtectedDataAvailable }
+
+    private func close() {
+        watch?.cancel(); watch = nil
+        behind.end()
+        viewer.closeAll()
+        // A moment longer, so the other computer hears it now. A suspended app would leave it waiting.
+        let task = background
+        Task { try? await Task.sleep(for: .seconds(2)); if task == background { endBackground() } }
+    }
+    private func endBackground() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
+    }
+
+    /// The right answer is there, and the lock is about to open. What mustn't come back is closed first.
+    func willUnlock(with key: BehindLock.Key) {
+        guard behind.isWaiting else { return }
+        guard behind.unlock(with: key) else { return close() }
+        watch?.cancel(); watch = nil
+    }
+    /// The lock has just opened.
+    func didUnlock() { viewer.session?.comeBack() }
 
     func cameBack() {
         guard isAway else { return }
         isAway = false
+        // The app may have stood still since long ago.
+        if behind.isWaiting, restBehindLock == nil { close() }
+        endBackground()
         #if DEBUG
         if Demo.isOn { return }
         #endif

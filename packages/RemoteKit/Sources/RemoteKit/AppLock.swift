@@ -1,11 +1,11 @@
 /// The rules of the lock on a phone, without any screen. It says what may be seen, and when to ask.
 ///
-/// - It is locked from the start, and again each time the app goes to the background. That is also when an open computer is closed.
+/// - It is locked from the start, and again each time the app goes to the background. What then becomes of an open computer says `BehindLock`.
 /// - Only not being active, as in the app switcher, covers the app and doesn't lock it. With a computer open there is no exception.
 /// - Every lock has its own number, and an answer counts only for the question it was given to. A yes that comes late does nothing.
 /// - Whatever goes wrong, it stays locked.
 ///
-/// It opens the app and nothing else. Opening a computer asks for itself, every time.
+/// It opens the app. Opening a computer asks for itself, every time. Only one that was open when the app was left a moment ago comes back with it.
 public struct AppLock: Sendable, Equatable {
     public enum Page: Sendable, Equatable {
         /// The app itself.

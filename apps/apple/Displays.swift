@@ -73,7 +73,7 @@ final class SessionDisplays {
     /// Not the first one: that is where one begins.
     func isOther(_ id: DisplayID?) -> Bool { seen.shown != nil && id != seen.shown }
     func sees(_ id: DisplayID?) {
-        guard change({ $0.sees(id) }), note == nil, let number = seen.number(id) else { return }
+        guard change({ $0.sees(id) }), !isBehindLock, note == nil, let number = seen.number(id) else { return }
         AccessibilityNotification.Announcement("Display \(number)").post()
     }
 
@@ -83,6 +83,8 @@ final class SessionDisplays {
     @ObservationIgnored var isChoiceOpen = false { didSet { choiceChanged() } }
     /// This app is in front, and its lock is open.
     @ObservationIgnored var isInUse = false { didSet { choiceChanged() } }
+    /// The phone's app is locked: nothing is said aloud.
+    @ObservationIgnored var isBehindLock = false
     /// What one sees right now.
     @ObservationIgnored var live: (() -> CVPixelBuffer?)?
     @ObservationIgnored private var asking = AskedPreviews()
@@ -322,7 +324,7 @@ struct DisplayNote: View {
             displays.forgetNote()
         }
         .onChange(of: displays.note) {
-            guard let note = displays.note else { return }
+            guard let note = displays.note, !displays.isBehindLock else { return }
             var words = AttributedString(words(note))
             words.accessibilitySpeechAnnouncementPriority = .high
             AccessibilityNotification.Announcement(words).post()

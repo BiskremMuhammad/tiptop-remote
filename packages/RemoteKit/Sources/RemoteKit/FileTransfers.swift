@@ -95,6 +95,8 @@ public final class FileTransfers: @unchecked Sendable {
     private let lock = NSLock()
     /// Received but not yet dealt with.
     private var waitingBytes = 0
+    /// Nothing new begins.
+    private var isHeld = false
     /// An offer whose other parts are still to come.
     private var listing: Listing?
 
@@ -139,7 +141,7 @@ public final class FileTransfers: @unchecked Sendable {
     /// Viewer: fetches what `onCopied` told about. Nothing if something else was copied meanwhile: the person agreed to what they saw.
     public func fetch(_ id: UInt32) {
         queue.async { [self] in
-            guard !isOver, let offered, offered.id == id, asked == nil, incoming == nil else { return }
+            guard !isOver, mayBegin, let offered, offered.id == id, asked == nil, incoming == nil else { return }
             asked = offered
             try? channel.send(.fileRequest, json: FileRequest(id: offered.id))
         }
@@ -151,6 +153,13 @@ public final class FileTransfers: @unchecked Sendable {
             if incoming?.progress.id == id { stopReceiving(.cancelled, tell: true) }
         }
     }
+
+    /// While the app of a phone is locked: what is on its way goes on, and everything else waits.
+    public func hold(_ isHeld: Bool) {
+        lock.withLock { self.isHeld = isHeld }
+        if !isHeld { queue.async { [self] in sendNext() } }
+    }
+    private var mayBegin: Bool { lock.withLock { !isHeld } }
 
     /// The session is over. What was only half received is deleted.
     public func close() {
@@ -327,7 +336,7 @@ public final class FileTransfers: @unchecked Sendable {
     }
 
     private func sendNext() {
-        guard !isOver, outgoing == nil, !waiting.isEmpty else { return }
+        guard !isOver, mayBegin, outgoing == nil, !waiting.isEmpty else { return }
         let next = waiting.removeFirst()
         start(next.urls, id: newID(), whenOver: next.whenOver)
     }

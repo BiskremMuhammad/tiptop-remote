@@ -61,7 +61,7 @@ final class ViewerService {
     /// As it was when it was pressed. It stays among `devices` like that until it is closed again or didn't open.
     @ObservationIgnored private var pressedDevice: Device?
     @ObservationIgnored private var browser: NWBrowser?
-    @ObservationIgnored weak var account: AccountService? { didSet { account?.left = { [weak self] in self?.wallpapers?.signedOut() } } }
+    @ObservationIgnored weak var account: AccountService? { didSet { account?.left = { [weak self] in self?.wallpapers?.signedOut(); self?.signedOut() } } }
     /// Nil in the demo.
     @ObservationIgnored private(set) var wallpapers: WallpaperRounds?
     /// The same for the screen, with the switches.
@@ -269,6 +269,13 @@ final class ViewerService {
         questions.cancel()
         prompt.dismiss()
         attempt?.cancel()
+    }
+
+    /// A computer that only waits behind the lock doesn't outlive the account.
+    private func signedOut() {
+        #if os(iOS)
+        if session?.screen.isBehindLock == true { session?.leave() }
+        #endif
     }
 
     /// Nothing stays open, and nothing goes on opening.

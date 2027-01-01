@@ -72,16 +72,16 @@ final class LockKeeper {
         if isOff { Task { await Biometric.isUsable(within: 5) }; model.unlocked() }
     }
 
-    /// The app locks exactly when it closes the open computer.
-    private func leave() {
+    /// An open computer stays connected for a moment, unless nothing would lie over it. `closes`: not even that.
+    private func leave(closes: Bool = false) {
         lock.wentToBackground()
         question?.invalidate()
-        model.wentAway()
+        model.wentAway(mayStay: !closes && !isOff)
     }
 
     private func tearDown() {
         isUp = false
-        leave()
+        leave(closes: true)
         lock.becameInactive()
         listening.forEach(NotificationCenter.default.removeObserver)
         listening = []
@@ -159,7 +159,10 @@ final class LockKeeper {
         Task {
             let answer = await Self.answer(context, offersPIN: offersPIN)
             context.invalidate()
+            // In this order, and nothing in between: too late closes the computer, the lock opens, the computer comes back.
+            if answer == .yes, lock.isWaiting(for: ticket) { model.willUnlock(with: .owner) }
             guard lock.answered(ticket, answer) else { return update() }
+            model.didUnlock()
             // The owner was here, so the PIN may be tried again.
             let pin = pin
             Task.detached { try? pin.forgive() }
@@ -172,6 +175,8 @@ final class LockKeeper {
         guard let ticket = lock.checkPIN() else { return }
         Task {
             let verdict = await pin.isThePIN(typed)
+            // The open computer didn't check this PIN, so it is closed first.
+            if verdict == .right, lock.isWaiting(for: ticket) { model.willUnlock(with: .pin) }
             let isUnlocked = lock.answered(ticket, verdict)
             update()
             if isUnlocked { model.unlocked() }
