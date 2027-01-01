@@ -275,11 +275,11 @@ sealed class SetupWindow : Window
         {
             Native.AllowSetForegroundWindow(-1);
             using var app = Begin(Program.App);
-            for (var i = 0; app != null && i < 200; i++)
+            for (var i = 0; app != null && i < 600; i++)
             {
-                try { app.Refresh(); if (app.HasExited || app.MainWindowHandle != IntPtr.Zero) break; }
+                try { app.Refresh(); if (app.HasExited || Native.IsSeen(app.MainWindowHandle)) break; }
                 catch (Exception error) when (error is InvalidOperationException or Win32Exception) { break; }
-                await Task.Delay(100);
+                await Task.Delay(30);
             }
         }
         for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 0.25;)

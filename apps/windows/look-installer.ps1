@@ -54,6 +54,14 @@ function Dress($look, $text = 100) {
     New-Item HKCU:\Software\Microsoft\Accessibility -Force | Out-Null
     Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor $text
 }
+# What the installers unpack goes away again with them.
+function Folders { @(Get-ChildItem $env:TEMP -Filter 'is-*' -Directory | ForEach-Object Name) }
+function Mess($when) {
+    for ($i = 0; $i -lt 50 -and ($left = @(Folders | Where-Object { $_ -notin $script:known })); $i++) { Start-Sleep -Milliseconds 200 }
+    $left | ForEach-Object { $_; Get-ChildItem "$env:TEMP\$_" -Recurse | ForEach-Object FullName }
+    Must (-not $left) "no folder is left behind $when"
+}
+
 # Only the window and a little around it.
 function Cut($name) {
     $at = (Shown).Current.BoundingRectangle
@@ -64,6 +72,7 @@ function Cut($name) {
 
 foreach ($version in '1.0.0', '2.0.0', '3.0.0') { & "$PSScriptRoot\installer.ps1" -App $App -Out "$env:RUNNER_TEMP\setup-$version" -Try $version }
 
+$script:known = Folders
 '== What a person sees'
 $window = "$PSScriptRoot\obj\setup\Tiptop Window.exe"
 foreach ($look in 'light', 'dark') {
@@ -104,6 +113,9 @@ Press 'Close'
 Must (Gone) 'closed, and nothing of it runs on'
 # The app that is opened below shows its pretend computers, because this machine has no security chip.
 $env:TIPTOP_DEMO = '1'
+# A server has no movement, and every normal Windows does.
+Add-Type -Namespace Win -Name Movement -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint what, uint first, IntPtr value, uint how);'
+Must ([Win.Movement]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)) 'movement is on'
 Start-Process $one
 Until 'Install'
 Press 'Install'
@@ -141,6 +153,8 @@ for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
 Must (-not (Test-Path $folder)) 'away again'
 
 Remove-Item Env:TIPTOP_DEMO
+
+Mess 'after the first ones'
 
 '== The first time'
 New-Item -ItemType Directory -Force $lists | Out-Null
@@ -216,7 +230,7 @@ Must (Test-Path "$folder.before") 'the old one is put aside first'
 Get-Process 'Tiptop-Setup*' | Stop-Process -Force
 Start-Sleep 2
 # Whoever is ended like that can't clean up. All the others do.
-$mess = @(Get-ChildItem $env:TEMP -Filter 'is-*' -Directory | ForEach-Object Name)
+$script:known = Folders
 Must ((Setup "$env:RUNNER_TEMP\setup-3.0.0\Tiptop-Setup.exe" '/AFTER=closed') -eq 0) 'the next try gets in'
 Must ((Said).DisplayVersion -eq '3.0.0' -and -not (Test-Path "$folder.before")) 'and leaves nothing behind'
 Start-Sleep 3
@@ -272,10 +286,7 @@ Until 'Remove Tiptop?'
 Press 'Close'
 Must ((Gone) -and (Test-Path $exe)) 'the same for whoever opens it in its folder'
 if (-not (Ours)) { Start-Process $exe '--demo'; Start-Sleep 5 }
-Start-Sleep 2
-$left = @(Get-ChildItem $env:TEMP -Filter 'is-*' -Directory | Where-Object Name -notin $mess)
-$left | ForEach-Object { $_.Name; Get-ChildItem $_ -Recurse | ForEach-Object FullName }
-Must (-not $left -and $mess.Count -le 2) 'nothing of the installers is left in the folder for such things'
+Mess 'after the updates'
 Set-ItemProperty $run 'Tiptop Remote' "`"$exe`" --in-background"
 if (-not (Test-Path $approved)) { New-Item $approved -Force | Out-Null }
 Set-ItemProperty $approved 'Tiptop Remote' ([byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
@@ -290,6 +301,7 @@ Press 'Remove'
 Until 'Removed'
 Press 'Close'
 Must (Gone) 'our window goes'
+Mess 'after removing'
 for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
 if (Test-Path $folder) { Get-ChildItem $folder -Recurse | ForEach-Object FullName }
 Must (-not (Test-Path $folder)) 'its folder is gone'

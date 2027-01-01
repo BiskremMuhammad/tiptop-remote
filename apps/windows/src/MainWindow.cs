@@ -51,6 +51,7 @@ sealed partial class MainWindow : Window
     {
         Title = "Tiptop Remote";
         Handle = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        ShowOnceDrawn();
         AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Tiptop.ico"));
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
@@ -311,6 +312,27 @@ sealed partial class MainWindow : Window
     }
 
     /// Brings it up from wherever it is.
+    /// Windows shows a new window white until its first picture is there. So it stays out of sight until then, a second and a half at most.
+    void ShowOnceDrawn()
+    {
+        Native.Cloak(Handle, true);
+        var (frames, isDone) = (0, false);
+        void Count(object? sender, object e) { if (++frames >= 4) Done(); }
+        void Done()
+        {
+            if (isDone) return;
+            isDone = true;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Count;
+            Native.Cloak(Handle, false);
+        }
+        root.Loaded += (_, _) => { if (!isDone) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Count; };
+        var timer = DispatcherQueue.CreateTimer();
+        (timer.Interval, timer.IsRepeating) = (TimeSpan.FromSeconds(1.5), false);
+        timer.Tick += (_, _) => Done();
+        // When Windows starts Tiptop, that is only once somebody opens the window.
+        VisibilityChanged += (_, e) => { if (e.Visible && !isDone) timer.Start(); };
+    }
+
     public void ComeForward()
     {
         AppWindow.Show();

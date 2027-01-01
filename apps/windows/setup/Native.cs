@@ -37,5 +37,9 @@ static class Native
     [DllImport("user32")] static extern int GetWindowLong(IntPtr window, int which);
     [DllImport("user32")] static extern int SetWindowLong(IntPtr window, int which, int value);
     [DllImport("user32")] static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte opacity, uint flags);
+    /// Tiptop keeps its window out of sight until its first picture is there.
+    public static bool IsSeen(IntPtr window) => window != IntPtr.Zero && (DwmGetWindowAttribute(window, 14, out var cloaked, 4) != 0 || cloaked == 0);
+
+    [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr window, int which, out int value, int size);
     [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr window, int which, ref int value, int size);
 }
