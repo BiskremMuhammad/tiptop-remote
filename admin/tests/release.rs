@@ -319,7 +319,13 @@ async fn hub() -> (String, Shared) {
                 if hub.refuses {
                     return StatusCode::UNPROCESSABLE_ENTITY;
                 }
-                hub.started.push(serde_json::from_str(&body).unwrap());
+                // As release.yml declares it. GitHub takes no other name, and one like "yes" is none: YAML reads it as true.
+                let said: Value = serde_json::from_str(&body).unwrap();
+                let inputs = said["inputs"].as_object().unwrap();
+                if said["ref"] != "main" || inputs.keys().ne(["signed"]) {
+                    return StatusCode::UNPROCESSABLE_ENTITY;
+                }
+                hub.started.push(said);
                 if hub.stutters {
                     return StatusCode::BAD_GATEWAY;
                 }
@@ -388,7 +394,7 @@ async fn one_press_hands_the_locked_yes_to_the_job() {
     let started = hub.lock().unwrap().started.clone();
     assert_eq!(started.len(), 1);
     assert_eq!(started[0]["ref"], "main");
-    let locked = started[0]["inputs"]["yes"].as_str().unwrap();
+    let locked = started[0]["inputs"]["signed"].as_str().unwrap();
     assert!(locked.len() < 8192);
     assert_eq!(started[0]["inputs"].as_object().unwrap().len(), 1);
     // What the job finds: the lines, and our name only in there.
@@ -572,7 +578,7 @@ async fn hold_needs_no_finger_but_the_role_and_the_right_version() {
     assert_eq!(sam.post("/api/release/hold", wish.clone()).await.0, 200);
     let started = hub.lock().unwrap().started.clone();
     assert_eq!(started.len(), 1);
-    let word = open(started[0]["inputs"]["yes"].as_str().unwrap());
+    let word = open(started[0]["inputs"]["signed"].as_str().unwrap());
     assert_eq!(word, json!({ "for": "mac", "hold": id }));
     assert_eq!(sam.get("/api/release").await.1["mac"]["state"], "holding");
     // Neither again nor out while the job is at it.
@@ -637,7 +643,7 @@ async fn windows_has_its_own_files_and_its_own_line() {
         200
     );
     let yes = open(
-        hub.lock().unwrap().started[0]["inputs"]["yes"]
+        hub.lock().unwrap().started[0]["inputs"]["signed"]
             .as_str()
             .unwrap(),
     );
