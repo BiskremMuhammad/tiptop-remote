@@ -24,12 +24,13 @@ sealed partial class MainWindow : Window
     public NewVersions? Versions
     {
         get;
-        set { field = value; if (value != null) value.Changed += ShowDot; Layout(); }
+        set { field = value; if (value != null) value.Changed += ShowDot; }
     }
-    /// On the icon of Help: a newer version waits. 8 wide, with a ring of 2 around it.
-    readonly Ellipse dot = new() { Width = 12, Height = 12, Fill = Theme.Accent, Stroke = Theme.Base, StrokeThickness = 2, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 5, 0), Opacity = 0, IsHitTestVisible = false };
+    /// On the icon of Help: a newer version waits. Each bar has its own, because the last one is still there while the next comes.
+    Ellipse? dot;
     Button? helps;
     bool hasDot;
+    const string Waits = "Help, update waiting";
 
     readonly Grid root = new(), bar = new() { Height = 48, VerticalAlignment = VerticalAlignment.Top };
     readonly Border handle = new() { Background = Theme.Clear };
@@ -265,24 +266,24 @@ sealed partial class MainWindow : Window
 
     Button HelpButton()
     {
-        var button = Ui.Quiet("", () => Go(Page.Help)).Named("Help");
+        var button = Ui.Quiet("", () => Go(Page.Help));
+        // 8 wide, with a ring of 2 around it.
+        dot = new() { Width = 12, Height = 12, Fill = Theme.Accent, Stroke = Theme.Base, StrokeThickness = 2, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 5, 0), Opacity = hasDot ? 1 : 0, IsHitTestVisible = false };
         // The question mark in a circle.
-        (dot.Parent as Grid)?.Children.Remove(dot);
         var icon = new Grid { Width = 38, Height = 30, Children = { new FontIcon { Glyph = "\uE9CE", FontSize = 18 }, dot } };
         (button.Content, button.Width, button.Padding) = (icon, 38, new Thickness(0));
         ToolTipService.SetToolTip(button, "Help");
-        helps = button;
-        ShowDot();
+        helps = button.Named(hasDot ? Waits : "Help");
         return button;
     }
 
     void ShowDot()
     {
         var isThere = Versions?.HasNewer == true;
-        helps?.Named(isThere ? "Help, update waiting" : "Help");
         if (hasDot == isThere) return;
+        helps?.Named(isThere ? Waits : "Help");
         hasDot = isThere;
-        Motion.To(dot, "Opacity", isThere ? 1 : 0, Motion.Quick);
+        if (dot != null) Motion.To(dot, "Opacity", isThere ? 1 : 0, Motion.Quick);
     }
 
     public void ShowHelp() { ComeForward(); Go(Page.Help); }
