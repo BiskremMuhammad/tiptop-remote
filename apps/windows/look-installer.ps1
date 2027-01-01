@@ -37,9 +37,10 @@ function Shown {
     for ($i = 0; $i -lt 60; $i++) { if ($it = Ground) { return [Windows.Automation.AutomationElement]::FromHandle($it.MainWindowHandle) }; Start-Sleep -Milliseconds 500 }
     Picture 'no-window'; throw 'Our window did not come'
 }
-function Words { try { (Shown).FindAll($tree::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } } catch { } }
+function Words { try { if ($it = Ground) { [Windows.Automation.AutomationElement]::FromHandle($it.MainWindowHandle).FindAll($tree::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } } } catch { } }
 function Until($words, $seconds = 60) {
-    for ($i = 0; $i -lt $seconds * 5; $i++) { if ((Words) -contains $words) { return "ok: it says '$words'" }; Start-Sleep -Milliseconds 200 }
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) { if ((Words) -contains $words) { return "ok: it says '$words'" }; Start-Sleep -Milliseconds 200 }
     Picture 'not-said'; throw "It never said '$words', but: $((Words) -join ' | ')"
 }
 function Press($name) {
@@ -93,7 +94,8 @@ Must (Gone) 'closed, and nothing of it runs on'
 Start-Process $one
 Until 'Install'
 Press 'Install'
-for ($i = 0; $i -lt 600 -and -not (Test-Path $exe); $i++) { Start-Sleep -Milliseconds 50 }
+for ($i = 0; $i -lt 600 -and @(Get-ChildItem $folder -ErrorAction SilentlyContinue).Count -lt 20; $i++) { Start-Sleep -Milliseconds 20 }
+"There are $(@(Get-ChildItem $folder -Recurse).Count) files when it is cancelled"
 Press 'Cancel'
 Until 'Install'
 Must (-not (Test-Path $folder) -and -not (Said)) 'cancelled half way, and nothing is left'
@@ -283,6 +285,17 @@ Start-Process "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
 for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
 Must (-not (Test-Path $folder)) 'and can be removed again'
 Remove-Item -Recurse $lists
+
+'== Signed, with a certificate that lives as long as this machine'
+$mine = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Only a try' -CertStoreLocation Cert:\CurrentUser\My
+$signtool = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1).FullName
+& "$PSScriptRoot\installer.ps1" -App $App -Out "$env:RUNNER_TEMP\setup-signed" -Try '5.0.0' -Sign "`$q$signtool`$q sign /q /fd sha256 /sha1 $($mine.Thumbprint) `$f"
+Must ((Setup "$env:RUNNER_TEMP\setup-signed\Tiptop-Setup.exe" '/AFTER=closed') -eq 0) 'it installs'
+foreach ($file in "$env:RUNNER_TEMP\setup-signed\Tiptop-Setup.exe", $exe, "$folder\Tiptop Remote.dll", "$folder\tiptop_engine.dll", "$folder\Tiptop Window.exe", "$folder\unins000.exe") {
+    Must ((Get-AuthenticodeSignature $file).SignerCertificate.Thumbprint -eq $mine.Thumbprint) "signed: $(Split-Path $file -Leaf)"
+}
+Start-Process "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+$mine | Remove-Item
 
 '== What Defender says today'
 $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"

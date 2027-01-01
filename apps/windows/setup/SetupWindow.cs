@@ -133,7 +133,7 @@ sealed class SetupWindow : Window
             Page.OldWindows => ("Tiptop needs Windows 11", "This PC has an older one."),
             Page.Arm => ("Tiptop doesn’t run here", "It needs an Intel or AMD processor."),
             Page.Newer => ("You have a newer Tiptop", ""),
-            Page.Other => ("One step left", "Remove your old Tiptop in Settings. Then open this file again."),
+            Page.Other => ("One step left", "Remove the old Tiptop in Settings, then try again."),
             Page.Failed => ("That didn’t work", "Nothing was installed."),
             Page.UpdateFailed => ("That didn’t work", "Your old Tiptop is still here."),
             Page.Remove => ("Remove Tiptop?", "Your device list stays on this PC."),

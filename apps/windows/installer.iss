@@ -34,6 +34,13 @@ UninstallDisplayIcon={app}\{#Exe}
 UninstallDisplayName={#Name}
 Compression=lzma2/max
 SolidCompression=yes
+; Nothing of it is signed yet. With `-Sign`, installer.ps1 names the command, and then it signs our own programs, the uninstaller and this file.
+#ifdef Sign
+SignTool=ours
+#define Signs "signonce"
+#else
+#define Signs ""
+#endif
 
 [Messages]
 SetupAppTitle=Tiptop
@@ -43,8 +50,11 @@ UninstallAppFullTitle=Tiptop
 
 [Files]
 ; The first and by itself, so that it is out at once.
-Source: "{#Ours}\{#Window}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#App}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion solidbreak
+Source: "{#Ours}\{#Window}"; DestDir: "{app}"; Flags: ignoreversion {#Signs}
+Source: "{#App}\*"; DestDir: "{app}"; Excludes: "\Tiptop Remote.exe,\Tiptop Remote.dll,\tiptop_engine.dll"; Flags: recursesubdirs ignoreversion solidbreak
+Source: "{#App}\Tiptop Remote.exe"; DestDir: "{app}"; Flags: ignoreversion {#Signs}
+Source: "{#App}\Tiptop Remote.dll"; DestDir: "{app}"; Flags: ignoreversion {#Signs}
+Source: "{#App}\tiptop_engine.dll"; DestDir: "{app}"; Flags: ignoreversion {#Signs}
 
 [Icons]
 Name: "{userprograms}\{#Name}"; Filename: "{app}\{#Exe}"

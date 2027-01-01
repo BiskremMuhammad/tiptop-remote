@@ -1,7 +1,8 @@
-# Puts the folder that build.ps1 made into one Tiptop-Setup.exe. Nothing signs it.
+# Puts the folder that build.ps1 made into one Tiptop-Setup.exe. Nothing signs it yet.
 #   apps\windows\installer.ps1 -App "dist\windows\Tiptop Remote" -Out dist\installer
+#   -Sign <command>    signs our own programs inside, the uninstaller and the installer. $f is the file and $q a quotation mark, as Inno Setup wants it
 #   -Try 2.0.0    a build with pretend computers, under that version, for test machines only
-param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Out, [string]$Try)
+param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Out, [string]$Try, [string]$Sign)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $App = (Resolve-Path $App).Path
@@ -28,7 +29,8 @@ $window = "$PSScriptRoot\obj\setup"
 dotnet build "$PSScriptRoot\setup\Setup.csproj" --configuration Release --output $window "-p:Version=$version" "-p:FileVersion=$version.$build" --artifacts-path "$PSScriptRoot\..\..\target\setup"
 
 $Out = (New-Item -ItemType Directory -Force $Out).FullName
-& "$tools\app\ISCC.exe" /Qp "/DVersion=$version" "/DBuild=$build" "/DApp=$App" "/DOurs=$window" "/O$Out" "$PSScriptRoot\installer.iss"
+$signs = if ($Sign) { "/Sours=$Sign", '/DSign' } else { @() }
+& "$tools\app\ISCC.exe" /Qp @signs "/DVersion=$version" "/DBuild=$build" "/DApp=$App" "/DOurs=$window" "/O$Out" "$PSScriptRoot\installer.iss"
 $made = Get-Item "$Out\Tiptop-Setup.exe"
 "$((Get-FileHash $made -Algorithm SHA256).Hash.ToLower())  Tiptop-Setup.exe" | Tee-Object "$Out\Tiptop-Setup.exe.sha256"
 Write-Host "Ready: $made, version $version, build $build, $([int]($made.Length / 1MB)) MB"
