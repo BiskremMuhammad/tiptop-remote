@@ -93,7 +93,7 @@ $stop = [Threading.Mutex]::new($false, 'Tiptop-Setup-stop-1234567')
 if (-not $setup.WaitForExit(60000)) { $setup.Kill() }
 $stop.Dispose()
 "It ended with $($setup.ExitCode), $([int]((Get-Date) - $began).TotalMilliseconds) ms after that"
-if ($setup.ExitCode -eq 0 -or (Test-Path $folder)) { Get-Content $log | Select-Object -Last 60 }
+if ($setup.ExitCode -eq 0 -or (Test-Path $folder)) { Select-String 'calls it off|cancel|Rolling|raised|rror' $log | ForEach-Object Line }
 Must ($setup.ExitCode -ne 0 -and -not (Test-Path $folder)) 'it hears that, and leaves nothing'
 $began = Get-Date
 Start-Process $one

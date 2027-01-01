@@ -166,6 +166,10 @@ begin
     Says('That didn’t work', 'Open the file again.', 'Close', '');
 end;
 
+// $54: visible, without taking the front or the keyboard. $94: the same, hidden.
+function SetWindowPos(Handle, Behind: HWND; X, Y, Width, Height: Integer; How: Cardinal): Boolean;
+external 'SetWindowPos@user32.dll stdcall';
+
 // How far it is, of 1000. Somebody who cancels is heard here too, and then Inno Setup takes back what it did.
 procedure CurInstallProgressChanged(Part, All: Integer);
 begin
@@ -174,7 +178,12 @@ begin
   if not IsStopping and CheckForMutexes('Tiptop-Setup-stop-' + IntToStr(Window)) then begin
     IsStopping := True;
     Log('Our window calls it off');
+    // Inno Setup takes a cancel only while its own window is visible (`TMainForm.Close`). So for this moment it is, far outside of every screen.
+    SetWindowPos(WizardForm.Handle, 0, -32000, -32000, 1, 1, $54);
+    WizardForm.CancelButton.Visible := True;
+    WizardForm.CancelButton.Enabled := True;
     WizardForm.Close;
+    SetWindowPos(WizardForm.Handle, 0, -32000, -32000, 1, 1, $94);
   end;
 end;
 
