@@ -2,7 +2,7 @@
 
 It only reads what is public, and can write nothing but issues in this repo. It says each thing once, reminds once a day, and closes its issue by itself when all is well again.
 What is watched stands in watch.json, next to this file:
-  mac      the file with the SHA-256 of the Mac apps that /mac may give out
+  mac      the file with the SHA-256 of the disk images that /mac may give out. It may also give out the zip of the signer's public list
   builds   the workflow that makes a version when one is to ship, or nothing. Days without one are normal
   signer   {"repo", "login", "stoppers", "lists"}: where the signed versions lie, the name of the signer's app, who may stop it in which repo, and the
            addresses of its lists, or nothing
@@ -56,6 +56,8 @@ def pages(path):
 at = lambda text: datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 name = lambda login: urllib.parse.quote(login, safe="")
 SITE = os.environ.get("SITE", "https://tiptop.biskremer.com")
+# The repo, the release's tag and the file. The signer writes the slash in a tag as it is, others as %2F.
+FROM_US = r"https://github\.com/({})/releases/download/([^?#\"]+)/([^/?#\"]+)"
 wrong = {}   # what is wrong now: the title, and what to do
 
 
@@ -64,14 +66,18 @@ def the_mac_file():
     code, head, _ = ask(f"{SITE}/mac", method="HEAD")
     to = head.get("Location", "")
     # Only the address, not the file: 24 downloads a day would spoil the count of the real ones. GitHub itself says the sum of each file it holds.
-    there = re.fullmatch(rf"https://github\.com/{re.escape(REPO)}/releases/download/([^/?#]+)/([^/?#]+\.dmg)", to)
+    signer = watch.get("signer") or {"repo": REPO}
+    there = re.fullmatch(FROM_US.format("|".join(map(re.escape, {REPO, signer["repo"]}))), to)
     if code in (301, 302, 303, 307, 308) and there:
-        release = github(f"repos/{REPO}/releases/tags/{there[1]}")
+        release = github(f"repos/{there[1]}/releases/tags/{there[2]}")
         for file in release["assets"]:
-            if file["name"] == urllib.parse.unquote(there[2]) and (file.get("digest") or "").removeprefix("sha256:") in allowed: return
+            if file["name"] != urllib.parse.unquote(there[3]): continue
+            if (file.get("digest") or "").removeprefix("sha256:") in allowed: return
+            # The signer's own file, in the list for everybody. Whoever puts another one in its place can't do that as the signer.
+            if there[1] == signer["repo"] != REPO and file["uploader"]["login"] == signer["login"] and f'<enclosure url="{to}"'.encode() in ask(signer["lists"][0])[2]: return
     elif code >= 500: raise ValueError(f"the website answers {code}")
     wrong["The download for the Mac isn't the expected one"] = (
-        f"The website's address for the Mac gives out a file that isn't in `{watch['mac']}` on main. If a new version was just released by hand, its line is missing there. "
+        f"The website's address for the Mac gives out a file that is neither the signer's public version nor in `{watch['mac']}` on main. If a disk image was just put there by hand, its line is missing. "
         "If not, take the button off the website until it is clear where the file comes from.")
 
 
@@ -141,9 +147,9 @@ def the_signer(head):
             # No list means that nobody gets anything, which is what a stop wants.
             if code == 404: continue
             if code != 200: raise ValueError(f"the list answers {code}")
-            from_where = re.search(rb'<enclosure url="https://github\.com/([^/"]+/[^/"]+)/releases/download/([^/"?#]+)/', data)
-            if not from_where or from_where[1].decode() not in (signer["repo"], REPO): why = "A list names a file from somewhere else."; continue
-            release = github(f"repos/{from_where[1].decode()}/releases/tags/{from_where[2].decode()}")
+            from_where = re.search('<enclosure url="' + FROM_US.format("[^/\"]+/[^/\"]+") + '"', data.decode())
+            if not from_where or from_where[1] not in (signer["repo"], REPO): why = "A list names a file from somewhere else."; continue
+            release = github(f"repos/{from_where[1]}/releases/tags/{from_where[2]}")
             if at(release["published_at"]) > at(stop["created_at"]): why = "A list names a version that came out after the stop."
         if why:
             wrong[f"The stop {which} isn't carried out"] = (f"{why}\n\nTo stop it without the signer: https://github.com/{signer['repo']}/settings/pages, **Unpublish site**. "

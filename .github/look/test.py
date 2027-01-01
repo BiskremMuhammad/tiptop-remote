@@ -148,6 +148,19 @@ world["mac"] = FILE + "mac%2Fv2/New.dmg"; tries("all right again: it closes its 
 world["mac"] = "https://example.com/New.dmg"; tries("and tells at once when it comes back", MAC)
 fresh(mac="https://example.com/x"); issue(60, MAC, "somebody", repo="we/app"); tries("somebody else's issue with the same words doesn't keep it silent", MAC)
 fresh(); world["releases"]["mac/v2"]["assets"][0]["digest"] = "sha256:c3"; tries("another file under the same name", MAC)
+# A version from the signer: no line in our file, and its address has a real slash in the tag.
+SIGNED = "https://github.com/we/updates/releases/download/mac/v3%2B7/New.zip"
+def signed(by="signer[bot]", listed=SIGNED, hours=48, to=SIGNED):
+    fresh(mac=to, list=f'<enclosure url="{listed}" length="5"')
+    world["releases"]["mac/v3+7"] = {"published_at": stamp(hours), "assets": [{"name": name, "digest": "sha256:d4", "uploader": {"login": by}} for name in ("New.zip", "New.dmg")]}
+signed(); tries("the signer's public version")
+signed(by="owner"); tries("the same name, but somebody else put it there", MAC)
+signed(listed=SIGNED.replace("v3", "v4")); tries("the signer's file, but not the one in the public list", MAC)
+signed(to=SIGNED.replace(".zip", ".dmg")); tries("a disk image beside it, without its line", MAC)
+(work / "sums").write_text("a1  Old.dmg\nb2  New.dmg\nd4  New.dmg\n"); tries("and with its line")
+signed(); stop(); tries("a stop, and the signer's list has an older one", STOP)
+alive(stops=["we/updates#50"]); tries("carried out")
+signed(hours=0.5); stop(); alive(stops=["we/updates#50"]); tries("but the signer's list has a newer one", STOP)
 fresh(page=PAGE.replace("/mac", "https://example.com/New.dmg")); tries("the button leads elsewhere", LINK)
 fresh(page=PAGE + '<A HREF="//example.com/x">x</A>'); tries("a link without https", LINK)
 fresh(page=PAGE + '<a href="/win">x</a>'); tries("a page of ours that leads elsewhere", LINK)
