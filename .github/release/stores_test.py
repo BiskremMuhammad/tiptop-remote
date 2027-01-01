@@ -65,8 +65,10 @@ ok("nothing is built or proved when \"number\" stops", all("number" in needs[nam
 
 # Where the keys are.
 jobs = re.findall(r"^  ([\w-]+):\n", flow[flow.index("\njobs:"):], re.M)
-ok("only the uploads get the environment with the keys", [name for name in jobs if re.search(r"^    environment:", job(name), re.M)] == list(UPLOADS))
-ok("nothing else sees a key", {(name, key) for name in jobs if name not in UPLOADS for key in re.findall(r"secrets\.(\w+)", job(name))} == {("android", "FIREBASE_KEY")})
+ok("only the uploads get the environment with the keys", [name for name in jobs if re.search(r"^    environment: *release$", job(name), re.M)] == list(UPLOADS))
+# Google's value for a desktop app stands in the finished app, so it is no key. It has an environment of its own, and this is all that the build of Windows gets.
+ok("no other environment but the one with Google's value for Windows", {name: re.findall(r"^    environment: *(.*)$", job(name), re.M) for name in jobs if name not in UPLOADS and "environment:" in job(name)} == {"windows": ["windows-download"]})
+ok("nothing else sees a key", {(name, key) for name in jobs if name not in UPLOADS for key in re.findall(r"secrets\.(\w+)", job(name))} == {("android", "FIREBASE_KEY"), ("windows", "GOOGLE_DOWNLOAD_VALUE")})
 ok("nothing in this run makes a version public", not re.search(r"reviewSubmission|appStoreVersion|production\"|/tracks/(?!internal\")", flow))
 ok("the uploads fetch and run nothing from the source", not any(re.search(r"actions/checkout|\.github/|(?m:^\s*|: )make\b|gradlew|cargo", re.sub(r"\S*\.github/workflows/release\.yml", "", re.sub(r"(?m)^ *#.*$", "", job(name)))) for name in UPLOADS))
 ok("the uploads can write nothing at GitHub", all(set(re.findall(r"([\w-]+): (\w+)", line(name, "permissions"))) <= {("attestations", "read"), ("id-token", "write")} for name in UPLOADS))

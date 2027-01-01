@@ -39,10 +39,10 @@ is 'the version is in both files' "$(grep -h MARKETING apps/*/project.yml | sort
 no 'something else than a version' "$run" stamp '1.27.106"; x'
 no 'no version' "$run" stamp
 
-"$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=1.27.106 6' 'Windows=1.27.106 27.106.6.0' >/dev/null
+"$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=1.27.106 6' 'Windows=1.27.106 6' >/dev/null
 echo 'ok: all four are the same'
-no 'another build' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 1' 'Android=1.27.106 6' 'Windows=1.27.106 27.106.6.0'
-no 'one says nothing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=' 'Windows=1.27.106 27.106.6.0'
+no 'another build' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 1' 'Android=1.27.106 6' 'Windows=1.27.106 6'
+no 'one says nothing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=' 'Windows=1.27.106 6'
 no 'one is missing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=1.27.106 6'
 git clone -q --depth 1 "file://$try" "$try/shallow"
 cd "$try/shallow" && no 'not all commits are there' "$run" number
