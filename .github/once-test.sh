@@ -25,6 +25,7 @@ G
 chmod +x "$work/bin/gh"
 export PATH="$work/bin:$PATH" GITHUB_FILES="$work/github" GITHUB_REPOSITORY=we/app GITHUB_REPOSITORY_ID=5 GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main UNREAD='^apps/android/|\.md$'
 export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b GIT_CONFIG_GLOBAL=/dev/null
+unset GITHUB_BASE_REF GITHUB_HEAD_REF BEFORE SERVER_WAITS # At GitHub this itself runs in a pull request.
 cd "$work/repo" && git init -q -b main
 put() { echo "$2" >"$1"; git add -A; git commit -q -m "$1"; }
 put packages/all 1; put Cargo.lock 1; put apps/windows/w 1; put apps/android/a 1; put "apps/windows/a name.md" 1
