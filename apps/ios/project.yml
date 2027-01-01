@@ -5,8 +5,8 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    # MAJOR.YY.MDD, today's date: run `make version`. The rules are in VERSIONING.md.
-    MARKETING_VERSION: "1.26.1230"
+    # MAJOR.YY.MMDD, today's date: run `make version`. The rules are in VERSIONING.md.
+    MARKETING_VERSION: "1.27.0101"
     # Always 1: App Store Connect assigns the real build number.
     CURRENT_PROJECT_VERSION: 1
 packages:

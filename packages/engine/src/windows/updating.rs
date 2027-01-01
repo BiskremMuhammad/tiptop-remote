@@ -103,7 +103,7 @@ impl Updater {
 
 #[uniffi::export]
 impl FoundUpdate {
-    /// Such as `1.27.105`.
+    /// Such as `1.27.0105`.
     pub fn name(&self) -> String {
         self.version.name.clone()
     }

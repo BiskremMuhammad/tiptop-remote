@@ -604,7 +604,7 @@ fn signer(text: &str) -> Option<Signer> {
     })
 }
 
-/// "May 1.27.105 (1800) be signed?": that build changes how releases are made, and only the owner's yes on the Mac lets it on.
+/// "May 1.27.0105 (1800) be signed?": that build changes how releases are made, and only the owner's yes on the Mac lets it on.
 fn asked(title: &str) -> Option<Version> {
     let (text, build) = title
         .strip_prefix("May ")?
@@ -644,13 +644,13 @@ mod tests {
         assert_eq!(version(&list("1.2", "x")), None);
         assert_eq!(version("<rss></rss>"), None);
 
-        let text = "sign\ntiptop windows update v1\nversion 1.27.105\nbuild 1800\nsize 9\nsha256 a\ndate 2027-01-05T10:00:00Z\nlater more\n";
+        let text = "sign\ntiptop windows update v1\nversion 1.27.0105\nbuild 1800\nsize 9\nsha256 a\ndate 2027-01-05T10:00:00Z\nlater more\n";
         let good = windows_version(text).unwrap();
-        assert_eq!((&*good.name, good.build), ("1.27.105", 1800));
+        assert_eq!((&*good.name, good.build), ("1.27.0105", 1800));
         assert_eq!(good.made.as_deref(), Some("2027-01-05T10:00:00Z"));
         for (old, new) in [
             ("windows update", "mac update"),
-            ("version 1.27.105", "version new!"),
+            ("version 1.27.0105", "version new!"),
             ("build 1800", "build x"),
             ("build 1800\n", ""),
         ] {
@@ -742,13 +742,13 @@ mod tests {
         let one = |who: &str, title: &str| json!({ "user": { "login": who }, "title": title, "body": r#"{"time":"","stops":[],"lifted":[]}"# });
         let list = json!([
             one("somebody", "May 9.9.9 (9999) be signed?"),
-            one(SIGNER, "May 1.27.101 (1700) be signed?"),
-            one(SIGNER, "May 1.27.105 (1800) be signed?"),
-            one(SIGNER, "May everybody have 1.27.106 (1900)?"),
+            one(SIGNER, "May 1.27.0101 (1700) be signed?"),
+            one(SIGNER, "May 1.27.0105 (1800) be signed?"),
+            one(SIGNER, "May everybody have 1.27.0106 (1900)?"),
             one(SIGNER, "May <b> (2000) be signed?"),
             one(SIGNER, "The signer is awake"),
         ]);
         let asked = signer(&list.to_string()).unwrap().asked.unwrap();
-        assert_eq!((&*asked.name, asked.build), ("1.27.105", 1800));
+        assert_eq!((&*asked.name, asked.build), ("1.27.0105", 1800));
     }
 }

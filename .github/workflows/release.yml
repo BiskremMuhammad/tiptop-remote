@@ -421,7 +421,9 @@ jobs:
               try: return "; ".join(one.get("detail") or one["title"] for one in json.load(error)["errors"])
               except Exception: return error.reason
           def there():
-              found = ask("builds", app=app, version=build, preReleaseVersion__version=version)
+              # Apple's pages don't say whether it keeps the zero of 1.27.0105, so either name counts.
+              names = {version, ".".join(str(int(part)) for part in version.split("."))}
+              found = ask("builds", app=app, version=build, preReleaseVersion__version=",".join(sorted(names)))
               return found[0] if found else None
           try:
               with open(os.open(key, os.O_WRONLY | os.O_CREAT, 0o600), "w") as file: file.write(os.environ["KEY"].strip() + "\n")

@@ -149,7 +149,7 @@ try:
     asked_file = try_in / "asked"
     def send(name, world, **env):
         asked_file.write_text(""); (try_in / "output").write_text("")
-        code, said, page = run(name, WORLD=json.dumps(world), ASKED=str(asked_file), TEXT="New\n• Wake a Mac", VERSION="1.26.1231", BUILD="1711", **env)
+        code, said, page = run(name, WORLD=json.dumps(world), ASKED=str(asked_file), TEXT="New\n• Wake a Mac", **{"VERSION": "1.26.1231", "BUILD": "1711"} | env)
         return code, said, page + (try_in / "output").read_text(), [one for one in map(json.loads, asked_file.read_text().splitlines()) if one[0] != "GET"]
 
     key = subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout"], capture_output=True, text=True, check=True).stdout
@@ -165,6 +165,8 @@ try:
     ok("Apple: the key doesn't stay behind", not (try_in / "temp/iphone/upload.p8").exists())
     code, said, _, asked = send(name, good | {"GET /v1/builds?": [build("VALID")]}, **apple)
     ok("Apple: started again, it isn't sent twice", code == 0 and "UPLOAD" not in [one[0] for one in asked], said)
+    send(name, good | {"GET /v1/builds?": [build("VALID")]}, **apple | {"VERSION": "1.27.0105"})
+    ok("Apple: asked for 1.27.0105 with the zero and without it", "=1.27.0105%2C1.27.105" in asked_file.read_text())
     ok("Apple: a group that gets every build by itself", [one[0] for one in send(name, good | {"GET /v1/betaGroups?": [{"data": [{"id": "x", "attributes": {"hasAccessToAllBuilds": True}}]}]}, **apple)[3]] == ["UPLOAD", "PATCH"])
     ok("Apple: an open question about encryption is told", "asks about encryption" in send(name, good | {"GET /v1/builds?": [build("VALID", usesNonExemptEncryption=None)]}, **apple)[2])
     for what, world in {"no internal group": {"GET /v1/betaGroups?": [none]}, "a key that Apple doesn't know": {"GET /v1/apps?": [401]}, "a key that doesn't see Tiptop": {"GET /v1/apps?": [none]}}.items():

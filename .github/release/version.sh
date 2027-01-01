@@ -14,11 +14,12 @@ number)
     [ "$(git rev-parse --is-shallow-repository)" = false ] || stop "The build number counts every commit, and this copy doesn't have them all."
     old=$(named apps/mac/project.yml)
     [[ $old =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || stop "No version in apps/mac/project.yml."
-    major=${BASH_REMATCH[1]} was=$((BASH_REMATCH[2] * 10000 + BASH_REMATCH[3]))
+    major=${BASH_REMATCH[1]} was=$((10#${BASH_REMATCH[2]} * 10000 + 10#${BASH_REMATCH[3]}))
     day=$(TZ=UTC git log -1 --format=%cd --date=format-local:%y%m%d)
     is=$((10#$day))
     [ $is -ge $was ] || is=$was
-    echo "version=$major.$((is / 10000)).$((is % 10000))"
+    # Month and day always have four digits: 1.27.0105.
+    printf 'version=%s.%d.%04d\n' "$major" $((is / 10000)) $((is % 10000))
     echo "build=$(git rev-list --count HEAD)";;
 changed)
     # The Mac's are the only releases with a tag so far. The number after the + is the build.
@@ -29,7 +30,7 @@ changed)
         ':(exclude,glob)**/*.md' ':(exclude,glob)**/[Tt]ests/**' ':(exclude,glob)**/UITests/**' ':(exclude,glob)**/src/*[tT]est/**'
     then echo release=no; else [ $? = 1 ] || stop "Git couldn't compare them."; echo release=yes; fi;;
 stamp)
-    [[ ${2:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "That is no version."
+    [[ ${2:-} =~ ^[0-9]+\.[0-9]{2}\.[0-9]{4}$ ]] || stop "That is no version. One looks like 1.27.0105."
     for file in $files; do
         V=$2 perl -pi -e 's/(MARKETING_VERSION: )"[^"]*"/$1"$ENV{V}"/' "$file"
         [ "$(named "$file")" = "$2" ] || stop "The version didn't get into $file."

@@ -1642,7 +1642,7 @@ static partial class Demo
         var middle = rows.TransformToVisual(window.Content).TransformPoint(new(rows.ActualWidth / 2, 0)).X;
         Must(Math.Abs(middle - ((FrameworkElement)window.Content).ActualWidth / 2) < 1, "the page is in the middle of the window");
         version.SelectAll();
-        Must(version.SelectedText == version.Text && version.Text.Split('.').Length == 3, $"“{version.Text}” can be selected");
+        Must(version.SelectedText == version.Text && System.Text.RegularExpressions.Regex.IsMatch(version.Text, @"^Version \d+\.\d\d\.\d{4}$"), $"“{version.Text}” can be selected, and month and day have four digits");
         version.Select(version.ContentStart, version.ContentStart);
         Must(Says(window, "biskremer") && Says(window, "WhatsApp"), "the developer's name is there");
     }

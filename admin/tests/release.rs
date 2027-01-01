@@ -213,7 +213,7 @@ type Shared = Arc<Mutex<Hub>>;
 /// As the job puts it online.
 fn windows_list(build: u32) -> String {
     format!(
-        "c2ln\ntiptop windows update v1\nversion 1.27.101\nbuild {build}\nsize 5\nsha256 {}\ndate 2027-01-05T10:00:00Z\n",
+        "c2ln\ntiptop windows update v1\nversion 1.27.0101\nbuild {build}\nsize 5\nsha256 {}\ndate 2027-01-05T10:00:00Z\n",
         "a".repeat(64)
     )
 }
@@ -706,7 +706,7 @@ async fn the_first_windows_version_needs_no_list_from_before() {
     );
     assert_eq!(
         one["everybody"],
-        json!({ "name": "1.27.101", "build": 3, "made": "2027-01-05T10:00:00Z" })
+        json!({ "name": "1.27.0101", "build": 3, "made": "2027-01-05T10:00:00Z" })
     );
 
     // Taken back, there is none again.

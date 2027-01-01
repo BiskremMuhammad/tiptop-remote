@@ -19,7 +19,7 @@ import org.junit.Test
 class UpdatesTest {
     private val scope = TestScope()
     private var looks = 0
-    private var answer: Answer = Answer.Read(Version("1.27.105", 1700), null)
+    private var answer: Answer = Answer.Read(Version("1.27.0105", 1700), null)
     private var takes = 0L
     private var opens = true
     private var opened = 0
@@ -53,7 +53,7 @@ class UpdatesTest {
         val updates = updates().apply { front() }
         wait(200); assertEquals(0, looks)
         sessionIsOpen = false; wait(1); assertEquals(1, looks)
-        assertEquals("1.27.105", updates.newer)
+        assertEquals("1.27.0105", updates.newer)
     }
 
     @Test fun `leaving the app ends a look`() {
@@ -94,7 +94,7 @@ class UpdatesTest {
 
     @Test fun `a known one stays when a later look fails, and goes when it isn't newer any more`() {
         val updates = updates().apply { front() }
-        answer = Answer.Useless; wait(61); assertEquals("1.27.105", updates.newer)
+        answer = Answer.Useless; wait(61); assertEquals("1.27.0105", updates.newer)
         answer = read(1617); wait(61); assertNull(updates.newer)
     }
 
@@ -103,7 +103,7 @@ class UpdatesTest {
         opens = false; updates.open(); assertEquals(Note.Failed, updates.note)
         opens = true; updates.tryAgain()
         assertEquals(2, opened); assertEquals(1, looks)
-        assertEquals(Note.None, updates.note); assertEquals("1.27.105", updates.newer)
+        assertEquals(Note.None, updates.note); assertEquals("1.27.0105", updates.newer)
     }
 
     @Test fun `a look that is stopped before it began doesn't block the next one`() {
@@ -112,7 +112,7 @@ class UpdatesTest {
         updates.check(); updates.inUse(false) { true }
         scope.runCurrent(); assertFalse(updates.isLooking)
         wait(10); looks = 0; updates.front(); wait(1)
-        assertEquals(1, looks); assertEquals("1.27.105", updates.newer)
+        assertEquals(1, looks); assertEquals("1.27.0105", updates.newer)
     }
 
     /** What a copy says after a press. */

@@ -26,7 +26,7 @@ fn hex(bytes: &[u8]) -> String {
 fn list(build: u32, setup: &[u8]) -> String {
     let (size, sum) = (setup.len(), hex(&Sha256::digest(setup)));
     format!(
-        "{PURPOSE}\nversion 1.27.105\nbuild {build}\nsize {size}\nsha256 {sum}\ndate 2027-01-05T10:00:00Z\n"
+        "{PURPOSE}\nversion 1.27.0105\nbuild {build}\nsize {size}\nsha256 {sum}\ndate 2027-01-05T10:00:00Z\n"
     )
 }
 
@@ -68,7 +68,7 @@ async fn website(pages: Vec<(&'static str, String, Vec<u8>)>) -> (Source, Arc<Mu
 fn good(body: &[u8]) -> String {
     format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len())
 }
-const ADDRESS: &str = "/windows%2Fv1.27.105%2B1800/Tiptop-Setup.exe";
+const ADDRESS: &str = "/windows%2Fv1.27.0105%2B1800/Tiptop-Setup.exe";
 
 struct Place(PathBuf);
 impl Place {
@@ -107,7 +107,7 @@ fn only_what_our_key_signed_for_windows_counts() {
     let (ours, key) = (pair(1), public(&pair(1)));
     let text = list(1800, SETUP);
     let version = read(&sign(&ours, &text), &key).unwrap();
-    assert_eq!((version.name.as_str(), version.build), ("1.27.105", 1800));
+    assert_eq!((version.name.as_str(), version.build), ("1.27.0105", 1800));
     assert_eq!(version.size, SETUP.len() as u64);
     // Later lines are for later apps.
     assert!(read(&sign(&ours, &format!("{text}urgent 1700\n")), &key).is_ok());
@@ -132,9 +132,10 @@ fn only_what_our_key_signed_for_windows_counts() {
         (PURPOSE, "tiptop windows update v2"),
         (&format!("{PURPOSE}\n")[..], ""),
         (PURPOSE, "<?xml version=\"1.0\"?><rss><channel>"),
-        ("1.27.105", "1.27"),
-        ("1.27.105", "1.27.105/../.."),
-        ("1.27.105", "1.27.0105"),
+        ("1.27.0105", "1.27"),
+        ("1.27.0105", "1.27.0105/../.."),
+        ("1.27.0105", "1.27."),
+        ("1.27.0105", "1.27.-105"),
         ("build 1800", "build -1"),
         ("build 1800", "build 99999999999"),
         ("build 1800", "build 9999999999"),
@@ -143,8 +144,8 @@ fn only_what_our_key_signed_for_windows_counts() {
         (&format!("size {}", SETUP.len())[..], "size 9999999999"),
         ("sha256 ", "sha256 0"),
         (
-            "version 1.27.105\nbuild 1800",
-            "build 1800\nversion 1.27.105",
+            "version 1.27.0105\nbuild 1800",
+            "build 1800\nversion 1.27.0105",
         ),
         ("\n", "\r\n"),
     ] {

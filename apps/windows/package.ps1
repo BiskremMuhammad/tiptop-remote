@@ -34,7 +34,7 @@ if ($Try) {
     if ((git -C $root rev-parse --is-shallow-repository) -ne 'false') { throw 'The number of commits needs the whole history: git fetch --unshallow' }
     $today = [regex]::Match((Get-Content "$root\apps\mac\project.yml" -Raw), 'MARKETING_VERSION: "\d+\.(\d+\.\d+)"').Groups[1].Value
     if (-not $today) { throw 'No version in apps\mac\project.yml' }
-    $version = "$today.$(git -C $root rev-list --count HEAD).0"
+    $version = "$([version]$today).$(git -C $root rev-list --count HEAD).0"
 }
 $identity.SetAttribute('Version', $version)
 $manifest.Save("$folder\AppxManifest.xml")

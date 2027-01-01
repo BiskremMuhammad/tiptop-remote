@@ -21,9 +21,9 @@ is 'the day of the commit' "$(number)" 'version=1.26.1229 build=1 '
 no 'no release to compare with' "$run" changed
 git tag 'mac/v1.26.1229+1'
 commit '2027-01-05T10:00:00Z'
-is 'a day in January has no zero in front' "$(number)" 'version=1.27.105 build=2 '
+is 'a day in January has four digits too' "$(number)" 'version=1.27.0105 build=2 '
 commit '2027-01-06T01:00:00+0200'
-is 'the day is UTC' "$(number)" 'version=1.27.105 build=3 '
+is 'the day is UTC' "$(number)" 'version=1.27.0105 build=3 '
 commit '2026-12-28T10:00:00Z'
 is 'never below the name in the project files' "$(number)" 'version=1.26.1229 build=4 '
 
@@ -34,19 +34,21 @@ is 'only texts, tests and the server' "$("$run" changed 2>/dev/null)" release=no
 echo x > apps/mac/App.swift; commit '2027-01-06T10:01:00Z'
 echo y > README.md; commit '2027-01-06T10:02:00Z'
 is 'an app change stays seen after a README merge' "$("$run" changed 2>/dev/null)" release=yes
-git tag 'mac/v1.27.106+6'; git tag 'mac/v1.26.1230+5' HEAD~2
+git tag 'mac/v1.27.0106+6'; git tag 'mac/v1.26.1230+5' HEAD~2
 is 'the highest build is the last release, not the last name' "$("$run" changed 2>/dev/null)" release=no
 
-"$run" stamp 1.27.106
-is 'the version is in both files' "$(grep -h MARKETING apps/*/project.yml | sort -u)" '    MARKETING_VERSION: "1.27.106"'
-no 'something else than a version' "$run" stamp '1.27.106"; x'
+"$run" stamp 1.27.0106
+is 'the version is in both files' "$(grep -h MARKETING apps/*/project.yml | sort -u)" '    MARKETING_VERSION: "1.27.0106"'
+is 'a zero in front is no other kind of number, and the next day is higher' "$(number)" 'version=1.27.0106 build=7 '
+no 'a day with three digits' "$run" stamp 1.27.106
+no 'something else than a version' "$run" stamp '1.27.0106"; x'
 no 'no version' "$run" stamp
 
-"$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=1.27.106 6' 'Windows=1.27.106 6' >/dev/null
+"$run" same 1.27.0106 6 'Mac=1.27.0106 6' 'iPhone=1.27.0106 6' 'Android=1.27.0106 6' 'Windows=1.27.0106 6' >/dev/null
 echo 'ok: all four are the same'
-no 'another build' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 1' 'Android=1.27.106 6' 'Windows=1.27.106 6'
-no 'one says nothing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=' 'Windows=1.27.106 6'
-no 'one is missing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=1.27.106 6'
+no 'another build' "$run" same 1.27.0106 6 'Mac=1.27.0106 6' 'iPhone=1.27.0106 1' 'Android=1.27.0106 6' 'Windows=1.27.0106 6'
+no 'one says nothing' "$run" same 1.27.0106 6 'Mac=1.27.0106 6' 'iPhone=1.27.0106 6' 'Android=' 'Windows=1.27.0106 6'
+no 'one is missing' "$run" same 1.27.0106 6 'Mac=1.27.0106 6' 'iPhone=1.27.0106 6' 'Android=1.27.0106 6'
 git clone -q --depth 1 "file://$try" "$try/shallow"
 cd "$try/shallow" && no 'not all commits are there' "$run" number
 
@@ -81,7 +83,7 @@ is 'the first version there ever was' "$("$new" ship "$(last)" 1.26.1231)" '1.26
 is 'started again: the same' "$("$new" ship "$(last)" 1.26.1231)" '1.26.1231 ships.'
 is 'for the stores' "$("$new" text)" $'New\n• Wake a Mac\n• See all screens\n\nFixed\n• Sound works again'
 is 'for GitHub' "$("$new" markdown)" $'### New\n\n- Wake a Mac\n- See all screens\n\n### Fixed\n\n- Sound works again'
-says 'another day than the commit' "today's is 1.27.101" "$new" ship "$(last)" 1.27.101
+says 'another day than the commit' "today's is 1.27.0101" "$new" ship "$(last)" 1.27.0101
 write "${one/works/plays}"; commit '2026-12-31T11:00:00Z'
 says 'a corrected text ships nothing' 'was in WHATS_NEW.md before' "$new" ship "$(last)" 1.26.1231
 write "## 1.26.1231 (2)\n### Fixed\n- One more thing\n\n$one"; commit '2026-12-31T12:00:00Z'
@@ -103,11 +105,13 @@ wrong 'groups in another order' 'in this order' '## 1.26.1231\n### Fixed\n- a\n#
 wrong 'a group twice' 'only once' '## 1.26.1231\n### New\n- a\n### New\n- b\n'
 wrong 'another group' 'the groups are' '## 1.26.1231\n### Changed\n- a\n'
 wrong 'an empty group' 'is empty' '## 1.26.1231\n### New\n### Fixed\n- a\n'
-wrong 'a version that says nothing' 'says nothing' "## 1.27.101\n\n$one"
+wrong 'a version that says nothing' 'says nothing' "## 1.27.0101\n\n$one"
 wrong 'a long dash' 'hyphen' '## 1.26.1231\n### New\n- a \xe2\x80\x93 b\n'
 wrong 'a name that GitHub would call' 'only words' '## 1.26.1231\n### New\n- thanks @somebody\n'
 wrong 'an address' 'no addresses' '## 1.26.1231\n### New\n- see https://example.com\n'
-wrong 'the newest at the bottom' 'on top' "$one\n## 1.27.101\n### New\n- a\n"
+wrong 'a day with three digits' 'four digits' '## 1.27.101\n### New\n- a\n'
+write "## 1.27.0101\n### New\n- a\n\n$one" && is 'January is newer than December' "$("$new" name)" 1.27.0101
+wrong 'the newest at the bottom' 'on top' "$one\n## 1.27.0101\n### New\n- a\n"
 wrong 'a version twice' 'only once' "$one\n$one"
 wrong 'a point over two lines' 'each on one line' '## 1.26.1231\n### New\n- a\n  b\n'
 wrong 'something else than a version' 'a version looks like' '## Next\n### New\n- a\n'

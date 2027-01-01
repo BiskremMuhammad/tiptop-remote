@@ -13,7 +13,7 @@ import re, subprocess, sys
 from pathlib import Path
 
 FILE, GROUPS = "WHATS_NEW.md", ["New", "Improved", "Fixed"]
-HEAD = r"## (\d+\.\d+\.\d+)(?: \((\d+)\))?"   # "## 1.26.1231", and "## 1.26.1231 (2)" for a second one on the same day
+HEAD = r"## (\d+\.\d\d\.\d{4})(?: \((\d+)\))?"   # "## 1.27.0105", and "## 1.27.0105 (2)" for a second one on the same day
 
 
 def read(text):
@@ -26,7 +26,7 @@ def read(text):
             if line != "# What's new": stop("the file begins with \"# What's new\".")
         elif not line: continue
         elif line.startswith("## "):
-            if not re.fullmatch(HEAD, line): stop("a version looks like \"## 1.26.1231\", or \"## 1.26.1231 (2)\" for a second one on that day.")
+            if not re.fullmatch(HEAD, line): stop("a version looks like \"## 1.27.0105\", with four digits for month and day, or \"## 1.27.0105 (2)\" for a second one on that day.")
             if versions and not order(line[3:]) < order(versions[-1][0]): stop("the newest version stands on top, and each only once.")
             versions.append((line[3:], []))
         elif line.startswith("### "):
