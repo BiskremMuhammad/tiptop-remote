@@ -23,6 +23,7 @@ public final class SecureChannel: @unchecked Sendable {
     private var sendCounter: UInt64 = 0
     private var receiveCounter: UInt64 = 0
     private var limit = 64 * 1024
+    private var shut = false
     static let largestFrame = 32 * 1024 * 1024
     /// Pongs and the like are smaller. Longer messages are read in pieces, to notice that one is still coming in, also on a slow network.
     static let large = 4096, piece = 16 * 1024
@@ -108,9 +109,16 @@ public final class SecureChannel: @unchecked Sendable {
         stream.allowLargeFrames()
     }
 
+    /// On a phone whose app is locked: nothing that a person does here goes out, whoever asks for it. It is dropped, not kept for later.
+    public var isShut: Bool {
+        get { lock.withLock { shut } }
+        set { lock.withLock { shut = newValue } }
+    }
+
     public func send(_ type: MessageType, _ payload: Data = Data()) throws {
         // Sealing and queueing happen under one lock so counters reach the wire in order.
         try lock.withLock {
+            guard !shut || type.passesLock else { return }
             let length = withUnsafeBytes(of: UInt32(payload.count + 1 + 16).bigEndian) { Data($0) }
             let box = try ChaChaPoly.seal(Data([type.rawValue]) + payload, using: sendKey, nonce: Self.nonce(sendCounter), authenticating: length)
             sendCounter += 1
