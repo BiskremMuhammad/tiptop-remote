@@ -177,6 +177,12 @@ Look 'installer-store' "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe"
 Must ((Setup "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe") -ne 0) 'it says no'
 Must (-not (Test-Path $folder)) 'and installs nothing'
 Remove-Item -Recurse "$env:LOCALAPPDATA\Packages\biskremer.TiptopRemote_drsmqkmzvjyq0"
+# Windows deletes that folder with the Store's copy. Then ours can come back.
+Must ((Setup "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe" '/AFTER=closed') -eq 0) 'once that one is gone, it installs again'
+Start-Process "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
+Must (-not (Test-Path $folder)) 'and can be removed again'
+Remove-Item -Recurse $lists
 
 '== What Defender says today'
 $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"

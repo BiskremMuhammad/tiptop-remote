@@ -286,6 +286,7 @@ try {
         See "round-large-$look" @('--look', $look) "press:Settings wait:900 press:Experience wait:700 press:Small_controls press:Done wait:900 small wait:700 press:Open open shot:small-large-$look press:Controls wait:700 shot:small-controls-large-$look press:Tips wait:700 shot:small-tips-large-$look press:Controls wait:700 press:Leave wait:1500"
         See "displays-shortcuts-large-$look" @('--look', $look) "over desk:1,2,3 small wait:700 press:Open open holds wait:1500 shot:displays-shortcuts-large-$look letgo press:Leave wait:1500"
         See "shortcuts-large-$look" @('--look', $look) "over small wait:700 press:Open open holds shot:shortcuts-large-$look letgo press:Leave wait:1500"
+        See "update-large-$look" @('--look', $look, '--newer', 'unsafe') "small wait:700 press:Help wait:900 press:Check_for_updates wait:900 shot:update-large-$look"
         See "help-large-$look" @('--look', $look) "small wait:700 shot:home-large-$look press:Help wait:900 shot:help-large-$look scroll:9000 wait:700 shot:help-large-end-$look"
     }
 }
