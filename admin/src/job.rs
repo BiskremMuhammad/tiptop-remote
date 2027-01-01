@@ -219,7 +219,7 @@ impl Job {
                 .filter(is_right)
                 .map(Some)
                 .ok_or_else(|| wrong(name)),
-            _ => Err(wrong(name)),
+            _ => Err(said(name, status)),
         }
     }
 
@@ -233,7 +233,7 @@ impl Job {
             "actions/workflows/release.yml/runs?branch=main&event=workflow_dispatch&per_page=10";
         let (status, text) = self.ask(path, None)?;
         if status != 200 {
-            return Err(wrong("runs"));
+            return Err(said("runs", status));
         }
         Ok(read::<Page>(&text)?.workflow_runs)
     }
@@ -246,7 +246,7 @@ impl Job {
         self.login(false)?;
         match self.ask("actions/workflows/release.yml/dispatches", Some(body)) {
             Ok((200..300, _)) => Ok(()),
-            Ok((400..500, _)) => Err(wrong("start")),
+            Ok((status @ 400..500, _)) => Err(said("start", status)),
             // It may have begun all the same. The next looks tell.
             _ => {
                 tracing::warn!("GitHub didn't say whether the release job began");
@@ -288,7 +288,7 @@ impl Job {
         let installed = format!("/repos/BiskremMuhammad/{REPO}/installation");
         let (status, text) = self.send(&installed, &us, None)?;
         if status != 200 {
-            return Err(wrong("app"));
+            return Err(said("app", status));
         }
         let Installed { id } = read(&text)?;
         // Less than the app has, if it ever gets more.
@@ -296,7 +296,7 @@ impl Job {
         let path = format!("/app/installations/{id}/access_tokens");
         let (status, text) = self.send(&path, &us, Some(&wish))?;
         if status != 201 {
-            return Err(wrong("login"));
+            return Err(said("login", status));
         }
         let Login { token } = read(&text)?;
         *known = Some((Instant::now(), token.clone()));
@@ -331,6 +331,12 @@ impl Job {
 
 fn wrong(what: &'static str) -> Fail {
     tracing::warn!(what, "the release job can't be asked");
+    Fail::GITHUB
+}
+
+/// Only the number: GitHub's words could repeat what we sent.
+fn said(what: &'static str, status: u16) -> Fail {
+    tracing::warn!(what, status, "GitHub didn't do that");
     Fail::GITHUB
 }
 
