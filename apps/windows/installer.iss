@@ -43,7 +43,7 @@ UninstallAppFullTitle=Tiptop
 
 [Files]
 ; The first and by itself, so that it is out at once.
-Source: "{#Windows}\{#Window}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Ours}\{#Window}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#App}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion solidbreak
 
 [Icons]

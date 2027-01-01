@@ -28,7 +28,7 @@ $window = "$PSScriptRoot\obj\setup"
 dotnet build "$PSScriptRoot\setup\Setup.csproj" --configuration Release --output $window "-p:Version=$version" "-p:FileVersion=$version.$build" --artifacts-path "$PSScriptRoot\..\..\target\setup"
 
 $Out = (New-Item -ItemType Directory -Force $Out).FullName
-& "$tools\app\ISCC.exe" /Qp "/DVersion=$version" "/DBuild=$build" "/DApp=$App" "/DWindows=$window" "/O$Out" "$PSScriptRoot\installer.iss"
+& "$tools\app\ISCC.exe" /Qp "/DVersion=$version" "/DBuild=$build" "/DApp=$App" "/DOurs=$window" "/O$Out" "$PSScriptRoot\installer.iss"
 $made = Get-Item "$Out\Tiptop-Setup.exe"
 "$((Get-FileHash $made -Algorithm SHA256).Hash.ToLower())  Tiptop-Setup.exe" | Tee-Object "$Out\Tiptop-Setup.exe.sha256"
 Write-Host "Ready: $made, version $version, build $build, $([int]($made.Length / 1MB)) MB"
