@@ -29,23 +29,87 @@ function Setup($file, $more = '') {
 function Ours { @(Get-Process 'Tiptop Remote' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe) }
 function Said { @(Get-ItemProperty $apps -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Tiptop Remote') }
 
-function Look($name, $file, $options) {
-    foreach ($look in 'light', 'dark') {
-        Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme ([int]($look -eq 'light'))
-        if ($options) { Start-Process $file $options } else { Start-Process $file }
-        Start-Sleep 6
-        Picture "$name-$look"
-        # An uninstaller goes on from a copy of itself under another name.
-        Get-Process | Where-Object { $_.Name -like 'Tiptop-Setup*' -or $_.Name -like 'unins*' -or $_.Name -like '_un*' -or $_.Name -like '_iu*' } | Stop-Process -Force
-        Start-Sleep 1
-    }
+# Our window, by what a screen reader sees of it.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+$tree = [Windows.Automation.TreeScope]
+function Ground { Get-Process 'Tiptop Window' -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1 }
+function Shown {
+    for ($i = 0; $i -lt 60; $i++) { if ($it = Ground) { return [Windows.Automation.AutomationElement]::FromHandle($it.MainWindowHandle) }; Start-Sleep -Milliseconds 500 }
+    Picture 'no-window'; throw 'Our window did not come'
+}
+function Words { try { (Shown).FindAll($tree::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } } catch { } }
+function Until($words, $seconds = 60) {
+    for ($i = 0; $i -lt $seconds * 5; $i++) { if ((Words) -contains $words) { return "ok: it says '$words'" }; Start-Sleep -Milliseconds 200 }
+    Picture 'not-said'; throw "It never said '$words', but: $((Words) -join ' | ')"
+}
+function Press($name) {
+    $button = (Shown).FindAll($tree::Descendants, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)) | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button } | Select-Object -First 1
+    if (-not $button) { Picture 'no-button'; throw "No button '$name'" }
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Gone { for ($i = 0; $i -lt 150 -and (Get-Process 'Tiptop Window', 'Tiptop-Setup*', '_unins*', 'unins*' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }; -not (Get-Process 'Tiptop Window', 'Tiptop-Setup*' -ErrorAction SilentlyContinue) }
+function Dress($look, $text = 100) {
+    Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme ([int]($look -eq 'light'))
+    New-Item HKCU:\Software\Microsoft\Accessibility -Force | Out-Null
+    Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor $text
+}
+# Only the window and a little around it.
+function Cut($name) {
+    $at = (Shown).Current.BoundingRectangle
+    $picture = [Drawing.Bitmap]::new([int]$at.Width + 48, [int]$at.Height + 48)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen([int]$at.X - 24, [int]$at.Y - 24, 0, 0, $picture.Size)
+    $picture.Save("$Pictures\$name.png")
 }
 
 foreach ($version in '1.0.0', '2.0.0', '3.0.0') { & "$PSScriptRoot\installer.ps1" -App $App -Out "$env:RUNNER_TEMP\setup-$version" -Try $version }
 
 '== What a person sees'
-Look 'installer' "$env:RUNNER_TEMP\setup-1.0.0\Tiptop-Setup.exe"
+$window = "$PSScriptRoot\obj\setup\Tiptop Window.exe"
+foreach ($look in 'light', 'dark') {
+    foreach ($page in 'Install', 'Installing', 'Update', 'Updating', 'OldWindows', 'Arm', 'Newer', 'Other', 'Failed', 'UpdateFailed', 'Remove', 'Removing', 'RemoveFailed', 'Removed') {
+        foreach ($text in 100, 200) {
+            if ($text -eq 200 -and $page -notin 'Install', 'Update', 'Arm', 'Other', 'Remove') { continue }
+            Dress $look $text
+            $shown = Start-Process $window "--look $page" -PassThru
+            Shown | Out-Null
+            Start-Sleep 1
+            Cut "window-$page-$look$(if ($text -gt 100) { "-$text" })"
+            $shown | Stop-Process -Force
+            $shown.WaitForExit()
+        }
+    }
+}
+Dress light
+
+'== Cancelled before and in the middle'
+$one = "$env:RUNNER_TEMP\setup-1.0.0\Tiptop-Setup.exe"
+$began = Get-Date
+Start-Process $one
+Until 'Install'
+"Our window came after $([int]((Get-Date) - $began).TotalMilliseconds) ms"
 Must (-not (Test-Path $folder)) 'nothing is installed before the press'
+Press 'Close'
+Must (Gone) 'closed, and nothing of it runs on'
+Start-Process $one
+Until 'Install'
+Press 'Install'
+for ($i = 0; $i -lt 600 -and -not (Test-Path $exe); $i++) { Start-Sleep -Milliseconds 50 }
+Press 'Cancel'
+Until 'Install'
+Must (-not (Test-Path $folder) -and -not (Said)) 'cancelled half way, and nothing is left'
+
+'== With our window'
+$began = Get-Date
+Press 'Install'
+for ($i = 0; $i -lt 200 -and (Ground); $i++) { try { Cut "film-$('{0:000}' -f $i)" } catch { }; Start-Sleep -Milliseconds 40 }
+"From the press until our window went: $([int]((Get-Date) - $began).TotalSeconds) seconds"
+Must (Gone) 'our window goes'
+Must (Ours) 'and Tiptop is open'
+Picture 'installed'
+Ours | Stop-Process -Force
+Start-Process "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
+Must (-not (Test-Path $folder)) 'away again'
 
 '== The first time'
 New-Item -ItemType Directory -Force $lists | Out-Null
@@ -59,7 +123,23 @@ Must (-not (Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uni
 Ours | Stop-Process -Force
 
 '== A new version over one that is open'
-Look 'installer-update' "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe"
+# Somebody works in its folder, so Windows moves nothing.
+$holder = Start-Process cmd '/c ping -n 60 127.0.0.1 >nul' -WorkingDirectory $folder -WindowStyle Hidden -PassThru
+Start-Process "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe"
+Until 'A new Tiptop'
+Press 'Update'
+Until 'Your old Tiptop is still here.'
+Must ((Said).DisplayVersion -eq '1.0.0') 'and it is'
+Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $holder.Id -or $_.ParentProcessId -eq $holder.Id } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Start-Sleep 1
+Press 'Try again'
+Must (Gone) 'then it goes in'
+Must ((Said).DisplayVersion -eq '2.0.0' -and (Ours)) 'and is open'
+Ours | Stop-Process -Force
+# Back to the first one, for the quiet way.
+Start-Process "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
+Must ((Setup "$env:RUNNER_TEMP\setup-1.0.0\Tiptop-Setup.exe" '/AFTER=closed') -eq 0) 'the first one again'
 Set-Content "$folder\old.dll" 'from an older version'
 Start-Process $exe '--demo'
 Start-Sleep 8
@@ -77,7 +157,11 @@ Must (-not (Test-Path "$folder.before")) 'nothing of the old one is left beside 
 
 "== An older version, and one that can't get in"
 Ours | Stop-Process -Force
-Look 'installer-newer' "$env:RUNNER_TEMP\setup-1.0.0\Tiptop-Setup.exe"
+Start-Process $one
+Until 'You have a newer Tiptop'
+Press 'Open Tiptop'
+Must ((Gone) -and (Ours)) 'it opens the newer one'
+Ours | Stop-Process -Force
 Must ((Setup "$env:RUNNER_TEMP\setup-1.0.0\Tiptop-Setup.exe" '/AFTER=quietly') -ne 0) 'an older one stays out'
 Start-Sleep 3
 Must ((Said).DisplayVersion -eq '2.0.0') 'the newer one is still there'
@@ -143,11 +227,19 @@ Must (-not (Test-Path "$folder.before")) 'nothing of the old one is left'
 $site | Stop-Process -Force
 
 '== Removed while it is open'
-Must ((Get-ItemProperty $apps | Where-Object DisplayName -eq 'Tiptop Remote').UninstallString -like '*/SILENT /ASK') 'Windows asks in our words'
-Look 'installer-remove' "$folder\unins000.exe" '/SILENT /ASK'
+Must ((Get-ItemProperty $apps | Where-Object DisplayName -eq 'Tiptop Remote').UninstallString -like '*/VERYSILENT /ASK') 'Windows asks in our words'
+Start-Process "$folder\unins000.exe" '/VERYSILENT /ASK'
+Until 'Remove Tiptop?'
 Must (Test-Path $exe) 'nothing is removed before the press'
+Press 'Cancel'
+Must ((Gone) -and (Test-Path $exe)) 'cancelled, and it stays'
+# From its folder, without what Windows' Settings add.
+Start-Process "$folder\unins000.exe"
+Until 'Remove Tiptop?'
+Press 'Close'
+Must ((Gone) -and (Test-Path $exe)) 'the same for whoever opens it in its folder'
 if (-not (Ours)) { Start-Process $exe '--demo'; Start-Sleep 5 }
-Must (-not (Get-Process | Where-Object { $_.MainWindowTitle -eq 'Tiptop Remote' -and $_.Name -ne 'Tiptop Remote' })) 'no window of an installer is left open'
+Must (-not (Get-ChildItem $env:TEMP -Filter 'is-*' -Directory)) 'nothing of the installers is left in the folder for such things'
 Set-ItemProperty $run 'Tiptop Remote' "`"$exe`" --in-background"
 if (-not (Test-Path $approved)) { New-Item $approved -Force | Out-Null }
 Set-ItemProperty $approved 'Tiptop Remote' ([byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
@@ -156,7 +248,12 @@ $other = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\other").FullName
 Copy-Item "$env:SystemRoot\System32\ping.exe" "$other\Tiptop Remote.exe"
 $stranger = Start-Process "$other\Tiptop Remote.exe" '-n 300 127.0.0.1' -WindowStyle Hidden -PassThru
 Must (Ours) 'it is open'
-Start-Process "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+Start-Process "$folder\unins000.exe" '/VERYSILENT /ASK'
+Until 'Remove Tiptop?'
+Press 'Remove'
+Until 'Removed'
+Press 'Close'
+Must (Gone) 'our window goes'
 for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
 if (Test-Path $folder) { Get-ChildItem $folder -Recurse | ForEach-Object FullName }
 Must (-not (Test-Path $folder)) 'its folder is gone'
@@ -173,7 +270,10 @@ Get-ChildItem HKCU:\Software\Classes\AppUserModelId -ErrorAction SilentlyContinu
 "== Beside the Store's copy"
 New-Item -ItemType Directory -Force $store | Out-Null
 Set-Content "$store\moved.sealed" 'x'
-Look 'installer-store' "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe"
+Start-Process "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe"
+Until 'One step left'
+Press 'Close'
+Must (Gone) 'closed'
 Must ((Setup "$env:RUNNER_TEMP\setup-2.0.0\Tiptop-Setup.exe") -ne 0) 'it says no'
 Must (-not (Test-Path $folder)) 'and installs nothing'
 Remove-Item -Recurse "$env:LOCALAPPDATA\Packages\biskremer.TiptopRemote_drsmqkmzvjyq0"

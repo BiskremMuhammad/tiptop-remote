@@ -112,7 +112,7 @@ sealed partial class App : Application, IXamlMetadataProvider
                 // Windows started it, and nobody asked for it.
                 if (Environment.GetCommandLineArgs().Contains(LoginItem.Quietly)) Environment.Exit(0);
             }
-            Native.MessageBox(0, Words.CannotStart(error), Words.IsTakenOver(error) ? "Use Tiptop from the Microsoft Store" : "Tiptop can’t start", Words.IsTakenOver(error) ? 0x40u : 0x10);
+            Native.MessageBox(0, Words.CannotStart(error), Words.IsTakenOver(error) ? "Use the other Tiptop on this PC" : "Tiptop can’t start", Words.IsTakenOver(error) ? 0x40u : 0x10);
             Environment.Exit(1);
             throw;
         }
