@@ -1,1 +1,9 @@
+# The files that decide how releases are made. Each change to them needs the owner's approval before it can be merged.
+# The signer on the owner's Mac guards the same ones, by a list of its own ("protected" in its settings): what the owner approved here isn't asked there again.
 /.github/ @BiskremMuhammad
+/signer/ @BiskremMuhammad
+/apps/mac/Scripts/ @BiskremMuhammad
+/apps/mac/Config/ @BiskremMuhammad
+/apps/mac/project.yml @BiskremMuhammad
+/apps/mac/Sources/Updates.swift @BiskremMuhammad
+/apps/mac/Sources/UpdateCheck.swift @BiskremMuhammad
