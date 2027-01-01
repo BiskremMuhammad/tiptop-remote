@@ -30,7 +30,7 @@ function release(me, id, now) {
   const { store, updates } = PLATFORMS[id], it = releases[id]
   if (store) return says(now.testers ? `Releasing from here doesn’t work yet. It goes out by hand, at ${store}.` : 'Nothing to release yet.')
   if (it?.state === 'off') return id === 'mac' ? releaseOnMac(me, now) : says('Releasing from here doesn’t work yet.')
-  if (!it || it.state === 'unknown' || !now.testers || !now.all) return says('We can’t see the versions right now.')
+  if (!it || it.state === 'unknown' || id === 'mac' && (!now.testers || !now.all)) return says('We can’t see the versions right now.')
   const state = standing(id), { version, canHold, holdFailed, hasMail } = it, isSuper = me.role === 'super'
   const mail = hasMail ? ' GitHub’s mail says why.' : ''
   const line = ({ words = '', isBad } = {}) => el('p', { class: 'said' + (isBad ? ' bad' : '') }, words)
@@ -44,7 +44,7 @@ function release(me, id, now) {
   if (state === 'out') return [...stands('Out for everybody', updates), said && line(said), canHold && isSuper && quietly('Take back…', () => askBack(id, version))].filter(Boolean)
   if (state === 'held') return stands('Held', 'Testers keep it. The next version can go out.')
   if (state === 'back') return stands('Taken back', 'Whoever has it keeps it. The next version can go out.')
-  if (state === 'nothing') return []
+  if (state === 'nothing') return now.testers ? [] : says('Nothing to release yet.')
   if (!isSuper) return says('Only super admins release.')
   if (!me.releaseKey) return stands('Not set up yet', 'Releasing is set up on the Mac first.')
   const one = el('button', { type: 'button', class: 'main', disabled: Boolean(pressed.asks) }, state === 'failed' ? 'Try again' : 'Release to everybody')
@@ -84,7 +84,7 @@ function askToHold(id, version, words, note, yes) {
   no.focus()
 }
 const askHold = (id, version) => askToHold(id, version, `Hold ${version.name}?`, 'It never goes to everybody. Testers keep it.', 'Hold')
-const askBack = (id, version) => askToHold(id, version, `Take ${version.name} back?`, 'New downloads get the version from before again. Whoever has it keeps it.', 'Take back')
+const askBack = (id, version) => askToHold(id, version, `Take ${version.name} back?`, (id === 'mac' ? 'New downloads get the version from before again.' : 'New downloads don’t get it any more.') + ' Whoever has it keeps it.', 'Take back')
 
 /** A screen reader hears each change. The place for it stays, because what is new itself is often not read. */
 function sayAloud() {

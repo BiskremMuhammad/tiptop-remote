@@ -195,7 +195,11 @@ struct Hub {
     held: Option<Value>,
     released: Option<Value>,
     runs: Value,
+    /// 0: there is no list.
     out: u32,
+    /// The list for Windows. None: there is no list.
+    windows: Option<String>,
+    windows_released: Option<Value>,
     started: Vec<Value>,
     logins: u32,
     /// The login that counts. Another one gets a 401.
@@ -205,6 +209,14 @@ struct Hub {
     stutters: bool,
 }
 type Shared = Arc<Mutex<Hub>>;
+
+/// As the job puts it online.
+fn windows_list(build: u32) -> String {
+    format!(
+        "c2ln\ntiptop windows update v1\nversion 1.27.101\nbuild {build}\nsize 5\nsha256 {}\ndate 2027-01-05T10:00:00Z\n",
+        "a".repeat(64)
+    )
+}
 
 fn held(build: u32) -> Value {
     json!({ "for": "mac", "id": format!("{build:032x}"), "version": "1.2.3", "build": build, "zip": "b".repeat(64), "list": "c".repeat(64), "time": 1000, "locked": "x" })
@@ -220,6 +232,8 @@ async fn hub() -> (String, Shared) {
         released: None,
         runs: json!({ "workflow_runs": [] }),
         out: 7,
+        windows: Some(windows_list(2)),
+        windows_released: None,
         started: vec![],
         logins: 0,
         good: String::new(),
@@ -282,7 +296,16 @@ async fn hub() -> (String, Shared) {
         )
         .route(
             "/windows",
-            get("<sparkle:version>2</sparkle:version><sparkle:shortVersionString>1.0</sparkle:shortVersionString>"),
+            get(async |State(hub): State<Shared>| {
+                hub.lock().unwrap().windows.clone().ok_or(StatusCode::NOT_FOUND)
+            }),
+        )
+        .route(
+            &format!("{repo}/contents/released-windows.json"),
+            get(async |State(hub): State<Shared>| {
+                let released = hub.lock().unwrap().windows_released.clone();
+                released.map(|one| one.to_string()).ok_or(StatusCode::NOT_FOUND)
+            }),
         )
         .route(
             &format!("{repo}/actions/workflows/release.yml/runs"),
@@ -307,7 +330,10 @@ async fn hub() -> (String, Shared) {
             "/list",
             get(async |State(hub): State<Shared>| {
                 let out = hub.lock().unwrap().out;
-                format!("<pubDate>Wed, 30 Dec 2026 22:06:39 +0200</pubDate><sparkle:version>{out}</sparkle:version><sparkle:shortVersionString>1.2.2</sparkle:shortVersionString>")
+                if out == 0 {
+                    return Err(StatusCode::NOT_FOUND);
+                }
+                Ok(format!("<pubDate>Wed, 30 Dec 2026 22:06:39 +0200</pubDate><sparkle:version>{out}</sparkle:version><sparkle:shortVersionString>1.2.2</sparkle:shortVersionString>"))
             }),
         )
         .with_state(hub.clone());
@@ -638,4 +664,62 @@ async fn windows_has_its_own_files_and_its_own_line() {
     for path in ["/api/release/ask", "/api/release/hold"] {
         assert_eq!(sam.post(path, wish.clone()).await.0, 404);
     }
+}
+
+#[tokio::test]
+async fn the_first_windows_version_needs_no_list_from_before() {
+    let (_site, hub, mut sam, _, _) = ready_with(true).await;
+    hub.lock().unwrap().windows = None;
+    let wish = json!({ "for": "windows", "id": format!("{:032x}", 3) });
+    let now = async |sam: &mut Browser| {
+        // Asking looks anew.
+        let (status, _) = sam.post("/api/release/ask", wish.clone()).await;
+        (status, sam.get("/api/release").await.1)
+    };
+    let (status, all) = now(&mut sam).await;
+    let first = &all["windows"];
+    assert_eq!((status, &first["state"]), (200, &json!("ready")));
+    assert_eq!(first["everybody"], Value::Null);
+
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut out = json!({ "id": format!("{:032x}", 3), "version": "1.2.3", "build": 3, "at": at, "isBack": false });
+    {
+        let mut hub = hub.lock().unwrap();
+        hub.windows = Some(windows_list(3));
+        hub.windows_released = Some(json!({ "out": out }));
+    }
+    let (_, all) = now(&mut sam).await;
+    let one = &all["windows"];
+    assert_eq!(
+        (&one["state"], &one["canHold"]),
+        (&json!("out"), &json!(true))
+    );
+    assert_eq!(
+        one["everybody"],
+        json!({ "name": "1.27.101", "build": 3, "made": "2027-01-05T10:00:00Z" })
+    );
+
+    // Taken back, there is none again.
+    out["isBack"] = json!(true);
+    {
+        let mut hub = hub.lock().unwrap();
+        hub.windows = None;
+        hub.windows_released = Some(json!({ "out": out }));
+    }
+    let (_, all) = now(&mut sam).await;
+    assert_eq!(all["windows"]["state"], "back");
+
+    // What isn't our list says nothing, and never that there is none. The Mac always has a list.
+    hub.lock().unwrap().windows = Some("<html>".into());
+    let (status, all) = now(&mut sam).await;
+    assert_ne!(status, 200);
+    assert_eq!(all["windows"], json!({ "state": "unknown" }));
+    hub.lock().unwrap().out = 0;
+    let wish = json!({ "for": "mac", "id": format!("{:032x}", 8) });
+    assert_ne!(sam.post("/api/release/ask", wish).await.0, 200);
+    let (_, all) = sam.get("/api/release").await;
+    assert_eq!(all["mac"], json!({ "state": "unknown" }));
 }
