@@ -41,6 +41,7 @@ is 'the highest build is the last release, not the last name' "$("$run" changed 
 is 'the version is in both files' "$(grep -h MARKETING apps/*/project.yml | sort -u)" '    MARKETING_VERSION: "1.27.0106"'
 is 'a zero in front is no other kind of number, and the next day is higher' "$(number)" 'version=1.27.0106 build=7 '
 no 'a day with three digits' "$run" stamp 1.27.106
+"$run" stamp 1.27.0108; is 'the eighth is a number too' "$(number)" 'version=1.27.0108 build=7 '; "$run" stamp 1.27.0106
 no 'something else than a version' "$run" stamp '1.27.0106"; x'
 no 'no version' "$run" stamp
 
