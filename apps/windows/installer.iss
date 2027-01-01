@@ -173,7 +173,8 @@ begin
   PostMessage(Window, RegisterWindowMessage('Tiptop-Setup'), 1, Round(Part * 1000.0 / All));
   if not IsStopping and CheckForMutexes('Tiptop-Setup-stop-' + IntToStr(Window)) then begin
     IsStopping := True;
-    WizardForm.CancelButton.OnClick(WizardForm.CancelButton);
+    Log('Our window calls it off');
+    WizardForm.Close;
   end;
 end;
 

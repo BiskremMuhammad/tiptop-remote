@@ -84,6 +84,17 @@ Dress light
 
 '== Cancelled before and in the middle'
 $one = "$env:RUNNER_TEMP\setup-1.0.0\Tiptop-Setup.exe"
+# First what the installer does when our window calls.
+$log = "$env:RUNNER_TEMP\cancelled.txt"
+$setup = Start-Process $one "/VERYSILENT /SUPPRESSMSGBOXES /AFTER=window /WINDOW=1234567 /LOG=`"$log`"" -PassThru
+for ($i = 0; $i -lt 600 -and @(Get-ChildItem $folder -ErrorAction SilentlyContinue).Count -lt 20; $i++) { Start-Sleep -Milliseconds 20 }
+$began = Get-Date
+$stop = [Threading.Mutex]::new($false, 'Tiptop-Setup-stop-1234567')
+if (-not $setup.WaitForExit(60000)) { $setup.Kill() }
+$stop.Dispose()
+"It ended with $($setup.ExitCode), $([int]((Get-Date) - $began).TotalMilliseconds) ms after that"
+if ($setup.ExitCode -eq 0 -or (Test-Path $folder)) { Get-Content $log | Select-Object -Last 60 }
+Must ($setup.ExitCode -ne 0 -and -not (Test-Path $folder)) 'it hears that, and leaves nothing'
 $began = Get-Date
 Start-Process $one
 Until 'Install'
@@ -95,8 +106,9 @@ Start-Process $one
 Until 'Install'
 Press 'Install'
 for ($i = 0; $i -lt 600 -and @(Get-ChildItem $folder -ErrorAction SilentlyContinue).Count -lt 20; $i++) { Start-Sleep -Milliseconds 20 }
-"There are $(@(Get-ChildItem $folder -Recurse).Count) files when it is cancelled"
+$began = Get-Date
 Press 'Cancel'
+"Pressed after $([int]((Get-Date) - $began).TotalMilliseconds) ms"
 Until 'Install'
 Must (-not (Test-Path $folder) -and -not (Said)) 'cancelled half way, and nothing is left'
 
