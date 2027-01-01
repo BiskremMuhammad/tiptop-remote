@@ -134,20 +134,25 @@ end;
 // Windows can't move or delete a program that runs, and Tiptop stays near the clock. Only the one in this folder: the Store's has the same name.
 function Close(Path: String): Boolean;
 var
-  Service, All, One: Variant;
-  I: Integer;
+  Windows, Service, All, One: Variant;
+  I, Count: Integer;
+  From: String;
 begin
   Result := False;
   try
-    Service := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('.', 'root\cimv2');
+    Windows := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Windows.ConnectServer('.', 'root\cimv2');
     All := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = ''{#Exe}''');
-    for I := 0 to All.Count - 1 do begin
+    Count := All.Count;
+    for I := 0 to Count - 1 do begin
       One := All.ItemIndex(I);
-      if not VarIsNull(One.ExecutablePath) then
-        if CompareText(One.ExecutablePath, Path) = 0 then begin
+      if not VarIsNull(One.ExecutablePath) then begin
+        From := One.ExecutablePath;
+        if CompareText(From, Path) = 0 then begin
           One.Terminate();
           Result := True;
         end;
+      end;
     end;
   except
     Log('Could not look for the open app: ' + GetExceptionMessage);
