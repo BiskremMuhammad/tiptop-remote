@@ -686,6 +686,7 @@ async fn the_first_windows_version_needs_no_list_from_before() {
     let first = &all["windows"];
     assert_eq!((status, &first["state"]), (200, &json!("ready")));
     assert_eq!(first["everybody"], Value::Null);
+    assert_eq!(first["wasOut"], false);
 
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -717,6 +718,7 @@ async fn the_first_windows_version_needs_no_list_from_before() {
     }
     let (_, all) = now(&mut sam).await;
     assert_eq!(all["windows"]["state"], "back");
+    assert_eq!(all["windows"]["wasOut"], true);
 
     // What isn't our list says nothing, and never that there is none. The Mac always has a list.
     hub.lock().unwrap().windows = Some("<html>".into());

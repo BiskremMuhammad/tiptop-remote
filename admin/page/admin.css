@@ -277,12 +277,12 @@ code{font:500 15px/1.6 ui-monospace,Menlo,monospace;user-select:all;overflow-wra
 .act .said{font-size:13px;min-height:18px;margin-top:12px;color:var(--soft)}.act .said.bad{color:var(--accent)}
 /* Hold: there, but quiet */
 .act .quietly{color:var(--soft)}
-.act .soft{margin-top:4px}
+.act .soft{margin-top:4px}.act .rarely{margin-top:16px;font-size:13px}.act .opened{margin-top:8px}
 .spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--soft);animation:turn 1s linear infinite;flex:none}@keyframes turn{to{transform:rotate(1turn)}}
 /* The version goes over to everybody */
 .arrives strong{animation:arrive .6s cubic-bezier(.3,.9,.3,1)}@keyframes arrive{from{transform:translateX(-120px);opacity:0}}[dir=rtl] .arrives strong{animation-name:come}
 .held .i{opacity:.35}
 @media(prefers-reduced-motion:reduce){.arrives strong{animation:come .2s!important}.spin{animation-duration:4s!important}}
-@media(max-width:760px){.act{min-height:148px}.act .link{min-height:44px;margin-top:4px}.act .state{font-size:22px}}
+@media(max-width:760px){.act{min-height:148px}.act .link{min-height:44px;margin-top:4px}.act .opened{margin-top:0}.act .state{font-size:22px}}
 .ask .whole{display:block;width:100%;padding:12px;border-radius:10px;background:var(--fill);font-size:13px;text-align:start}
 .aloud{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

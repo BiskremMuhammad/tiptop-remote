@@ -23,13 +23,47 @@ const isMoving = () => shown === 'releases' && Object.values(releases).some(one 
 const isOld = id => id === 'mac' && releases.mac?.version && board?.testers?.build > releases.mac.version.build
 const standing = id => isOld(id) && !releases[id].canHold && ['out', 'held', 'back', 'going'].includes(releases[id].state) ? 'nothing' : releases[id]?.state
 
+/* Two rare things are only done in the signer's own window on the owner's Mac: lifting a Stop, and the yes to a build that changes how releases are made. */
+const SIGNER = 'http://localhost:47201/?window'
+// An iPad calls itself a Mac, but has fingers.
+const isMac = /^Mac/.test(navigator.platform) && !navigator.maxTouchPoints
+const STOPPED = 'No new version goes out. Only the Mac can allow it again.'
+/** Only after a press by a person. It tells that window nothing, and the window decides everything itself. Whether it came up, this page can't see. */
+function onThisMac() {
+  if (!isMac) return []
+  const one = el('button', { type: 'button', class: 'link quietly' }, 'Open on this Mac')
+  one.onclick = () => {
+    window.open(SIGNER, '_blank', 'popup,noopener,noreferrer,width=420,height=600')
+    if (!one.nextSibling) one.after(el('p', { class: 'said opened' }, 'Nothing opened? It only works on the Mac that signs.'))
+    sayAloud()
+  }
+  return [one]
+}
+/** The build that waits for that yes: the signer asked about it, and nobody has one as new. None when we don't know. */
+function waitsOnMac() {
+  const { signer, testers, everybody } = board || {}, asked = signer?.asked
+  return asked && testers && everybody && asked.build > Math.max(testers.build, everybody.build) && signerIs() === 'awake' ? asked : undefined
+}
+
 function release(me, id, now) {
+  const all = releaseNow(me, id, now), state = standing(id), asked = id === 'mac' && waitsOnMac()
+  if (me.role !== 'super' || ['going', 'holding', 'takingBack', 'busy'].includes(state)) return all
+  const isStopped = state === 'out' && signerIs() === 'stopped'
+  // With something to press there, these are one line below it. Otherwise they are what there is to say.
+  const states = (words, note) => [el('p', { class: 'state' }, words), el('p', { class: 'soft' }, note), ...onThisMac()]
+  const isAlone = ['nothing', 'held', 'back'].includes(state) || state === 'out' && !releases[id].canHold
+  if (isAlone && isStopped) return states('Stopped', STOPPED)
+  if (isAlone && asked) return states('Needs the Mac', `${asked.name} changes how releases are made.`)
+  const words = isStopped ? 'New versions are stopped. Only the Mac can allow them again.' : asked && `${asked.name} needs a yes on the Mac.`
+  return words ? [...all, el('p', { class: 'soft rarely' }, words), ...onThisMac()] : all
+}
+function releaseNow(me, id, now) {
   const says = words => [el('p', { class: 'soft' }, words)]
   const stands = (words, note, spins) => [el('p', { class: 'state' }, spins && el('span', { class: 'spin', 'aria-hidden': true }), words), el('p', { class: 'soft' }, note)]
   const quietly = (words, work) => { const one = el('button', { type: 'button', class: 'link quietly' }, words); one.onclick = work; return one }
   const { store, updates } = PLATFORMS[id], it = releases[id]
   if (store) return says(now.testers ? `Releasing from here doesn’t work yet. It goes out by hand, at ${store}.` : 'Nothing to release yet.')
-  if (it?.state === 'off') return id === 'mac' ? releaseOnMac(me, now) : says('Releasing from here doesn’t work yet.')
+  if (it?.state === 'off') return says('Releasing from here doesn’t work yet.')
   if (!it || it.state === 'unknown' || id === 'mac' && (!now.testers || !now.all)) return says('We can’t see the versions right now.')
   const state = standing(id), { version, canHold, holdFailed, hasMail } = it, isSuper = me.role === 'super'
   const mail = hasMail ? ' GitHub’s mail says why.' : ''
@@ -40,7 +74,7 @@ function release(me, id, now) {
   if (state === 'going') return stands('Going out', 'It takes a few minutes. You can close this page.', true)
   if (state === 'holding' || state === 'takingBack') return stands(state === 'holding' ? 'Holding' : 'Taking it back', 'It takes a few minutes. You can close this page.', true)
   if (state === 'busy') return stands('Working', 'It takes a few minutes. You can close this page.', true)
-  if (state === 'stopped' || signerIs() === 'stopped' && state !== 'out') return stands('Stopped', 'No new version goes out. Allow it again on your Mac.')
+  if (state === 'stopped' || signerIs() === 'stopped' && state !== 'out') return [...stands('Stopped', isSuper ? STOPPED : 'No new version goes out.'), ...(isSuper ? onThisMac() : [])]
   if (state === 'out') return [...stands('Out for everybody', updates), said && line(said), canHold && isSuper && quietly('Take back…', () => askBack(id, version))].filter(Boolean)
   if (state === 'held') return stands('Held', 'Testers keep it. The next version can go out.')
   if (state === 'back') return stands('Taken back', 'Whoever has it keeps it. The next version can go out.')
@@ -125,33 +159,4 @@ function lineCard({ key }) {
     copy.textContent = 'Copied'
   })
   asking(el('h2', {}, 'Copy this to your Mac'), el('p', {}, 'Paste it in Terminal, where the setup waits.'), el('code', { class: 'whole' }, line), el('div', { class: 'end' }, said(), copy, closer('Done')))
-}
-
-/* Until the setup ran: the signer's own window on the owner's Mac. Goes with the next change after it. */
-
-/** Everything that counts happens there: it says what goes out, asks for the finger and decides. This page tells it nothing. */
-const SIGNER = 'http://localhost:47201/?window'
-// An iPad calls itself a Mac, but has fingers.
-const isMac = /^Mac/.test(navigator.platform) && !navigator.maxTouchPoints
-
-function releaseOnMac(me, now) {
-  const says = words => [el('p', { class: 'soft' }, words)]
-  if (!now.testers || !now.all) return says('We can’t see the versions right now.')
-  if (!now.canRelease) return says(now.hasNewest || !board.new[0] ? 'Everybody has what the testers have.' : plain(board.new[0].version) + ' isn’t with the testers yet.')
-  if (me.role !== 'super') return says('Only super admins release.')
-  const one = el('button', { type: 'button', class: 'main' }, 'Release…')
-  one.onclick = () => askRelease(now)
-  return [one]
-}
-/** Only after a press by a person. */
-function signerWindow() {
-  window.open(SIGNER, '_blank', 'popup,noopener,noreferrer,width=420,height=600')
-  openCard(el('div', { class: 'ask' }, el('h2', {}, 'Go on in the small window'), el('p', {}, 'Nothing opened? Release from your Mac.'), el('div', { class: 'end' }, closer('Done', 'main'))))
-}
-function askRelease(now) {
-  if (!isMac) return openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, 'Release on your Mac'), el('p', {}, 'Open this page there. It asks for Touch ID.'), el('div', { class: 'end' }, closer('Done', 'main'))))
-  const start = el('button', { type: 'button', class: 'main' }, 'Continue')
-  start.onclick = signerWindow
-  openCard(el('div', { class: 'ask' }, device('mac', 120), el('h2', {}, `Release ${now.testers} to everybody?`), el('p', {}, 'Until releasing is set up here, a small window on your Mac asks for Touch ID.'),
-    el('div', { class: 'end' }, start, closer('Not now'))))
 }

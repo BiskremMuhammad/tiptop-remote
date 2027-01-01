@@ -1,5 +1,5 @@
-// Presses "Release to everybody" and sees what the page then says and sends. Until the setup ran: presses "Release…" and the Mac's row on Home, on the real page in Chromium and WebKit, and sees the signer's window come up.
-// node tests/press.mjs <folder with playwright-core> [folder of the page]. The signer here is a pretend one: nothing reaches the real one.
+// Presses "Release to everybody" and sees what the page then says and sends, on the real page in Chromium and WebKit.
+// node tests/press.mjs <folder with playwright-core> [folder of the page]. Nothing here reaches a real server.
 // CHROMIUM and WEBKIT name another browser than the one that belongs to this Playwright.
 import { createRequire } from 'node:module'
 import { existsSync, readFileSync } from 'node:fs'
@@ -7,7 +7,6 @@ import { extname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 const { chromium, webkit } = createRequire(pathToFileURL(resolve(process.argv[2] || '.') + '/'))('playwright-core')
 const here = new URL('..', import.meta.url).pathname, page = resolve(process.argv[3] || here + 'page') + '/'
-const SIGNER = 'http://localhost:47201/?window'
 // The page's real rules, with the line break of the source taken out.
 const policy = /const POLICY: &str = "([^"]*)"/.exec(readFileSync(here + 'src/lib.rs', 'utf8'))[1].replace(/\\\n\s*/g, '')
 const kinds = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png' }
@@ -20,16 +19,16 @@ function must(is, what) {
   if (!is) throw new Error('Not so: ' + what)
   console.log('  ' + what)
 }
-async function look(browser, { platform = 'MacIntel', role = 'super', testers, hub = { state: 'off' }, more = {} }, path) {
+async function look(browser, { platform = 'MacIntel', role = 'super', testers, hub = { state: 'off' }, more = {}, seen = {} }, path) {
   const context = await browser.newContext(), errors = [], asked = []
   await context.addInitScript(name => Object.defineProperty(navigator, 'platform', { get: () => name }), platform)
   await context.route('**/*', route => {
     const url = new URL(route.request().url())
-    if (url.port === '47201') {
+    if (url.hostname !== 'admin.example.com') {
       const { referer, origin, cookie } = route.request().headers()
       // WebKit sends the field without anything in it.
       asked.push([url.href, referer || '', origin || '', cookie || ''])
-      return route.fulfill({ contentType: 'text/html', body: 'pretend signer' })
+      return url.port === '47201' ? route.fulfill({ contentType: 'text/html', body: 'pretend signer' }) : route.abort()
     }
     if (url.pathname === '/api/me') return route.fulfill({ json: { ...me, role, ...more } })
     if (url.pathname.startsWith('/api/release')) {
@@ -39,7 +38,7 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
       if (body) hub.state = !url.pathname.endsWith('hold') ? 'going' : hub.state === 'out' ? 'takingBack' : 'holding'
       return route.fulfill({ json: { mac: hub.state === 'off' ? hub : { canHold: ['ready', 'out'].includes(hub.state), everybody: ['out', 'takingBack'].includes(hub.state) ? fresh : old, ...hub, got: undefined }, windows: hub.windows || { state: 'off' } } })
     }
-    if (url.pathname === '/api/board') return route.fulfill({ json: { ...board, testers } })
+    if (url.pathname === '/api/board') return route.fulfill({ json: { ...board, testers, ...seen } })
     const file = page + (url.pathname.slice(1) || 'index.html')
     if (!existsSync(file)) return route.fulfill({ status: 404 })
     return route.fulfill({ body: readFileSync(file), headers: { 'content-type': kinds[extname(file)], 'content-security-policy': policy, 'cross-origin-opener-policy': 'same-origin' } })
@@ -51,19 +50,6 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
   await tab.locator('#fresh:not(:empty)').waitFor()
   return { context, tab, errors, asked }
 }
-async function opens({ context, tab, errors, asked }, what, press) {
-  const coming = context.waitForEvent('page', { timeout: 8000 }).catch(() => null)
-  await press()
-  const popup = await coming
-  await popup?.waitForLoadState()
-  must(popup?.url() === SIGNER, `${what} opens the signer's window`)
-  must(await popup.evaluate(() => opener === null && document.body.innerText === 'pretend signer'), 'it can’t reach back to the page')
-  must(JSON.stringify(asked) === JSON.stringify([[SIGNER, '', '', '']]), 'nothing goes along')
-  must(await tab.getByText('Go on in the small window').isVisible(), 'the page says where it goes on')
-  must(!errors.length, 'no errors ' + errors)
-  await context.close()
-}
-
 /** A passkey in the page itself: $no is the person who presses Cancel. */
 const finger = tab => tab.evaluate(() => {
   const some = text => new TextEncoder().encode(text).buffer
@@ -139,7 +125,7 @@ async function oneClick(browser) {
   await windows.context.close()
   const first = { ...pc, everybody: null }
   for (const [windows, all, words, buttons, what] of [[first, 'None yet', 'Hold…', 1, 'the first version for Windows has the button, and nobody has one yet'], [{ ...first, state: 'nothing', version: null, canHold: false }, 'None yet', 'Nothing to release yet.', 0, 'no version for Windows yet'],
-    [{ ...first, state: 'back', canHold: false }, 'None yet', 'Taken back', 0, 'the first one taken back'], [{ state: 'unknown' }, 'Not known here yet', 'We can’t see the versions right now.', 0, 'when nobody knows, it doesn’t say none']]) {
+    [{ ...first, state: 'back', canHold: false, wasOut: true }, /^None$/, 'Taken back', 0, 'the first one taken back'], [{ state: 'unknown' }, 'Not known here yet', 'We can’t see the versions right now.', 0, 'when nobody knows, it doesn’t say none']]) {
     const one = await look(browser, { testers: fresh, hub: { state: 'ready', version, windows }, more }, 'releases/windows')
     must(await one.tab.locator('.act').getByText(words).first().isVisible() && await one.tab.locator('.versus').getByText(all).count() > 0 && await one.tab.getByRole('button', { name: 'Release to everybody' }).count() === buttons && !one.errors.length, what)
     await one.context.close()
@@ -168,20 +154,58 @@ for (const kind of [chromium, webkit]) {
   const browser = await kind.launch({ executablePath: process.env[kind.name().toUpperCase()] })
   try {
     await oneClick(browser)
-    const release = await look(browser, { testers: fresh }, 'releases/mac')
-    await release.tab.getByRole('button', { name: 'Release…' }).click()
-    must(!release.asked.length, 'the first press only asks')
-    await opens(release, 'Release', () => release.tab.getByRole('button', { name: 'Continue' }).click())
+    // Until the setup ran there is nothing to press, and never another window.
+    const off = await look(browser, { testers: fresh }, 'releases/mac')
+    must(await off.tab.getByText('Releasing from here doesn’t work yet.').isVisible() && !await off.tab.locator('.act button').count(), 'without its settings the Mac has no button')
+    await off.context.close()
     const home = await look(browser, { testers: old }, 'home')
-    await opens(home, 'the Mac’s row on Home', () => home.tab.getByRole('button', { name: 'Mac testers don’t have 1.2.4' }).click())
+    await home.tab.getByRole('link', { name: 'Mac testers don’t have 1.2.4' }).click()
+    must(home.tab.url().endsWith('#/releases/mac') && home.context.pages().length === 1 && !home.asked.length, 'the Mac’s row on Home leads to Releases')
+    await home.context.close()
 
-    const phone = await look(browser, { testers: fresh, platform: 'iPhone' }, 'releases/mac')
-    await phone.tab.getByRole('button', { name: 'Release…' }).click()
-    must(await phone.tab.getByText('Release on your Mac').isVisible() && !await phone.tab.getByText('Continue').count() && !phone.asked.length, 'a phone only says where to go')
-    await phone.context.close()
-    const admin = await look(browser, { testers: fresh, role: 'admin' }, 'releases/mac')
-    must(await admin.tab.getByText('Only super admins release.').isVisible() && !await admin.tab.getByRole('button', { name: 'Release…' }).count(), 'an admin has no button')
-    await admin.context.close()
+    const pc = { state: 'ready', version: { id: 'w1', name: '1.2.3', build: 1 }, everybody: null, canHold: true }
+    // Two rare things need the signer's own window on the Mac. Otherwise nothing leads there.
+    const awake = { time: new Date().toISOString(), stopped: false }, asked = { name: '1.2.5', build: 3 }, ready = { state: 'ready', version, canHold: true }
+    const why = { stop: 'No new version goes out. Only the Mac can allow it again.', below: 'New versions are stopped. Only the Mac can allow them again.', yes: '1.2.5 needs a yes on the Mac.', only: '1.2.5 changes how releases are made.' }
+    for (const [about, path, words, link, what] of [
+      [{ hub: ready, seen: { signer: { ...awake, asked } } }, 'mac', why.yes, 1, 'a build that needs a yes on the Mac says so below the button'],
+      [{ hub: { state: 'nothing' }, seen: { signer: { ...awake, asked } } }, 'mac', why.only, 1, 'when nothing else waits it says more'],
+      [{ hub: ready, seen: { signer: { ...awake, asked: { name: '1.2.4', build: 2 } } } }, 'mac', '', 0, 'an old question is over'],
+      [{ hub: ready, seen: { signer: { ...awake, asked }, everybody: null } }, 'mac', '', 0, 'when a list is missing it says nothing'],
+      [{ hub: { state: 'going', version }, seen: { signer: { ...awake, asked } } }, 'mac', '', 0, 'nor while a version goes out'],
+      [{ hub: { state: 'stopped' } }, 'mac', why.stop, 1, 'a Stop says where it is lifted'],
+      [{ hub: { state: 'out', version, canHold: false }, seen: { signer: { ...awake, stopped: true } } }, 'mac', why.stop, 1, 'also when the newest is out'],
+      [{ hub: { state: 'out', version, canHold: true }, seen: { signer: { ...awake, stopped: true } } }, 'mac', why.below, 1, 'and below Take back when that is there'],
+      [{ hub: { state: 'out', version, canHold: false }, seen: { signer: { ...awake, asked } } }, 'mac', why.only, 1, 'what is out makes room for a build that needs a yes'],
+      [{ hub: { state: 'stopped' }, platform: 'iPhone' }, 'mac', why.stop, 0, 'a phone has the words and no link'],
+      [{ hub: { state: 'stopped' }, role: 'admin' }, 'mac', '', 0, 'an admin has neither'],
+      [{ hub: { ...ready, windows: pc }, seen: { signer: { ...awake, asked } } }, 'windows', '', 0, 'Windows doesn’t speak of the Mac’s build'],
+    ]) {
+      const one = await look(browser, { testers: fresh, more, ...about }, 'releases/' + path)
+      const text = await one.tab.locator('.act').innerText(), to = one.tab.getByRole('button', { name: 'Open on this Mac' })
+      must((words ? text.includes(words) : !/Mac/.test(text)) && await to.count() === link && !one.asked.length && !one.errors.length, what)
+      if (link) {
+        const coming = one.context.waitForEvent('page')
+        await to.click()
+        const popup = await coming
+        await popup.waitForLoadState()
+        must(JSON.stringify(one.asked) === JSON.stringify([['http://localhost:47201/?window', '', '', '']]) && await popup.evaluate(() => opener === null), 'the link opens exactly that window, and nothing goes along')
+        must(await one.tab.locator('.act').getByText('Nothing opened? It only works on the Mac that signs.').count() === 1, 'and says what to do when none came')
+      }
+      await one.context.close()
+    }
+
+    // The notes belong to the version on that tab.
+    const news = ['1.2.5', '1.2.4 (2)', '1.2.4', '1.2.3'].map(version => ({ version, groups: [{ name: 'New', points: ['In ' + version] }] }))
+    const all = await look(browser, { testers: fresh, hub: { state: 'ready', version, windows: pc }, more, seen: { new: news, stores: { iphone: { version: '1.2.4 (2)', build: 9 }, android: null, runs: [] } } }, 'releases/windows')
+    const shows = async words => must((await all.tab.locator('.news li').allInnerTexts()).join() === words, `the notes ${words ? 'of its own version' : 'stay out when nobody knows which ones'}`)
+    await shows('In 1.2.3')
+    for (const [name, words] of [['iPhone and iPad', 'In 1.2.4 (2)'], ['Android', ''], ['Mac', '']]) {
+      await all.tab.getByRole('button', { name, exact: true }).click()
+      await shows(words)
+    }
+    must(!all.errors.length, 'no errors ' + all.errors)
+    await all.context.close()
   } finally {
     await browser.close()
   }
