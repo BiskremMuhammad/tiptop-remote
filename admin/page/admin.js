@@ -195,7 +195,7 @@ const plain = name => name.split(' ')[0]
 
 /** What we know of one platform. Only what somebody told us: what nobody told us says so. */
 function known(id) {
-  const { new: news, testers, stores } = board, everybody = outNow(board.everybody)
+  const { new: news, testers, stores } = board, everybody = releasing?.everybody || board.everybody
   const newest = news[0]?.version
   if (id === 'mac') {
     // The list for testers stays behind when everybody has something newer, and then they take that.
@@ -245,15 +245,15 @@ function result(runs) {
 
 /** The middle of Releases: the devices, and which version is where. */
 function stage(at, now, choose) {
-  const side = (name, version, none, note) => el('div', {}, el('h3', {}, name), el('strong', { class: version ? '' : 'none' }, version || none), el('small', {}, note))
+  const side = (name, version, none, note, kind = '') => el('div', { class: kind }, el('h3', {}, name), el('strong', { class: !version ? 'none' : kind && 'soft' }, version || none), el('small', {}, note))
   // The devices are for the pointer only: the keyboard and a screen reader have the row above.
   return [el('div', { class: 'stage', 'aria-hidden': true }, ...IDS.map((one, i) => {
     const each = el('button', { type: 'button', tabIndex: -1 }, device(one, Math.round(PLATFORMS[one].height * 1.24)))
     each.dataset.at = (i - at + 4) % 4
     each.onclick = () => choose(one)
     return each
-  })), el('div', { class: 'versus num' }, side('Testers', now.testers, now.testersNone || 'No answer', now.testersNote), icon('arrow'),
-    side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote))]
+  })), el('div', { class: 'versus num' + (now.crosses === 'held' ? ' held' : '') }, side('Testers', now.testers, now.testersNone || 'No answer', now.testersNote), icon('arrow'),
+    side('Everybody', now.all, IDS[at] === 'mac' ? 'No answer' : 'Not known here yet', now.allNote, now.crosses === 'arrives' ? 'arrives' : ''))]
 }
 
 const PAGES = { home: 'Home', releases: 'Releases', testers: 'Testers', insights: 'Insights', team: 'Team', server: 'Server', you: 'Your sign-in' }
@@ -306,7 +306,7 @@ const DRAW = {
       each.onclick = () => choose(one)
       return each
     }))
-    return [el('div', { class: 'hero' }, el('h1', { tabIndex: -1, class: 'mid' }, 'Releases'), choice, ...stage(at, now, choose),
+    return [el('div', { class: 'hero' }, el('h1', { tabIndex: -1, class: 'mid' }, 'Releases'), choice, ...stage(at, IDS[at] === 'mac' ? crossing(now) : now, choose),
       el('div', { class: 'act' }, ...release(me, IDS[at], now))),
     news && el('section', { class: 'group news' }, el('h2', {}, 'What’s new in ' + plain(news.version)),
       el('div', { class: 'cols' }, ...news.groups.map(group => el('div', {}, el('h3', {}, group.name), el('ul', {}, ...group.points.map(point => el('li', {}, point))))))) ]
@@ -388,7 +388,7 @@ const day = time => new Date(time).toLocaleDateString('en-GB', { day: 'numeric',
 function happened({ what, about }, who) {
   const [role, email] = [ROLES[about.split(' ')[0]], about.split(' ')[1]]
   return who + ' ' + ({ invited: `invited ${email} as ${role}`, invitationTakenBack: `took back the invitation for ${email}`, joined: 'joined', roleGiven: `made ${email} ${role === 'Admin' ? 'an' : 'a'} ${role}`,
-    memberRemoved: `removed ${email}`, released: `released ${about} to everybody`, releaseKeyAdded: 'made a release passkey', releaseKeyRemoved: 'removed the release passkey', firstSignIn: 'signed in for the first time', testerAdded: 'added a tester', testerChanged: 'changed what a tester tests', testerRemoved: 'removed a tester', testerAtStore: `noted a tester as done at ${{ iphone: 'Apple', android: 'Google' }[about]}`, secondStepForgotten: 'got a new start with the second step' }[what] || what)
+    memberRemoved: `removed ${email}`, released: `pressed “Release” for ${about}`, releaseHeld: `held ${about} back`, releaseKeyAdded: 'made a release passkey', releaseKeyRemoved: 'removed the release passkey', firstSignIn: 'signed in for the first time', testerAdded: 'added a tester', testerChanged: 'changed what a tester tests', testerRemoved: 'removed a tester', testerAtStore: `noted a tester as done at ${{ iphone: 'Apple', android: 'Google' }[about]}`, secondStepForgotten: 'got a new start with the second step' }[what] || what)
 }
 
 /** A button in a card. What goes wrong stands there too, so nothing that was typed is lost. */
@@ -541,10 +541,13 @@ function draw() {
     parts[0].querySelectorAll('.choice button').forEach((one, i) => main.querySelectorAll('.choice button')[i].setAttribute('aria-pressed', one.getAttribute('aria-pressed')))
     for (const name of ['.versus', '.act']) main.querySelector(name).replaceWith(parts[0].querySelector(name))
     main.querySelector('.news')?.remove()
-    if (parts[1]) main.firstChild.after(parts[1])
+    // Not after the first one: that may be a line about what went wrong.
+    if (parts[1]) main.querySelector('.act').closest('.hero').after(parts[1])
+    sayAloud()
     return void (fresh.textContent = line)
   }
   main.replaceChildren(...(wrong ? [said()] : []), ...parts, el('p', { class: 'fresh soft small', id: 'fresh' }, line))
+  sayAloud()
 }
 
 let next
@@ -565,7 +568,7 @@ async function look() {
     draw()
   }
   clearTimeout(next)
-  next = setTimeout(look, (shown === 'insights' ? numbers?.github.at : board?.at) ? (isGoing() ? 5000 : 30000) : 2000)
+  next = setTimeout(look, (shown === 'insights' ? numbers?.github.at : board?.at) ? (isMoving() ? 5000 : 30000) : 2000)
 }
 // Also at the front door, where somebody may paste the link from an invitation.
 addEventListener('hashchange', () => { if (shown || main.querySelector('.logo')) show().then(() => scrollTo(0, 0)) })

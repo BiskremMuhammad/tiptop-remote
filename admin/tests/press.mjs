@@ -36,8 +36,8 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
       const body = route.request().postDataJSON()
       if (body) (hub.got ??= []).push([url.pathname, body])
       if (url.pathname === '/api/release/ask') return hub.no ? route.fulfill({ status: 409, json: { error: hub.no } }) : route.fulfill({ json: { publicKey: { challenge: 'eHk', rpId: 'admin.example.com', allowCredentials: [{ type: 'public-key', id: 'AQID' }], userVerification: 'required' } } })
-      if (body) hub.state = 'going'
-      return route.fulfill({ json: { state: hub.state, version: hub.version } })
+      if (body) hub.state = !url.pathname.endsWith('hold') ? 'going' : hub.state === 'out' ? 'takingBack' : 'holding'
+      return route.fulfill({ json: { canHold: ['ready', 'out'].includes(hub.state), everybody: ['out', 'takingBack'].includes(hub.state) ? fresh : old, ...hub } })
     }
     if (url.pathname === '/api/board') return route.fulfill({ json: { ...board, testers } })
     const file = page + (url.pathname.slice(1) || 'index.html')
@@ -80,29 +80,51 @@ async function oneClick(browser) {
   await finger(tab)
   await tab.evaluate(() => { window.no = true })
   await press.click()
-  await tab.getByText('Not released. It wasn’t confirmed.').waitFor()
+  await tab.getByText('Not released. It wasn’t confirmed.').first().waitFor()
   must(JSON.stringify(hub.got) === JSON.stringify([['/api/release/ask', { id: 'x1' }]]), 'without the finger nothing is sent')
   must(await press.evaluate(one => one === document.activeElement), 'the keyboard is at the button again')
   hub.no = 'another'
   await press.click()
-  await tab.getByText('Another version waits now').waitFor()
+  await tab.getByText('Another version waits now').first().waitFor()
+  hub.state = 'failed'
+  await tab.evaluate(() => look())
+  must(await tab.getByText('It didn’t go out.').first().isVisible() && !await tab.locator('#main').getByText('Another version waits now').count(), 'an old line goes when something else is so')
+  hub.state = 'ready'
+  await tab.evaluate(() => look())
   delete hub.no
   await tab.evaluate(() => { window.no = false })
   await press.click()
-  await tab.getByText('Going out').waitFor()
+  await tab.getByText('Going out').first().waitFor()
   must(JSON.stringify(await tab.evaluate(() => window.asked)) === JSON.stringify(['admin.example.com', 'required', 'xy', 1]), 'the passkey gets exactly the server’s question')
   must(hub.got.at(-1)[0] === '/api/release' && hub.got.at(-1)[1].response.signature === 'cw' && !await press.count(), 'one finger, and it goes out')
+  must(await tab.getByText('Before: 1.2.3').isVisible(), 'the number has moved over, and the one from before stands below it')
   hub.state = 'out'
-  await tab.getByText('Out for everybody').waitFor()
+  await tab.getByText('Out for everybody').first().waitFor()
+  must(await tab.locator('#aloud').textContent() === 'Out for everybody', 'a screen reader hears it')
   must(await tab.locator('.versus > div').last().getByText('1.2.4').isVisible(), 'everybody has the new one')
+  await tab.getByRole('button', { name: 'Take back…' }).click()
+  must(await tab.evaluate(() => document.activeElement.textContent) === 'Cancel' && hub.got.at(-1)[0] === '/api/release', 'Take back asks first, and the keyboard is on Cancel')
+  await tab.getByRole('button', { name: 'Take back', exact: true }).click()
+  await tab.getByText('Taking it back').first().waitFor()
+  must(JSON.stringify(hub.got.at(-1)) === JSON.stringify(['/api/release/hold', { id: 'x1' }]), 'it goes out as a hold')
+  hub.state = 'back'
+  await tab.getByText('Taken back').first().waitFor()
+  hub.state = 'ready'
+  await tab.reload()
+  await tab.getByRole('button', { name: 'Hold…' }).click()
+  await tab.getByRole('button', { name: 'Hold', exact: true }).click()
+  await tab.getByText('Holding').first().waitFor()
+  hub.state = 'held'
+  await tab.getByText('Testers keep it. The next version can go out.').first().waitFor()
+  must(!await tab.locator('.act button').count(), 'what is held has no way back')
   must(!it.asked.length && context.pages().length === 1, 'no window, nothing at localhost')
   must(!errors.length, 'no errors ' + errors)
   await context.close()
 
-  for (const [about, words, what] of [[{ hub: { state: 'failed', version }, more }, 'It didn’t go out. Nobody got 1.2.4.', 'a failure says so'], [{ hub: { state: 'ready', version }, more, role: 'admin' }, 'Only super admins release.', 'an admin has no button'],
-    [{ hub: { state: 'ready', version } }, 'You need a passkey for releasing first.', 'without the second passkey it says what is missing'], [{ hub: { state: 'nothing' }, more }, '1.2.4 isn’t ready to go out yet.', 'nothing waits, no button']]) {
+  for (const [about, words, what] of [[{ hub: { state: 'failed', version, canHold: true, hasMail: true }, more }, 'It didn’t go out. GitHub’s mail says why.', 'a failure says so'], [{ hub: { state: 'ready', version, canHold: true, holdFailed: true }, more, no: 1 }, 'It isn’t held.', 'a hold that failed says so'], [{ hub: { state: 'ready', version }, more, role: 'admin' }, 'Only super admins release.', 'an admin has no button'],
+    [{ hub: { state: 'ready', version } }, 'You need a passkey for releasing first.', 'without the second passkey it says what is missing'], [{ hub: { state: 'nothing' }, more }, 'What’s new in 1.2.4', 'nothing waits, no button']]) {
     const one = await look(browser, { testers: fresh, ...about }, 'releases/mac')
-    must(await one.tab.getByText(words).isVisible() && !await one.tab.getByRole('button', { name: /^Release/ }).count() && !one.errors.length, what)
+    must(await one.tab.getByText(words).first().isVisible() && await one.tab.getByRole('button', { name: /^Release/ }).count() === (about.no || 0) && !one.errors.length, what)
     await one.context.close()
   }
   const you = await look(browser, { testers: fresh }, 'releases/mac')

@@ -215,6 +215,7 @@ pub fn router(mut config: Config) -> Result<Router, String> {
         .route("/api/releasekey", post(release::add_key))
         .route("/api/release", get(release::now_at).post(release::release))
         .route("/api/release/ask", post(release::ask))
+        .route("/api/release/hold", post(release::hold))
         .route("/api/ask", post(second::ask))
         .route("/api/do", post(second::act));
     Ok(router

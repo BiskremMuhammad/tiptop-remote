@@ -215,10 +215,10 @@ impl Board {
         self.get(&self.places.list).await
     }
 
-    /// The build that everybody gets, asked anew.
-    pub async fn everybody(&self) -> Option<u32> {
+    /// What everybody gets, asked anew.
+    pub async fn everybody(&self) -> Option<Version> {
         let list = self.get(&self.places.everybody).await.ok()?;
-        Some(version(&list)?.build)
+        version(&list)
     }
 
     /// The answer, and the header that says where more of it is.

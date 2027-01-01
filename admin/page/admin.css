@@ -273,9 +273,17 @@ code{font:500 15px/1.6 ui-monospace,Menlo,monospace;user-select:all;overflow-wra
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation-duration:.01s!important;transition-duration:.01s!important}}
 
 /* Releasing */
-.act{min-height:112px}
-.act .state{display:flex;align-items:center;gap:12px;font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.25}
-.act .said{min-height:18px;margin:4px 0 0;font-size:13px}.act .said.calm{color:var(--soft)}
-.spin{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--soft);animation:turn 1s linear infinite}@keyframes turn{to{transform:rotate(1turn)}}
+.act{min-height:128px;gap:0}
+.act .link{margin-top:8px}.act .state{font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.25;display:flex;align-items:center;gap:12px}
+.act .said{font-size:13px;min-height:18px;margin-top:12px;color:var(--soft)}.act .said.bad{color:var(--accent)}
+/* Hold: there, but quiet */
+.act .quietly{color:var(--soft)}
+.act .soft{margin-top:4px}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--soft);animation:turn 1s linear infinite;flex:none}@keyframes turn{to{transform:rotate(1turn)}}
+/* The version goes over to everybody */
+.arrives strong{animation:arrive .6s cubic-bezier(.3,.9,.3,1)}@keyframes arrive{from{transform:translateX(-120px);opacity:0}}[dir=rtl] .arrives strong{animation-name:come}
+.held .i{opacity:.35}
+@media(prefers-reduced-motion:reduce){.arrives strong{animation:come .2s!important}.spin{animation-duration:4s!important}}
+@media(max-width:760px){.act{min-height:148px}.act .link{min-height:44px;margin-top:4px}.act .state{font-size:22px}}
 .ask code{overflow-wrap:anywhere;user-select:all}
-@media(prefers-reduced-motion:reduce){.spin{animation-duration:4s}}
+.aloud{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

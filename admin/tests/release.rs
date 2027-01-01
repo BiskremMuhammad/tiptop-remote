@@ -174,6 +174,7 @@ fn open(locked: &str) -> Value {
 /// A pretend GitHub.
 struct Hub {
     held: Option<Value>,
+    released: Option<Value>,
     runs: Value,
     out: u32,
     started: Vec<Value>,
@@ -181,6 +182,8 @@ struct Hub {
     /// The login that counts. Another one gets a 401.
     good: String,
     refuses: bool,
+    /// It takes the word, and then says something that isn't an answer.
+    stutters: bool,
 }
 type Shared = Arc<Mutex<Hub>>;
 
@@ -195,12 +198,14 @@ fn is_in(hub: &Hub, headers: &HeaderMap) -> bool {
 async fn hub() -> (String, Shared) {
     let hub = Arc::new(Mutex::new(Hub {
         held: Some(held(8)),
+        released: None,
         runs: json!({ "workflow_runs": [] }),
         out: 7,
         started: vec![],
         logins: 0,
         good: String::new(),
         refuses: false,
+        stutters: false,
     }));
     let repo = "/repos/BiskremMuhammad/tiptop-updates";
     let app = Router::new()
@@ -239,6 +244,16 @@ async fn hub() -> (String, Shared) {
             }),
         )
         .route(
+            &format!("{repo}/contents/released.json"),
+            get(async |State(hub): State<Shared>| {
+                let hub = hub.lock().unwrap();
+                match &hub.released {
+                    Some(released) => (StatusCode::OK, released.to_string()),
+                    None => (StatusCode::NOT_FOUND, String::new()),
+                }
+            }),
+        )
+        .route(
             &format!("{repo}/actions/workflows/release.yml/runs"),
             get(async |State(hub): State<Shared>| hub.lock().unwrap().runs.to_string()),
         )
@@ -251,6 +266,9 @@ async fn hub() -> (String, Shared) {
                     return StatusCode::UNPROCESSABLE_ENTITY;
                 }
                 hub.started.push(serde_json::from_str(&body).unwrap());
+                if hub.stutters {
+                    return StatusCode::BAD_GATEWAY;
+                }
                 StatusCode::NO_CONTENT
             }),
         )
@@ -290,6 +308,7 @@ async fn one_press_hands_the_locked_yes_to_the_job() {
     let (_, now) = sam.get("/api/release").await;
     assert_eq!(now["state"], "ready");
     assert_eq!(now["version"]["build"], 8);
+    assert_eq!(now["everybody"], json!({ "name": "1.2.2", "build": 7 }));
 
     let wish = json!({ "id": now["version"]["id"] });
     let (status, question) = sam.post("/api/release/ask", wish).await;
@@ -448,4 +467,69 @@ async fn without_the_settings_there_is_no_button() {
     assert!(Release::read("12", "AAAA", &lock()).is_err());
     assert!(Release::read("12", &app_key(), "AAAA").is_err());
     assert!(Release::read("1 2", &app_key(), &lock()).is_err());
+}
+
+#[tokio::test]
+async fn hold_needs_no_finger_but_the_role_and_the_right_version() {
+    let (site, hub, mut sam, _, _) = ready().await;
+    let id = format!("{:032x}", 8);
+    let wish = json!({ "id": id });
+    assert_eq!(
+        site.browser()
+            .post("/api/release/hold", wish.clone())
+            .await
+            .0,
+        401
+    );
+    site.sql("UPDATE users SET role = 'admin'");
+    assert_eq!(sam.post("/api/release/hold", wish.clone()).await.0, 403);
+    site.sql("UPDATE users SET role = 'super'");
+    let (_, other) = sam.post("/api/release/hold", json!({ "id": "x" })).await;
+    assert_eq!(other["error"], "another");
+    assert!(hub.lock().unwrap().started.is_empty());
+
+    assert_eq!(sam.post("/api/release/hold", wish.clone()).await.0, 200);
+    let started = hub.lock().unwrap().started.clone();
+    assert_eq!(started.len(), 1);
+    let word = open(started[0]["inputs"]["yes"].as_str().unwrap());
+    assert_eq!(word, json!({ "hold": id }));
+    assert_eq!(sam.get("/api/release").await.1["state"], "holding");
+    // Neither again nor out while the job is at it.
+    for path in ["/api/release/hold", "/api/release/ask"] {
+        assert_eq!(sam.post(path, wish.clone()).await.1["error"], "another");
+    }
+    assert_eq!(
+        site.ask::<String>("SELECT about FROM log WHERE what = 'releaseHeld'"),
+        "1.2.3"
+    );
+}
+
+#[tokio::test]
+async fn taking_back_ends_after_a_day() {
+    let (_site, hub, mut sam, _, _) = ready().await;
+    let id = format!("{:032x}", 8);
+    let now = jsonwebtoken::get_current_timestamp();
+    let out = |at: u64| json!({ "out": { "id": id, "version": "1.2.3", "build": 8, "at": at, "isBack": false, "more": 1 }, "held": null });
+    for (at, status) in [(now - 90_000, 409), (now - 80_000, 200)] {
+        {
+            let mut hub = hub.lock().unwrap();
+            (hub.held, hub.out, hub.released) = (None, 8, Some(out(at)));
+        }
+        let answer = sam.post("/api/release/hold", json!({ "id": id })).await;
+        assert_eq!(answer.0, status, "{}", answer.1);
+    }
+}
+
+#[tokio::test]
+async fn when_github_stutters_nobody_says_that_nothing_went_out() {
+    let (_site, hub, mut sam, _, release) = ready().await;
+    hub.lock().unwrap().stutters = true;
+    let wish = json!({ "id": format!("{:032x}", 8) });
+    let (_, question) = sam.post("/api/release/ask", wish).await;
+    assert_eq!(
+        sam.post("/api/release", release.sign(&question)).await.0,
+        200
+    );
+    assert_eq!(hub.lock().unwrap().started.len(), 1);
+    assert_eq!(sam.get("/api/release").await.1["state"], "going");
 }

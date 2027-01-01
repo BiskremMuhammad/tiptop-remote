@@ -79,20 +79,49 @@ pub struct Held {
     pub time: i64,
 }
 
+/// What the job did last, and what it was told to hold.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Released {
+    pub out: Option<Done>,
+    pub held: Option<Done>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Done {
+    pub id: String,
+    pub version: String,
+    pub build: u32,
+    /// In seconds.
+    pub at: i64,
+    /// Whether everybody is offered the version from before again.
+    #[serde(default, rename = "isBack")]
+    pub is_back: bool,
+}
+
+fn is_hex(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_version(text: &str) -> bool {
+    (1..=20).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
 impl Held {
     /// It becomes lines that are signed, so nothing in it may be able to add one.
     fn is_right(&self) -> bool {
-        let is_hex = |text: &str, length| {
-            text.len() == length && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        };
         is_hex(&self.id, 32)
             && is_hex(&self.zip, 64)
             && is_hex(&self.list, 64)
-            && (1..=20).contains(&self.version.len())
-            && self
-                .version
-                .bytes()
-                .all(|b| b.is_ascii_digit() || b == b'.')
+            && is_version(&self.version)
+    }
+}
+
+impl Released {
+    fn is_right(&self) -> bool {
+        let all = [&self.out, &self.held];
+        all.into_iter()
+            .flatten()
+            .all(|one| is_hex(&one.id, 32) && is_version(&one.version))
     }
 }
 
@@ -130,16 +159,30 @@ impl Job {
 
     /// The version that waits, asked anew. None: there is none.
     pub fn held(&self) -> Result<Option<Held>> {
-        let (status, text) = self.ask("contents/held.json?ref=main", None)?;
+        self.file("contents/held.json?ref=main", "held.json", Held::is_right)
+    }
+
+    pub fn released(&self) -> Result<Released> {
+        let path = "contents/released.json?ref=main";
+        Ok(self
+            .file(path, "released.json", Released::is_right)?
+            .unwrap_or_default())
+    }
+
+    fn file<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        name: &'static str,
+        is_right: fn(&T) -> bool,
+    ) -> Result<Option<T>> {
+        let (status, text) = self.ask(path, None)?;
         match status {
             404 => Ok(None),
-            200 => {
-                let held: Held = read(&text)?;
-                held.is_right()
-                    .then_some(Some(held))
-                    .ok_or_else(|| wrong("held.json"))
-            }
-            _ => Err(wrong("held.json")),
+            200 => Some(read(&text)?)
+                .filter(is_right)
+                .map(Some)
+                .ok_or_else(|| wrong(name)),
+            _ => Err(wrong(name)),
         }
     }
 
@@ -157,15 +200,21 @@ impl Job {
         Ok(read::<Page>(&text)?.workflow_runs.into_iter().next())
     }
 
-    /// $yes: what the owner's passkey signed.
-    pub fn start(&self, yes: &Value) -> Result<()> {
-        let locked = lock_for(&self.settings.lock, yes.to_string().as_bytes());
+    /// $word: what the owner's passkey signed, or what to hold. A no from here means that GitHub surely didn't take it.
+    pub fn start(&self, word: &Value) -> Result<()> {
+        let locked = lock_for(&self.settings.lock, word.to_string().as_bytes());
         let body = json!({ "ref": "main", "inputs": { "yes": locked.ok_or(Fail::BROKEN)? } });
-        let (status, _) = self.ask("actions/workflows/release.yml/dispatches", Some(body))?;
-        if !(200..300).contains(&status) {
-            return Err(wrong("start"));
+        // So that nothing after this can fail before GitHub heard it.
+        self.login(false)?;
+        match self.ask("actions/workflows/release.yml/dispatches", Some(body)) {
+            Ok((200..300, _)) => Ok(()),
+            Ok((400..500, _)) => Err(wrong("start")),
+            // It may have begun all the same. The next looks tell.
+            _ => {
+                tracing::warn!("GitHub didn't say whether the release job began");
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     /// A login that GitHub took back is asked for once more.
