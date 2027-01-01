@@ -14,6 +14,9 @@ static partial class Native
     [LibraryImport("user32.dll")] public static partial uint GetDoubleClickTime();
     [LibraryImport("user32.dll")] public static partial int GetSystemMetrics(int index);
     [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(nint window);
+    /// The window is there and draws, and nobody sees it.
+    public static void Cloak(nint window, bool on) { var value = on ? 1 : 0; DwmSetWindowAttribute(window, 13, ref value, 4); }
+    [LibraryImport("dwmapi.dll")] private static partial int DwmSetWindowAttribute(nint window, int what, ref int value, int size);
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetForegroundWindow(nint window);
     [LibraryImport("user32.dll")] public static partial nint GetForegroundWindow();
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsWindowVisible(nint window);

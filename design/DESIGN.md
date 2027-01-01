@@ -126,6 +126,10 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **Dialog that asks "Are you sure?"** The system's own on Apple devices, our card on Android and Windows. On iPhone and iPad as an alert in the middle, never as a bubble. The button repeats the deed: "Remove", never "OK".
 
+**Progress line.** 200 wide, 4 high, corner 2, `accent` on `fill`. Only where we know how far it is. What it does stands above it in `soft`.
+
+**Installer, Windows.** One window, 480 x 560: a PC, "Tiptop", one button. The PC's screen lights up as Tiptop goes in, then it turns to face you and Tiptop opens. When something didn't work, the screen stays dark.
+
 **Icons.** The system's own set, one weight: 18 with a mouse, 20 to touch. Devices are always rendered pictures, never drawn.
 
 ## States every screen has

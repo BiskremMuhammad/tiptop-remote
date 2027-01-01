@@ -5,6 +5,8 @@
 //! from there on the old key and the old folder never decide anything again, also when a plain copy makes new ones.
 //!
 //! This can be cut short anywhere. The next start goes on from what is there.
+//!
+//! Once the package's folder has the mark, a plain copy doesn't start any more: both use the same key, so they would be one device twice.
 
 use std::{
     fs,
@@ -55,7 +57,8 @@ const MOST_LISTS: usize = 2_000;
 const LARGEST: u64 = 16 << 20;
 
 /// The folder of this copy's files. For a plain one that is `plain`, and nothing else happens. In a package the lists of a plain copy
-/// are moved first, if there are any. Call it before anything else that reads or makes files or keys. When it fails, nothing may start.
+/// are moved first, if there are any. Fails in a plain one after a package has taken over. Call it before anything else that reads or makes
+/// files or keys. When it fails, nothing may start.
 #[uniffi::export]
 pub fn own_folder(plain: String) -> std::result::Result<String, Error> {
     // The app's words look for this beginning.
@@ -66,16 +69,12 @@ pub fn own_folder(plain: String) -> std::result::Result<String, Error> {
 }
 
 fn find_own_folder(plain: String) -> Result<String> {
+    let old = Path::new(&plain);
     let Some(family) = package()? else {
+        not_taken_over(old)?;
         return Ok(plain);
     };
-    let old = Path::new(&plain);
-    // Windows redirects nothing there.
-    let home = (old.parent())
-        .ok_or(failed_because("Windows doesn't say where files belong"))?
-        .join("Packages")
-        .join(&family)
-        .join("LocalState");
+    let home = home(old, &family)?;
     let folder = Move {
         provider: CHIP,
         old,
@@ -88,6 +87,20 @@ fn find_own_folder(plain: String) -> Result<String> {
     .run()?;
     let folder = folder.into_os_string().into_string();
     folder.map_err(|_| failed_because("Windows named a folder that can't be read"))
+}
+
+/// The package's own folder. Windows redirects nothing there, and deletes it with the package.
+fn home(old: &Path, family: &str) -> Result<PathBuf> {
+    let all = (old.parent()).ok_or(failed_because("Windows doesn't say where files belong"))?;
+    Ok(all.join("Packages").join(family).join("LocalState"))
+}
+
+/// The app's words look for "has taken over".
+fn not_taken_over(old: &Path) -> Result<()> {
+    if is_there(&sealed(&home(old, OWN_FAMILY)?.join(FOLDER), MARK))? {
+        return Err(failed_because("The copy from the Store has taken over"));
+    }
+    Ok(())
 }
 
 struct Move<'a> {

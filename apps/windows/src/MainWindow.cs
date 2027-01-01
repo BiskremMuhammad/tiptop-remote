@@ -20,6 +20,17 @@ sealed partial class MainWindow : Window
     /// Closing the window ends the app, unless this PC can be opened.
     public Func<bool> StaysOpen = () => false;
     public readonly Front Front = new();
+    /// Null when a store brings new ones, or nobody does.
+    public NewVersions? Versions
+    {
+        get;
+        set { field = value; if (value != null) value.Changed += ShowDot; }
+    }
+    /// On the icon of Help: a newer version waits. Each bar has its own, because the last one is still there while the next comes.
+    Ellipse? dot;
+    Button? helps;
+    bool hasDot;
+    const string Waits = "Help, update waiting";
 
     readonly Grid root = new(), bar = new() { Height = 48, VerticalAlignment = VerticalAlignment.Top };
     readonly Border handle = new() { Background = Theme.Clear };
@@ -40,6 +51,7 @@ sealed partial class MainWindow : Window
     {
         Title = "Tiptop Remote";
         Handle = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        ShowOnceDrawn();
         AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Tiptop.ico"));
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
@@ -182,7 +194,7 @@ sealed partial class MainWindow : Window
         var (isHome, isInside) = (Page is Page.Home or Page.Look, home.IsInside);
         if (home.IsHitTestVisible != isHome || home.Opacity != (isHome ? 1 : 0)) Motion.Fade(home, isHome);
         settings.Show(Page == Page.Settings ? Page : null, () => new SettingsView(model, this), from: 0);
-        help.Show(Page is Page.Help or Page.Licences ? Page.Help : null, () => new HelpView(() => Go(Page.Licences)), from: 0);
+        help.Show(Page is Page.Help or Page.Licences ? Page.Help : null, () => new HelpView(() => Go(Page.Licences), Versions, model.Settings), from: 0);
         licences.Show(Page == Page.Licences ? Page : null, () => new LicencesView(), from: 0);
         // Help stays as it was behind the licences, at the same place.
         var isSeen = Page == Page.Licences ? Visibility.Collapsed : Visibility.Visible;
@@ -255,12 +267,27 @@ sealed partial class MainWindow : Window
 
     Button HelpButton()
     {
-        var button = Ui.Quiet("", () => Go(Page.Help)).Named("Help");
+        var button = Ui.Quiet("", () => Go(Page.Help));
+        // 8 wide, with a ring of 2 around it.
+        dot = new() { Width = 12, Height = 12, Fill = Theme.Accent, Stroke = Theme.Base, StrokeThickness = 2, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 5, 0), Opacity = hasDot ? 1 : 0, IsHitTestVisible = false };
         // The question mark in a circle.
-        (button.Content, button.Width, button.Padding) = (new FontIcon { Glyph = "\uE9CE", FontSize = 18 }, 38, new Thickness(0));
+        var icon = new Grid { Width = 38, Height = 30, Children = { new FontIcon { Glyph = "\uE9CE", FontSize = 18 }, dot } };
+        (button.Content, button.Width, button.Padding) = (icon, 38, new Thickness(0));
         ToolTipService.SetToolTip(button, "Help");
+        helps = button.Named(hasDot ? Waits : "Help");
         return button;
     }
+
+    void ShowDot()
+    {
+        var isThere = Versions?.HasNewer == true;
+        if (hasDot == isThere) return;
+        helps?.Named(isThere ? Waits : "Help");
+        hasDot = isThere;
+        if (dot != null) Motion.To(dot, "Opacity", isThere ? 1 : 0, Motion.Quick);
+    }
+
+    public void ShowHelp() { ComeForward(); Go(Page.Help); }
 
     /// Without room for all of them, light or dark leaves the bar first. Settings has it too.
     void FitBar()
@@ -285,6 +312,33 @@ sealed partial class MainWindow : Window
     }
 
     /// Brings it up from wherever it is.
+    /// Windows shows a new window white until its first picture is there. So it stays out of sight until then, a second and a half at most.
+    void ShowOnceDrawn()
+    {
+        Native.Cloak(Handle, true);
+        var (frames, isDone) = (0, false);
+        var timer = DispatcherQueue.CreateTimer();
+        void After(double seconds) { timer.Stop(); (timer.Interval, timer.IsRepeating) = (TimeSpan.FromSeconds(seconds), false); timer.Start(); }
+        // Drawn isn't shown yet: what Windows puts on the screen comes up to a fifth of a second later.
+        void Count(object? sender, object e)
+        {
+            if (++frames < 4) return;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Count;
+            After(0.25);
+        }
+        void Done()
+        {
+            if (isDone) return;
+            isDone = true;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Count;
+            Native.Cloak(Handle, false);
+        }
+        root.Loaded += (_, _) => { if (!isDone) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Count; };
+        timer.Tick += (_, _) => Done();
+        // When Windows starts Tiptop, that is only once somebody opens the window.
+        VisibilityChanged += (_, e) => { if (e.Visible && !isDone && frames == 0) After(1.5); };
+    }
+
     public void ComeForward()
     {
         AppWindow.Show();

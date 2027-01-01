@@ -455,14 +455,19 @@ static class Ui
     public static FrameworkElement Row(string title, string note, FrameworkElement? control)
     {
         var words = Column(1, Line(title, 15, null, FontWeights.Medium)).With(down: VerticalAlignment.Center);
-        if (note != "")
-        {
-            var text = Text(note, 13, Theme.Soft);
-            (text.TextAlignment, text.HorizontalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left);
-            words.Children.Add(text);
-        }
+        if (note != "") words.Children.Add(Note(Text(note, 13, Theme.Soft)));
         words.Margin = new Thickness(0, 12, 0, 12);
         return Sides(words, control, 24, note == "" ? 56 : 64);
+    }
+
+    /// With a note that changes. Always as high as with one, so that nothing below it moves.
+    public static FrameworkElement Row(string title, TextBlock note, FrameworkElement? control) =>
+        Sides(Column(1, Line(title, 15, null, FontWeights.Medium), Note(note)).With(new Thickness(0, 12, 0, 12), down: VerticalAlignment.Center), control, 24, 64);
+
+    static TextBlock Note(TextBlock text)
+    {
+        (text.TextAlignment, text.HorizontalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left);
+        return text;
     }
 
     /// A way to sign in: `apple` or `google`. One that isn't on the account is all in one quiet colour.

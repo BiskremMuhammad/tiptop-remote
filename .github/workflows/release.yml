@@ -1,7 +1,8 @@
 name: Release
 # Ships only when a push to main brings a new version in WHATS_NEW.md: see "How we ship" in VERSIONING.md. It builds all four apps under one version, looks at them, and proves where they come from. Then the
 # last jobs sign iPhone and Android and send them to the testers: TestFlight's internal group and Google Play's internal test. Nothing here makes a version public. Only these jobs have keys.
-# The Mac app is taken from here and signed on a Mac of the owner's. Windows is a dry run, without Google sign-in. By hand, it is a dry run for all four.
+# The Mac app is taken from here and signed on a Mac of the owner's. The same Mac
+# takes the Windows app, which nothing signs: our update key signs its SHA-256. By hand, it is a dry run for all four.
 # No cache anywhere: what goes into a release is made new each time.
 on:
   # GitHub compares main before and after the push, however many commits are between. Any other merge starts nothing here.
@@ -217,10 +218,13 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     outputs: { is: "${{ steps.is.outputs.is }}", sum: "${{ steps.is.outputs.sum }}" }
-    env: { VERSION: "${{ needs.number.outputs.version }}" }
+    # For the one value for Google sign-in, which GitHub gives only to main. Only the step that builds sees it, and this job can't prove or write anything.
+    environment: release
+    permissions: { contents: read }
+    env: { VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
+        with: { persist-credentials: false }
       - run: rustup toolchain install --no-self-update
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with: { global-json-file: global.json }
@@ -234,24 +238,26 @@ jobs:
         shell: bash
       - run: .github/release/values.sh check
         shell: bash
-      - run: |
-          $env:TiptopServer, $env:TiptopGoogleClient, $env:TiptopAppleSignIn = $env:SERVER, $env:GOOGLE_DESKTOP, 'YES'
+      # Google asks a desktop app for this value too, and anyone can read it in the finished app. It is kept out of the source and the log, and only a try may go without it.
+      - env: { GOOGLE_VALUE: "${{ secrets.GOOGLE_DOWNLOAD_VALUE }}" }
+        run: |
+          $env:TiptopServer, $env:TiptopAppleSignIn, $env:TiptopBuild = $env:SERVER, 'YES', $env:BUILD
+          if ($env:GOOGLE_VALUE) { $env:TiptopGoogleClient, $env:TiptopGoogleSecret = $env:GOOGLE_DESKTOP, $env:GOOGLE_VALUE }
+          elseif ($env:GITHUB_EVENT_NAME -eq 'push') { throw 'GOOGLE_DOWNLOAD_VALUE is missing in the environment "release", so nobody could sign in with Google.' }
+          else { Write-Host '::warning::Without GOOGLE_DOWNLOAD_VALUE this try has no Google sign-in.' }
+          "GOOGLE=$(if ($env:GOOGLE_VALUE) { 'GOOGLE_DESKTOP' })" >> $env:GITHUB_ENV
           apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
-      - run: .github/release/values.sh inside "SERVER GOOGLE_DESKTOP" "dist/app/Tiptop Remote/Tiptop Remote.dll"
+      - run: .github/release/values.sh inside "SERVER $GOOGLE" "dist/app/Tiptop Remote/Tiptop Remote.dll"
         shell: bash
-      - run: apps\windows\package.ps1 -App "dist\app\Tiptop Remote" -Out "$PWD\out\windows.msix"
-      - name: What the finished package says
+      - run: apps\windows\installer.ps1 -App "dist\app\Tiptop Remote" -Out out
+      - name: What the finished app says
         id: is
         run: |
-          $zip = [IO.Compression.ZipFile]::OpenRead("$PWD\out\windows.msix")
-          $reader = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open())
-          $package = ([xml]$reader.ReadToEnd()).Package.Identity.Version
-          $reader.Dispose(); $zip.Dispose()
-          $app = (Get-Item "dist\app\Tiptop Remote\Tiptop Remote.dll").VersionInfo.ProductVersion
-          "is=$app $package" | Tee-Object -Append $env:GITHUB_OUTPUT
-          "sum=$((Get-FileHash out\windows.msix).Hash.ToLower())" | Tee-Object -Append $env:GITHUB_OUTPUT
+          $app = (Get-Item "dist\app\Tiptop Remote\Tiptop Remote.dll").VersionInfo
+          "is=$($app.ProductVersion) $($app.FilePrivatePart)" | Tee-Object -Append $env:GITHUB_OUTPUT
+          "sum=$((Get-FileHash out\Tiptop-Setup.exe).Hash.ToLower())" | Tee-Object -Append $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: dry-run-windows, path: out/windows.msix, if-no-files-found: error, retention-days: 3 }
+        with: { name: windows, path: out/Tiptop-Setup.exe, if-no-files-found: error, retention-days: 14 }
 
   # Everything after this needs it. So a build that fails can't leave the others with half a release. Whoever stops the run stops what comes after this.
   together:
@@ -292,7 +298,7 @@ jobs:
         run: |
           cd made
           for sum in "$MAC" "$IOS" "$ANDROID" "$WINDOWS"; do [[ $sum =~ ^[0-9a-f]{64}$ ]] || { echo "A build job didn't report its file."; exit 1; }; done
-          printf '%s  %s\n' "$MAC" mac.zip "$IOS" ios.zip "$ANDROID" android.aab "$WINDOWS" windows.msix | sha256sum --check --strict
+          printf '%s  %s\n' "$MAC" mac.zip "$IOS" ios.zip "$ANDROID" android.aab "$WINDOWS" Tiptop-Setup.exe | sha256sum --check --strict
           [ "$(find . -type f | wc -l)" -eq 4 ] || { echo "There are other files too."; exit 1; }
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-path: "made/*" }

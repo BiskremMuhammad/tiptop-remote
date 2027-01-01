@@ -1,0 +1,30 @@
+name: The download for Windows
+# Every hour, or as often as GitHub starts it: whether the website gives out exactly a file that we released. No secrets. It tells the owner in an issue.
+on:
+  schedule: [{ cron: "43 * * * *" }]
+  workflow_dispatch:
+  pull_request: { paths: [".github/windows-look/**", .github/workflows/windows-look.yml] }
+permissions: {}
+jobs:
+  tries:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: python3 .github/windows-look/test.py
+
+  outside:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, issues: write, attestations: read }
+    concurrency: { group: windows-look }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: python3 .github/windows-look/test.py
+      - run: python3 .github/windows-look/look.py
+        env: { GH_TOKEN: "${{ github.token }}" }

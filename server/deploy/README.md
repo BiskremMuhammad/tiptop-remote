@@ -45,6 +45,10 @@ For Android, before the app is installed anywhere, because Android looks at the 
 
 To turn it off, take the line with `TIPTOP_APPLE_SERVICES_ID` out of `server.env` and apply it.
 
+## Turn a Google client off
+
+The Apple apps, Android and Windows each have one client at Google. All copies of the Windows app share theirs: **turning it off stops Google sign-in in every one of them** until an update brings a new client. To turn one off, both are needed: delete the client at Google, under "Clients", and take its id out of `TIPTOP_GOOGLE_CLIENT_IDS` in `server.env` here and on the machine, then "Change a setting". Everybody who signs in with Google in that app needs a new version with another client. Devices that are on an account already stay on it.
+
 ## The key for addresses
 
 With `TIPTOP_ADDRESS_KEY` in `server.env`, Apple and Google open the same account for the same Gmail address. The key is only on the machine and in the owner's password manager: never here, in a backup, in a log or in a message. It stays there, whether new accounts are open or closed.

@@ -11,6 +11,9 @@ no() { local what=$1; shift; if "$@" >/dev/null 2>&1; then echo "$what: it didn'
 commit() { GIT_COMMITTER_DATE=$1; git add -A && git commit -q --allow-empty -m x; }
 number() { "$run" number | tr '\n' ' '; }
 
+root=$(cd "$(dirname "$run")/../.." && pwd)
+is 'Windows takes updates of the same key as the Mac' "$(sed -nE 's/^const KEY: &str = "(.*)";$/\1/p' "$root/packages/engine/src/updates.rs")" "$(sed -n 's/^TIPTOP_UPDATE_KEY = //p' "$root/apps/mac/Config/App.xcconfig")"
+
 mkdir -p apps/mac/Tests apps/ios server
 for app in mac ios; do printf 'base:\n    MARKETING_VERSION: "1.26.1229"\n    CURRENT_PROJECT_VERSION: 1\n' > apps/$app/project.yml; done
 commit '2026-12-29T10:00:00Z'
@@ -39,10 +42,10 @@ is 'the version is in both files' "$(grep -h MARKETING apps/*/project.yml | sort
 no 'something else than a version' "$run" stamp '1.27.106"; x'
 no 'no version' "$run" stamp
 
-"$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=1.27.106 6' 'Windows=1.27.106 27.106.6.0' >/dev/null
+"$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=1.27.106 6' 'Windows=1.27.106 6' >/dev/null
 echo 'ok: all four are the same'
-no 'another build' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 1' 'Android=1.27.106 6' 'Windows=1.27.106 27.106.6.0'
-no 'one says nothing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=' 'Windows=1.27.106 27.106.6.0'
+no 'another build' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 1' 'Android=1.27.106 6' 'Windows=1.27.106 6'
+no 'one says nothing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=' 'Windows=1.27.106 6'
 no 'one is missing' "$run" same 1.27.106 6 'Mac=1.27.106 6' 'iPhone=1.27.106 6' 'Android=1.27.106 6'
 git clone -q --depth 1 "file://$try" "$try/shallow"
 cd "$try/shallow" && no 'not all commits are there' "$run" number

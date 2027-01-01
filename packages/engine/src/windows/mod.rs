@@ -28,6 +28,7 @@ mod moving;
 mod scancodes;
 mod screen;
 mod steps;
+mod updating;
 mod wallpaper;
 
 use std::{

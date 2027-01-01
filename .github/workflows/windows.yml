@@ -191,6 +191,9 @@ jobs:
       - name: The demo in a package, under a name of its own
         timeout-minutes: 10
         run: apps\windows\look-package.ps1 -App dist\demo -Pictures pictures-package
+      - name: The demo in an installer
+        timeout-minutes: 20
+        run: apps\windows\look-installer.ps1 -App dist\demo -Pictures pictures-package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -203,6 +206,8 @@ jobs:
         run: |
           git fetch --quiet --unshallow
           apps\windows\package.ps1 -App "dist\app\Tiptop Remote" -Out "$env:RUNNER_TEMP\store.msix"
+      - name: The installer, in the same way
+        run: apps\windows\installer.ps1 -App "dist\app\Tiptop Remote" -Out "$env:RUNNER_TEMP\installer"
       - name: Nothing is missing on a new PC, which has no C++ runtime
         run: |
           $latin = [Text.Encoding]::Latin1

@@ -40,8 +40,6 @@ same)
     [ $# = 4 ] || stop "There have to be four apps."
     for app; do
         name=${app%%=*} wanted="$version $build"
-        # The Store wants four parts, and keeps the last for itself.
-        [ "$name" != Windows ] || wanted="$version ${version#*.}.$build.0"
         if [ "${app#*=}" = "$wanted" ]; then echo "$name: ${app#*=}"; else echo "$name: \"${app#*=}\" instead of \"$wanted\"" >&2; bad=1; fi
     done
     [ -z "$bad" ] || stop "They don't have the same version, so none of them goes out.";;

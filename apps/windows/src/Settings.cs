@@ -39,6 +39,9 @@ sealed class Settings
     public bool ShareWallpaper { get; set; } = true;
     /// When it notified in the last ten minutes. See `NoticeLimit`.
     public long[] NotifiedAt { get; set; } = [];
+    /// Puts new versions in by itself. Only for a copy that no store brings new ones to.
+    public bool UpdatesItself { get; set; } = true;
+    public UpdateNotes Updates { get; set; } = new();
     /// The style the person chose for a computer, by its id.
     public Dictionary<string, string> Looks { get; set; } = [];
 
@@ -97,6 +100,7 @@ sealed class Settings
 
     public bool TryShareWallpaper(bool on) => Try(ShareWallpaper, on, now => ShareWallpaper = now);
     public bool TryShareClipboard(bool on) => Try(ShareClipboard, on, now => ShareClipboard = now);
+    public bool TryUpdatesItself(bool on) => Try(UpdatesItself, on, now => UpdatesItself = now);
     public bool TryIdleMinutes(int minutes) => Try(IdleMinutes, minutes, now => IdleMinutes = now);
     public bool TryTurnHostingOn() => Try(HostEnabled, true, now => HostEnabled = now);
 
@@ -135,7 +139,7 @@ sealed class Settings
 /// In a package Windows doesn't look at the registry: the package has an entry of its own (`AppxManifest.xml`).
 static class LoginItem
 {
-    const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run", Approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApps", Name = "Tiptop Remote";
+    const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run", Approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", Name = "Tiptop Remote";
     public const string Quietly = "--in-background";
     static string Command => $"\"{Environment.ProcessPath}\" {Quietly}";
 
@@ -160,11 +164,31 @@ static class LoginItem
         get
         {
             if (Native.IsPackaged) return Packaged is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
-            using var run = Registry.CurrentUser.OpenSubKey(Key);
-            using var approved = Registry.CurrentUser.OpenSubKey(Approved);
-            // Task Manager and Windows' own settings turn it off here: an odd first byte.
-            return run?.GetValue(Name) as string == Command && !(approved?.GetValue(Name) is byte[] { Length: > 0 } state && state[0] % 2 == 1);
+            return Registered() == Command;
         }
+    }
+
+    /// What starts with Windows from the registry under this app's name, if it isn't turned off.
+    static string? Registered()
+    {
+        using var run = Registry.CurrentUser.OpenSubKey(Key);
+        using var approved = Registry.CurrentUser.OpenSubKey(Approved);
+        // Task Manager and Windows' own settings turn it off here: an odd first byte.
+        return approved?.GetValue(Name) is byte[] { Length: > 0 } state && state[0] % 2 == 1 ? null : run?.GetValue(Name) as string;
+    }
+
+    /// In a package, for a PC that can be opened: if the plain copy before it started with Windows, this one does from now on. Only once, so that
+    /// whoever turns it off later is heard. The plain copy's own entry can only be deleted by that one.
+    public static void TakeOver()
+    {
+        const string took = "start";
+        try
+        {
+            var notes = Windows.Storage.ApplicationData.Current.LocalSettings.Values;
+            if (!notes.TryAdd(took, true) || Registered() == null) return;
+            if (Packaged == StartupTaskState.Disabled) Set(true);
+        }
+        catch (Exception) { }
     }
 
     public static void Set(bool on)

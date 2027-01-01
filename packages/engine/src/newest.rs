@@ -13,7 +13,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{Request, StatusCode};
-use hyper_rustls::HttpsConnectorBuilder;
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
@@ -77,20 +77,25 @@ async fn ask(address: &str, only_https: bool, patience: Duration) -> Newest {
         .map_or_else(|failure| failure, |file| read(&file))
 }
 
-async fn fetch(address: &str, only_https: bool) -> Result<Bytes, Newest> {
+pub(crate) type Web = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
+
+/// Follows no redirect, and says nothing about the app or the device. `only_https` is off only in tests.
+pub(crate) fn client(only_https: bool) -> Option<Web> {
     let mut tcp = HttpConnector::new();
     tcp.enforce_http(false);
     let tls = HttpsConnectorBuilder::new()
         .with_provider_and_webpki_roots(rustls::crypto::aws_lc_rs::default_provider())
-        .map_err(|_| Newest::Unclear)?;
+        .ok()?;
     let tls = if only_https {
         tls.https_only()
     } else {
         tls.https_or_http()
     };
-    let client =
-        Client::builder(TokioExecutor::new()).build(tls.enable_http1().wrap_connector(tcp));
+    Some(Client::builder(TokioExecutor::new()).build(tls.enable_http1().wrap_connector(tcp)))
+}
 
+async fn fetch(address: &str, only_https: bool) -> Result<Bytes, Newest> {
+    let client = client(only_https).ok_or(Newest::Unclear)?;
     let request = Request::get(address)
         .body(Full::<Bytes>::default())
         .map_err(|_| Newest::Unclear)?;

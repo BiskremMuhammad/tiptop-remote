@@ -96,6 +96,8 @@ sealed class AppModel
 
     /// Settings answers: Windows Hello asks for a new PIN, or it is being typed or saved.
     public Func<bool> IsSettingPin = () => false;
+    /// A computer is open here, or somebody is at this one.
+    public bool IsConnected => Host.State.Viewer != null || Viewer.Session != null;
     /// Somebody uses a computer through this app, or is in the middle of something. An update restarts the app, so whatever mustn't be interrupted goes in here.
     public bool IsBusy => IsSettingPin() ||
         Host.State is { Viewer: not null } or { IsPairing: true } or { Request: not null } || Host.IsAsking

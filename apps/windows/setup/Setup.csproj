@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The installer's window, as one small program. It runs before anything is installed and on PCs that Tiptop doesn't run on, so it uses the .NET that
+       every Windows has. installer.ps1 builds it, and Inno Setup does the work behind it: see installer.iss. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Tiptop Window</AssemblyName>
+    <RootNamespace>Tiptop.Setup</RootNamespace>
+    <Product>Tiptop Remote</Product>
+    <Company>biskremer</Company>
+    <!-- What Windows shows for it among the open programs. -->
+    <AssemblyTitle>Tiptop</AssemblyTitle>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DebugType>none</DebugType>
+    <ApplicationManifest>..\app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\Tiptop.ico</ApplicationIcon>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Pictures\*.png" LogicalName="%(Filename)" />
+    <Resource Include="..\Tiptop.ico" Link="Tiptop.ico" />
+  </ItemGroup>
+</Project>
