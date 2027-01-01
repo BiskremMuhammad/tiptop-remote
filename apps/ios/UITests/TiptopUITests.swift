@@ -1092,8 +1092,8 @@ final class TiptopUITests: XCTestCase {
             sleep(1)
             picture("session-goes-on")
         }
-        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
-        XCTAssertFalse(screen.exists, "It closed the computer")
+        XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 20), "Back in time, the computer is still there")
+        XCTAssertFalse(app.keys["s"].exists, "Without the keyboard")
     }
 
     func testSwitcherOnThePINPages() {
@@ -1304,6 +1304,59 @@ final class TiptopUITests: XCTestCase {
         app.activate()
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
         XCTAssertFalse(screen.exists)
+    }
+
+    /// Back in time: the lock asks once, and the same computer is there.
+    func testBackInTime() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "yes"])
+        press("Open")
+        XCTAssert(app.buttons["Keyboard"].waitForExistence(timeout: 30))
+        sleep(2)
+        picture("stays-before")
+        XCUIDevice.shared.press(.home)
+        sleep(4)
+        app.activate()
+        XCTAssert(app.buttons["Keyboard"].waitForExistence(timeout: 10))
+        sleep(2)
+        XCTAssert(screen.exists)
+        XCTAssertFalse(app.buttons["Open"].exists)
+        picture("stays-after")
+        press("Leave")
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+    }
+
+    /// The computer never saw this PIN, so it opens the app and nothing else.
+    func testBackWithThePIN() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "cancel"])
+        func unlock() {
+            press("Use PIN")
+            XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 10))
+            for digit in "246810" { app.buttons[String(digit)].tap() }
+        }
+        unlock()
+        press("Open")
+        XCTAssert(app.buttons["Keyboard"].waitForExistence(timeout: 30))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(app.buttons["Use PIN"].waitForExistence(timeout: 20))
+        XCTAssertFalse(screen.exists, "Behind the lock")
+        picture("stays-locked")
+        unlock()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+        XCTAssertFalse(screen.exists)
+    }
+
+    /// Too late: it is closed, and opening asks again.
+    func testBackTooLate() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "yes", "TIPTOP_STAYS": "3"])
+        press("Open")
+        XCTAssert(app.buttons["Keyboard"].waitForExistence(timeout: 30))
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        app.activate()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+        XCTAssertFalse(screen.exists)
+        picture("stays-too-late")
     }
 
     /// Saves what was copied there, then sends a photo and stops nothing. The simulator comes with a few photos.

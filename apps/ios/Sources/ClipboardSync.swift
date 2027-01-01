@@ -10,6 +10,8 @@ final class ClipboardSync {
     private let board = UIPasteboard.general
     private var seen: Int
     private var isOpen = true
+    /// Nothing goes either way. What comes meanwhile is gone.
+    var isBehindLock = false
 
     init(channel: SecureChannel, sendsCurrent: Bool) {
         self.channel = channel
@@ -24,7 +26,7 @@ final class ClipboardSync {
     private var isSecret: Bool { (board.types(forItemSet: nil) ?? []).joined().contains { Self.secret.contains($0) } }
 
     /// Whether there is something the computer doesn't have yet. Finding out doesn't read it.
-    var hasNew: Bool { isOpen && Self.isOn && board.changeCount != seen && board.hasStrings && !isSecret }
+    var hasNew: Bool { isOpen && !isBehindLock && Self.isOn && board.changeCount != seen && board.hasStrings && !isSecret }
 
     /// Only call when the person just pressed ⌘V.
     func sendCurrent() {
@@ -34,14 +36,14 @@ final class ClipboardSync {
 
     /// `text` came from the system's paste button, or was read right after ⌘V.
     func send(_ text: String?) {
-        guard isOpen, Self.isOn, !isSecret else { return }
+        guard isOpen, !isBehindLock, Self.isOn, !isSecret else { return }
         seen = board.changeCount
         guard let text, !text.isEmpty, text.utf8.count <= Clipboard.limit else { return }
         try? channel.send(.clipboard, json: Clipboard(text: text))
     }
 
     func receive(_ clipboard: Clipboard) {
-        guard isOpen, Self.isOn, clipboard.text.utf8.count <= Clipboard.limit else { return }
+        guard isOpen, !isBehindLock, Self.isOn, clipboard.text.utf8.count <= Clipboard.limit else { return }
         // Only on this device: Apple's own shared clipboard would send it back to where it came from, and round again.
         board.setItems([["public.utf8-plain-text": clipboard.text]], options: [.localOnly: true])
         seen = board.changeCount
