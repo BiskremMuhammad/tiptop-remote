@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS release_keys (
     key BLOB NOT NULL,
     made INTEGER NOT NULL
 ) STRICT;
--- How many people use Tiptop, each night, as totals only. For 400 days.
+-- How many people use Tiptop, each night, as totals only. For 400 days, and by kind of device never an exact number below five.
 CREATE TABLE IF NOT EXISTS totals (day TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT;
 -- With which passkey somebody signed in, only to show its name. A session with a code isn't in it.
 CREATE TABLE IF NOT EXISTS session_passkeys (

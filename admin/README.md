@@ -50,7 +50,7 @@ Every number says what it means, where it is from and how old it is (`src/insigh
 - **Our own look at the server, every five minutes,** also when nobody watches, kept for 90 days. Without an answer it asks once more after 15 seconds. When the website doesn't answer either, it may be our own line, so the look isn't kept. We look from the same machine: when all of it is away, there is a hole, and a hole counts neither as up nor as down.
 - **Releases and downloads** come from GitHub once an hour, in 3 questions and 2 for each new release. The time runs from the merge until a version was handed to the store, or until the signer published it.
 - **A download isn't a person.** Our own tests and robots count too.
-- **How many people use it** comes from `tiptop-count` on the server's machine: one small file each night, totals only, which this page reads and keeps for 400 days (`src/totals.rs`). One to four is "under 5", and more is rounded down to 5, 10, 15. A number that says more isn't taken. There is no sum of all devices, because it would tell what "under 5" hides. No account, no device and no name is in it.
+- **How many people use it** comes from `tiptop-count` on the server's machine: two small files, totals only (`src/totals.rs`). Kept for 400 days, each night: all accounts, new ones, and accounts that were online, exactly. By kind of device only "under 5" is kept for anything below five, 0 too. The exact numbers by kind are shown straight from the file, for the last night, 30 days and today so far, and stand in no data file, copy or log of ours. There is no sum of all devices. No account, no device and no name is in it.
 
 The two sign-in buttons follow Google's and Apple's own rules: their mark, only their colours, the same size.
 
@@ -61,7 +61,7 @@ The two sign-in buttons follow Google's and Apple's own rules: their mark, only 
 | `ADMIN_HOST` | The page's name, such as `admin.example.com`. Passkeys belong to it: with another name all of them are lost |
 | `ADMIN_GOOGLE_CLIENT`, `ADMIN_APPLE_CLIENT` | Our id at Google ("Web application") and Apple (Services ID). At least one. Return addresses: `https://<host>/in/google` and `/in/apple` |
 | `ADMIN_FIRST` | Gmail addresses of the first super admins, with commas between. Never in this repository |
-| `ADMIN_TOTALS` | The file with the night's totals. Without it nothing is said about use |
+| `ADMIN_TOTALS` | The folder with the totals. Without it nothing is said about use |
 | `ADMIN_DATABASE`, `ADMIN_LISTEN`, `ADMIN_BUILD` | The data file (`admin.db`), where it listens (`127.0.0.1:8080`), which build it is |
 
 It speaks plain HTTP and believes the last address in `X-Forwarded-For`, so it needs nginx in front, with `proxy_set_header X-Forwarded-For $remote_addr;`.

@@ -1,0 +1,14 @@
+[Unit]
+Description=Count Tiptop's accounts for today so far, as totals only
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/opt/tiptop/tiptop-count today
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/tiptop
+MemoryMax=512M
+MemorySwapMax=0
+TimeoutStartSec=15min

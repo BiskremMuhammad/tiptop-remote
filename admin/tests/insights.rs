@@ -210,8 +210,34 @@ async fn a_silent_github_is_said_and_nothing_is_made_up() {
     assert_eq!(says["github"], nothing);
 }
 
+/// Starts once more on the same file, with these totals, and looks once.
+async fn with_totals(
+    site: &Site,
+    sam: &Browser,
+    places: &Places,
+    folder: &std::path::Path,
+) -> Value {
+    let before = site.ask::<i64>("SELECT count(*) FROM looks");
+    let again = Site::with(|config| {
+        looking(places.clone())(config);
+        config.database = site.file.clone();
+        config.totals = Some(folder.into());
+    })
+    .await;
+    let mut still = again.browser();
+    still.cookies = sam.cookies.clone();
+    for _ in 0..200 {
+        if site.ask::<i64>("SELECT count(*) FROM looks") > before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    still.get("/api/insights").await.1["use"].clone()
+}
+
 #[tokio::test]
-async fn the_nights_totals_stay_for_400_days_and_no_longer() {
+async fn the_nights_stay_for_400_days_and_by_kind_only_roughly() {
     let (places, _) = world().await;
     let site = Site::with(looking(places.clone())).await;
     let mut sam = site.browser();
@@ -219,64 +245,85 @@ async fn the_nights_totals_stay_for_400_days_and_no_longer() {
     let says = until(&mut sam, |says| !says["server"]["at"].is_null()).await;
     assert_eq!(says["use"], Value::Null, "nobody counts yet");
 
-    let body = json!({ "accounts": 20, "new": "under 5", "people": 10, "mac": 5, "iphone": 0, "android": 0, "windows": 0 });
-    site.sql(&format!(
-        "INSERT INTO totals SELECT date('now', value || ' days'), '{body}' FROM json_each('[-401, -400, -30]')"
-    ));
+    site.sql("INSERT INTO totals SELECT date('now', value || ' days'), '{}' FROM json_each('[-401, -400, -30]')");
     let day = |ago: i32| site.ask::<String>(&format!("SELECT date('now', '{ago} days')"));
-    // Each time it starts on the same file, with what the count wrote.
-    let file = site.file.with_file_name("today.json");
-    for (text, newest) in [
-        (
-            json!({ "day": day(0), "accounts": 25, "people": 10, "mac": 5, "ios": "under 5", "android": 0, "windows": 0, "linux": 0, "new": null }),
-            day(0),
-        ),
-        // Still to come, no day at all, more than we may know, and nothing.
-        (
-            json!({ "day": day(3), "accounts": 25, "people": 10, "mac": 5, "ios": 0, "android": 0, "windows": 0, "new": 0 }),
-            day(0),
-        ),
-        (
-            json!({ "day": "2026-02-31", "accounts": 25, "people": 10, "mac": 5, "ios": 0, "android": 0, "windows": 0, "new": 0 }),
-            day(0),
-        ),
-        (
-            json!({ "day": day(-1), "accounts": 23, "people": 10, "mac": 5, "ios": 0, "android": 0, "windows": 0, "new": 0 }),
-            day(0),
-        ),
-        (Value::Null, day(0)),
-    ] {
-        std::fs::write(&file, text.to_string()).unwrap();
-        let again = Site::with(|config| {
-            looking(places.clone())(config);
-            config.database = site.file.clone();
-            config.totals = Some(file.clone());
-        })
-        .await;
-        let before = site.ask::<i64>("SELECT count(*) FROM looks");
-        let mut still = again.browser();
-        still.cookies = sam.cookies.clone();
-        for _ in 0..200 {
-            if site.ask::<i64>("SELECT count(*) FROM looks") > before {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let days = still.get("/api/insights").await.1["use"].clone();
-        let all: Vec<_> = days
+    let now = site.ask::<i64>("SELECT unixepoch()");
+    let folder = site.file.with_file_name("totals");
+    std::fs::create_dir(&folder).unwrap();
+    let write =
+        |name: &str, what: &Value| std::fs::write(folder.join(name), what.to_string()).unwrap();
+    let kinds = |mac, iphone, android, windows| json!({ "mac": mac, "iphone": iphone, "android": android, "windows": windows });
+    let night = json!({ "day": day(0), "at": now - 60, "accounts": 23, "new": 2, "people": 3, "people30": 7, "kinds": kinds(5, 4, 0, 1), "kinds30": kinds(6, 4, 3, 2) });
+    let today = json!({ "at": now - 60, "until": now + 3600, "accounts": 24, "new": null, "people": 1, "kinds": kinds(1, 0, 0, 0) });
+
+    let mut more = night.clone();
+    more["who"] = json!(["somebody"]);
+    write("night.json", &more);
+    write(
+        "now.json",
+        &json!({ "at": now - 60, "until": now + 3600, "accounts": 24, "new": null, "people": 1, "kinds": kinds(1, 0, 0, 0), "who": "somebody" }),
+    );
+    let says = with_totals(&site, &sam, &places, &folder).await;
+    assert_eq!((&says["night"], &says["today"]), (&night, &today));
+    let days = |says: &Value| -> Vec<Value> {
+        says["nights"]
             .as_array()
             .unwrap()
             .iter()
             .map(|one| one["day"].clone())
-            .collect();
+            .collect()
+    };
+    assert_eq!(
+        days(&says),
+        [json!(day(-400)), json!(day(-30)), json!(day(0))]
+    );
+    let rough =
+        json!({ "accounts": 23, "new": 2, "people": 3, "people30": 7, "kinds": kinds(5, 0, 0, 0) })
+            .to_string()
+            .replace(":0", ":\"under 5\"");
+    let kept: String = site.ask("SELECT body FROM totals ORDER BY day DESC");
+    assert_eq!(
+        serde_json::from_str::<Value>(&kept).unwrap(),
+        serde_json::from_str::<Value>(&rough).unwrap(),
+        "no exact small number, nothing by kind about 30 days, nothing of today"
+    );
+
+    // Two days old, and a day that is over: then nobody knows, and what is kept stays.
+    let mut old = night.clone();
+    old["at"] = json!(now - 49 * 3600);
+    write("night.json", &old);
+    let mut over = today.clone();
+    over["until"] = json!(now - 1);
+    write("now.json", &over);
+    let says = with_totals(&site, &sam, &places, &folder).await;
+    assert_eq!(
+        (&says["night"], &says["today"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(days(&says).len(), 3);
+
+    // A day still to come, no day at all, and no right file.
+    for (what, wrong) in [
+        ("day", json!(day(3))),
+        ("day", json!("2026-02-31")),
+        ("people", json!(-1)),
+        ("kinds", json!(5)),
+        ("accounts", Value::Null),
+    ] {
+        let mut file = night.clone();
+        file[what] = wrong;
+        write("night.json", &file);
         assert_eq!(
-            all,
-            [json!(day(-400)), json!(day(-30)), json!(newest)],
-            "{text}"
+            days(&with_totals(&site, &sam, &places, &folder).await).len(),
+            3,
+            "{what}"
         );
-        assert_eq!(days[2]["iphone"], "under 5");
-        assert_eq!(days[2]["new"], Value::Null);
+        assert_eq!(
+            site.ask::<String>("SELECT body FROM totals ORDER BY day DESC"),
+            kept
+        );
     }
-    assert!(file.exists());
+    std::fs::remove_dir_all(&folder).unwrap();
+    let says = with_totals(&site, &sam, &places, &folder).await;
+    assert_eq!((days(&says).len(), &says["night"]), (3, &Value::Null));
 }

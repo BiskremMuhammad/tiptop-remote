@@ -193,11 +193,21 @@ jobs:
           docker logs tiptop-server 2>&1 | grep 'no new accounts' # From server.env, through the environment.
           database=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data)/tiptop.db
           # With an entry, because an account without any is cleaned away.
-          sudo sqlite3 "$database" "INSERT INTO accounts (id, provider, subject) VALUES (x'01', 'test', 'first'); INSERT INTO entries VALUES (x'01', 0, x'', x'', x'')"
+          sudo sqlite3 "$database" "INSERT INTO accounts (id, provider, subject) VALUES (x'01', 'test', 'first'); INSERT INTO entries VALUES (x'01', 0, x'', x'', x''); INSERT INTO members VALUES (x'01', x'02', x'')"
 
           sudo ./tiptop-backup && sudo ./tiptop-backup
           [ "$(accounts "backups/tiptop-$(date +%F).db")" = first ]
           sudo stat -c '%U:%G %a' backups "backups/tiptop-$(date +%F).db" | diff - <(printf 'root:root 700\nroot:root 600\n')
+
+          # The count for the dashboard, as systemd runs it. At midnight there is no count of today, so a run then says nothing about it.
+          sudo install -m 755 "$GITHUB_WORKSPACE/server/deploy/tiptop-count" /opt/tiptop/
+          sudo install -m 644 "$GITHUB_WORKSPACE"/server/deploy/tiptop-count{,-today}.{service,timer} /etc/systemd/system/
+          sudo systemctl daemon-reload
+          sudo ./tiptop-backup # Only copies from after this count.
+          sudo systemctl start tiptop-count tiptop-count-today || { sudo journalctl -u 'tiptop-count*' --no-pager | tail -20; exit 1; }
+          jq -e '.accounts == 1 and .new == null and .kinds.mac == 0' totals/night.json
+          [ "$(date +%-H)" = 0 ] || jq -e '.accounts == 1 and .new == 0' totals/now.json
+          if sudo test -e backups/counting.db; then echo 'The copy for today stayed.'; exit 1; fi
 
           printf 'FROM tiptop-server:%s\nENV TIPTOP_HOST= TIPTOP_LISTEN=nowhere\n' "$BUILD" | docker build -t broken -
           if sudo ./tiptop-update broken; then echo 'It took a broken update.'; exit 1; fi

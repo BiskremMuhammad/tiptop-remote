@@ -1,5 +1,5 @@
 [Unit]
-Description=Count Tiptop's accounts, as totals only
+Description=Count Tiptop's accounts for the night, as totals only
 After=tiptop-backup.service
 [Service]
 Type=oneshot

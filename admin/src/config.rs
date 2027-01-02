@@ -61,7 +61,7 @@ pub struct Config {
     pub list_lives: Duration,
     /// Whether it looks by itself, every five minutes. Only the real one does.
     pub looks: bool,
-    /// The file with the night's totals. None: nobody counts.
+    /// The folder with the totals. None: nobody counts.
     pub totals: Option<PathBuf>,
     /// How long it waits before it asks a silent server once more.
     pub try_again: Duration,
