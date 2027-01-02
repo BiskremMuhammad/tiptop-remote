@@ -163,8 +163,9 @@ jobs:
           case "$made" in "rustc $wanted "*) ;; *) echo "rust-toolchain.toml says $wanted, but server/Dockerfile has $made. Raise both together."; exit 1;; esac
       - name: Test our machine's scripts with everything going wrong
         run: |
-          (cd server/deploy && shellcheck install.sh test.sh tiptop-update tiptop-verify tiptop-backup tiptop-restore)
+          (cd server/deploy && shellcheck install.sh test.sh tiptop-update tiptop-verify tiptop-backup tiptop-restore tiptop-count test-count.sh)
           sudo server/deploy/test.sh
+          sudo server/deploy/test-count.sh
       - name: Try the verifier on an image that GitHub itself made and signed the same way
         run: |
           image=ghcr.io/actions/actions-runner@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f

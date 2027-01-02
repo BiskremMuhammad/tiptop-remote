@@ -1,0 +1,53 @@
+#!/bin/bash
+# Once a night: how many accounts there are, how many came within a week, and what was online within a day, as totals for the dashboard.
+# It reads the night's copy, never the server's own data, and writes one small file, totals/today.json. Nothing about anybody is in it:
+# one to four is "under 5", as our privacy page says, and more is rounded down to 5, 10, 15, so that two nights or two numbers next to
+# each other tell less about what "under 5" hides. There is no sum of all devices: with the kinds next to it, it would tell more. What can't be known is null, never 0. When anything goes wrong, the file from before stays,
+# with its old day in it, and the dashboard says so.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+exec 8> .copying && flock 8 # Never while a copy is made or put back.
+today=$(date +%F) week=$(date -d '7 days ago' +%F)
+now=backups/tiptop-$today.db before=backups/tiptop-$week.db
+[ -f "$now" ] && [ ! -L "$now" ] || { echo "There is no copy from this night."; exit 1; }
+
+work=$(mktemp -d "$PWD/copying.XXXXXX") # tiptop-backup clears these away after a power cut.
+trap 'rm -rf "$work"' EXIT
+chmod 711 "$work"
+# Reading a broken file could be a trap, so root doesn't.
+ask() { # ask <copy> <question>
+    install -m 640 -g 65532 "$1" "$work/copy.db"
+    (cd / && HOME=/ timeout 300 setpriv --reuid 65532 --regid 65532 --clear-groups --no-new-privs sqlite3 -safe -readonly "$work/copy.db" "$2")
+}
+said() { # said <number>
+    [[ $1 =~ ^[0-9]{1,9}$ ]] || { echo "That is not a number." >&2; return 1; }
+    if [ "$1" -eq 0 ]; then echo 0; elif [ "$1" -lt 5 ]; then echo '"under 5"'; else echo $(($1 / 5 * 5)); fi
+}
+
+new=null
+ids='SELECT hex(id) FROM accounts ORDER BY 1'
+here=$(ask "$now" "$ids")
+if [ -f "$before" ] && [ ! -L "$before" ]; then
+    there=$(ask "$before" "$ids")
+    came=$(LC_ALL=C comm -13 <(echo "$there") <(echo "$here"))
+    new=$(said "$(grep -c . <<< "$came" || true)")
+fi
+# A device that stays connected is noted once an hour.
+since=$((($(stat -c %Y "$now") - 24 * 60 * 60) * 1000))
+online="FROM devices WHERE seen >= $since"
+all=$(ask "$now" "SELECT (SELECT count(*) FROM accounts), (SELECT count(DISTINCT account) $online),
+    (SELECT count(*) $online AND platform = 'mac'), (SELECT count(*) $online AND platform = 'ios'), (SELECT count(*) $online AND platform = 'android'),
+    (SELECT count(*) $online AND platform = 'windows'), (SELECT count(*) $online AND platform = 'linux')")
+IFS='|' read -r -a counts <<< "$all"
+
+json="{\"day\":\"$today\""
+names=(accounts people mac ios android windows linux)
+for i in "${!names[@]}"; do
+    number=$(said "${counts[i]:-}")
+    json+=",\"${names[i]}\":$number"
+done
+echo "$json,\"new\":$new}" > "$work/today.json"
+install -d -m 755 totals
+chmod 644 "$work/today.json"
+mv -T "$work/today.json" totals/today.json
