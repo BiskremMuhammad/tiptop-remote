@@ -141,11 +141,11 @@ function releaseKey(me) {
   const add = act({ what: 'addReleaseKey' }, async question => {
     await makePasskey(question, 'releasekey')
     await show()
-    if (who?.releaseKey) lineCard(who.releaseKey)
+    nameCard('release', () => { if (who?.releaseKey) lineCard(who.releaseKey) })
   })
   if (!key) return part('Only for releasing', null, row('Release to everybody', 'Made during the setup on the Mac', button('Make one', add)))
   return part('Only for releasing', null,
-    row('Release to everybody', `${key.name}, since ${when(key.made)}`, button('Remove', () => sure('Remove the release passkey?', [['You can’t release from here any more', 'A new one needs the setup on the Mac again'], ['Is the device lost?', 'Then run the setup on the Mac too. Only that shuts it out everywhere']], 'Remove', { what: 'removeReleaseKey' }))),
+    keyRow(key, () => sure(`Remove “${key.name}”?`, [['You can’t release from here any more', 'A new one needs the setup on the Mac again'], ['Is the device lost?', 'Then run the setup on the Mac too. Only that shuts it out everywhere']], 'Remove', { what: 'removeReleaseKey' })),
     // Nobody needs it after the setup.
     (!me.isReleaseSetUp || wanted()[1] === 'release') && row('Line for the setup', 'Only for your Mac', button('Show', () => lineCard(key))))
 }

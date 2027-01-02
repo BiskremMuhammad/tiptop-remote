@@ -122,23 +122,35 @@ td .i{display:block;margin:auto}
 .testers{table-layout:fixed}
 .testers th:first-child{width:37%;text-align:start;padding-inline-start:0;vertical-align:bottom}
 .testers thead img{height:52px;width:auto;margin:4px auto 12px}
-.testers td{height:64px;font-size:13px}
+.testers td{height:84px;font-size:13px;vertical-align:middle}
 .testers td:first-child{padding-inline-start:0}
 .who{display:flex;align-items:center;gap:12px;text-align:start;width:100%}
 .who>span:last-child{min-width:0}
 .who b{display:block;font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .who small{display:block}
 .who:hover b{color:var(--accent)}
-.dot .wide{margin-inline-start:-4px}
+.cell{display:grid;justify-items:center;gap:2px;color:var(--soft)}
+.cell .link{min-height:28px}
+.cell .has{color:var(--text)}
+.cell code{overflow-wrap:anywhere}
+.ask .big{height:96px;width:auto;margin-bottom:8px}
+.steps{display:grid;gap:12px;width:100%;text-align:start}
+.steps li{display:flex;align-items:center;gap:12px;min-height:44px}
+.steps li>span:first-child{width:28px;height:28px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--fill);font-size:13px;font-weight:600}
+.steps li>div{flex:1;min-width:0;overflow-wrap:anywhere}
 .under{margin:12px 4px 0;text-wrap:pretty}
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
 .tiles button{display:grid;justify-items:center;align-content:end;gap:8px;height:112px;padding:12px 4px;border-radius:14px;background:var(--fill);font-size:13px;line-height:1.2;font-weight:500;color:var(--soft)}
 .tiles img{height:48px;width:auto;opacity:.55;transition:opacity var(--quick)}
 .tiles [aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--text)}
 .tiles [aria-pressed=true] img{opacity:1}
-.todo{flex-wrap:wrap;gap:4px 16px}
-.todo>div:first-of-type{width:100%}
-.todo .link:first-of-type{margin-inline-start:-8px}
+
+/* Passkeys */
+.links{display:flex;flex:none;margin-inline-end:-8px}
+.rename{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;width:100%}
+.rename .field{flex:1;min-width:0;height:36px;padding:0 12px;margin-inline-start:-12px}
+.rename .said{width:100%;font-size:13px}
+.rename .said:empty{display:none}
 
 /* Releases */
 .choice{display:inline-flex;padding:4px;border-radius:14px;background:var(--fill);max-width:100%}
@@ -259,11 +271,20 @@ code{font:500 15px/1.6 ui-monospace,Menlo,monospace;user-select:all;overflow-wra
   .wide{display:none}
   .narrow{display:inline}
   .testers thead{display:none}
-  .testers tr{display:grid;grid-template-columns:repeat(3,1fr);padding:12px 0}
+  .testers tr{display:block;padding:12px 0}
   .testers tr+tr{border-top:1px solid var(--line)}
   .testers td{border:0;height:auto;padding:4px 0}
-  .testers td:first-child{grid-column:1/-1;padding-bottom:8px}
-  .testers td:not(:first-child)::before{content:attr(data-of);display:block;color:var(--soft)}
+  .testers td:first-child{display:block;padding-bottom:8px}
+  .testers td:not(:first-child){display:flex;align-items:center;gap:12px;min-height:44px;text-align:start;font-size:15px}
+  .testers td:not(:first-child)::before{content:attr(data-of);margin-inline-end:auto;color:var(--soft)}
+  .testers td.no{display:none}
+  .cell{display:flex;flex-direction:row-reverse;align-items:center;gap:4px}
+  .cell .link{min-height:44px;margin-inline-end:-8px}
+  .cell:has(.link)>.has{display:none}
+  .rename .field{flex-basis:100%;height:44px;margin:0}
+  .named{flex-wrap:wrap;gap:0}
+  .named>div:first-of-type{width:100%}
+  .named .links{margin-inline-start:-8px}
   .test{flex-wrap:wrap;gap:8px}
   .test>div:first-of-type{width:100%}
   .codes{grid-template-columns:auto}

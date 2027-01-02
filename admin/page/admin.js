@@ -79,7 +79,11 @@ async function makePasskey(question, to = 'passkey') {
   const wants = question.publicKey
   const made = await navigator.credentials.create({ publicKey: { ...wants, challenge: bytes(wants.challenge), user: { ...wants.user, id: bytes(wants.user.id) }, excludeCredentials: ids(wants.excludeCredentials) } })
   const { attestationObject, clientDataJSON } = made.response
-  return ask(to, { name: bestName(made), passkey: { id: made.id, rawId: text(made.rawId), type: made.type, response: { attestationObject: text(attestationObject), clientDataJSON: text(clientDataJSON) } } })
+  const taken = (who?.passkeys || []).map(one => one.name), best = bestName(made)
+  let name = best
+  for (let count = 2; taken.includes(name); count++) name = `${best} ${count}`
+  const saved = await ask(to, { name, passkey: { id: made.id, rawId: text(made.rawId), type: made.type, response: { attestationObject: text(attestationObject), clientDataJSON: text(clientDataJSON) } } })
+  return { ...saved, id: made.id }
 }
 
 let wrong = { '?no': 'That sign-in can’t open this page.', '?later': WHY.provider, '?busy': WHY.tooMany }[location.search] || ''
@@ -168,10 +172,11 @@ async function leave(provider) {
   location.href = (await ask('start', { provider, invitation: invitation() })).to
 }
 
-function recovery(codes) {
+/** $then: after a lost passkey it goes on where that one can be removed. */
+function recovery(codes, then = '') {
   wrong = ''
   door('Keep these codes safe', 'If you lose your passkeys, each of these helps once. You see them only now.',
-    el('div', { class: 'codes', translate: false }, ...codes.map(code => el('code', {}, code))), button('I kept them', show, 'main'))
+    el('div', { class: 'codes', translate: false }, ...codes.map(code => el('code', {}, code))), button('I kept them', () => { if (then) history.replaceState(null, '', then); return show() }, 'main'))
 }
 function authenticator(made) {
   door('Your authenticator app', 'Scan this, or type the key. Then type the code that the app shows.',
@@ -182,8 +187,9 @@ function authenticator(made) {
 function half(me) {
   const stop = button('Not now', async () => { await ask('out', {}); await show() })
   if (me.mustSetUp) {
-    return door('One more step', 'Make a passkey. From then on a fingerprint or a look is enough.' + (me.passkey ? ' Then remove the one you lost, at your sign-in.' : ''),
-      button('Make a passkey', async () => recovery((await makePasskey(await ask('setup', { what: 'addPasskey' }))).recovery), 'main'),
+    return door('One more step', 'Make a passkey. From then on a fingerprint or a look is enough.' + (me.passkey ? ' After that you can remove the one you lost.' : ''),
+      me.passkeys.length > 0 && part('The ones you have', null, ...me.passkeys.map(name => row(name))),
+      button('Make a passkey', async () => recovery((await makePasskey(await ask('setup', { what: 'addPasskey' }))).recovery, me.passkey && '/#/you'), 'main'),
       me.role !== 'super' && !me.passkey && button('Use an authenticator app', async () => authenticator(await ask('setup', { what: 'addCode' }))), stop)
   }
   door('Second step', '', me.passkey && button('Use your passkey', async () => { await ask('second', { passkey: await usePasskey(await ask('second/ask', {})) }); await show() }, 'main'),
@@ -317,7 +323,7 @@ const DRAW = {
       go('releases/' + id, `${PLATFORMS[id].name} testers don’t have ${newest}`, id !== 'mac' ? (isShipping ? 'It’s on its way' : 'It wasn’t sent') : { stopped: 'The signer has stopped', awake: 'It waits for the signer', silent: 'No sign of life from the signer', unknown: 'We can’t see the signer right now' }[signer]))
     if (newest && some.length && !now.mac.isOut) needs.unshift(go('releases/' + some[0], `Try ${newest} on your devices`, list(some.flatMap(id => names[id].split(', ')))))
     if (signer === 'silent' || signer === 'stopped' && now.mac.hasNewest) needs.push(go('server', signer === 'silent' ? 'No sign of life from the signer' : 'The signer has stopped', 'New Mac versions wait'))
-    if (me.testersToDo?.people) needs.push(go('testers', (me.testersToDo.people === 1 ? '1 tester' : me.testersToDo.people + ' testers') + ' to add or take off', 'At ' + list(me.testersToDo.at.map(id => STORES[id].whose))))
+    if (me.testersToDo?.people) needs.push(go('testers', (me.testersToDo.people === 1 ? '1 tester' : me.testersToDo.people + ' testers') + ' to add or remove', 'At ' + list(me.testersToDo.at.map(id => STORES[id].whose))))
     const tests = changes()[0]
     const running = [['server', board.server?.works], ['website', board.website]].filter(([, works]) => !works).map(([name]) => name)
     return [hero(title, note), el('nav', { class: 'line', 'aria-label': 'Versions' }, ...devices), el('div', { class: 'two' },
@@ -390,7 +396,8 @@ const DRAW = {
     }))
     return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Your sign-in'), el('p', {}, `${ROLES[me.role] || me.role}, ${me.email}`)), button('Sign out', async () => { await ask('out', {}); await again() })),
       el('div', { class: 'two' }, el('div', { class: 'stack' },
-        part('Passkeys', button('Add', act({ what: 'addPasskey' }, async question => { await makePasskey(question); await again() })), ...me.passkeys.map(one => row(one.name, 'Since ' + when(one.made), button('Remove', act({ what: 'removePasskey', id: one.id }, again))))),
+        part('Passkeys', button('Add', act({ what: 'addPasskey' }, async question => { const { id } = await makePasskey(question); await again(); nameCard(id) })),
+          ...me.passkeys.map(one => keyRow(one, () => sure(`Remove “${one.name}”?`, [['You can’t sign in with it any more', 'Everywhere else you’re signed out']], 'Remove', { what: 'removePasskey', id: one.id })))),
         releaseKey(me),
         part('If you lose them', null, row('Recovery codes', me.recoveryLeft + ' left', button('Make new ones', act({ what: 'newRecovery' }, made => recovery(made.recovery)))),
           // It doesn't sign a super admin in, so there is none to set up.
@@ -398,9 +405,72 @@ const DRAW = {
         part('Sign in with', null, ...Object.keys(NAMES).map(provider => me.ways.includes(provider) ? row(NAMES[provider], 'Added', button('Remove', act({ what: 'removeWay', provider }, again)))
           : row(NAMES[provider], 'Not added', button('Add', act({ what: 'addWay', provider }, made => { location.href = made.to })))))),
       el('div', { class: 'stack' }, part('Look', null, row('Appearance', 'Only in this browser', looks)),
-        part('Signed in', button('Sign out everywhere', async () => { await ask('out/everywhere', {}); await again() }), ...me.sessions.map(one => row(one.browser, one.isThis ? 'This one' : 'Last used ' + when(one.used)))),
-        part('What happened', null, ...me.log.map(one => HAPPENED[one.what] ? row(HAPPENED[one.what], [When(one.at), NAMES[one.about] || one.about].filter(Boolean).join(', ')) : row(happened(one, 'You'), When(one.at))))))]
+        part('Signed in', button('Sign out everywhere', async () => { await ask('out/everywhere', {}); await again() }), ...me.sessions.map(one => row(one.browser, (one.isThis ? 'This one' : 'Last used ' + when(one.used)) + (one.passkey ? `. With “${one.passkey}”` : '')))),
+        part('What happened', null, ...me.log.map(logRow))))]
   },
+}
+
+/* ---------- Passkeys ---------- */
+
+/** Which one has its name open right now: its id, or 'release'. */
+let naming = null
+const nameField = value => el('input', { class: 'field', value, maxLength: 40, autocomplete: 'off', 'aria-label': 'Name' })
+const rename = (id, name) => ask('passkey/name', { ...(id !== 'release' && { id }), name })
+/** A passkey with its name. Without an id it is the one for releasing. */
+function keyRow({ id = 'release', name, made }, remove) {
+  const toRow = () => main.querySelector(`[data-key="${id}"] .link`)?.focus()
+  const back = () => { naming = null; drawn = ''; draw(); toRow() }
+  if (naming !== id) {
+    const one = row(name, 'Added ' + when(made), el('div', { class: 'links' }, button('Rename', () => {
+      naming = id
+      drawn = ''
+      draw()
+      main.querySelector('.rename .field').select()
+    }), button('Remove', remove)))
+    one.classList.add('named')
+    one.dataset.key = id
+    one.querySelectorAll('.link').forEach(link => link.setAttribute('aria-label', `${link.textContent} ${name}`))
+    return one
+  }
+  const field = nameField(name), line = el('p', { class: 'said', role: 'alert' })
+  const save = el('button', { type: 'submit', class: 'link' }, 'Save'), all = el('form', { class: 'rename' }, field, save, button('Cancel', back), line)
+  field.oninput = () => { save.disabled = !field.value.trim() }
+  field.onkeydown = event => { if (event.key === 'Escape') back() }
+  all.onsubmit = async event => {
+    event.preventDefault()
+    save.disabled = true
+    try {
+      await rename(id, field.value)
+      naming = null
+      await show()
+      toRow()
+    } catch (error) {
+      if (error.message === 'out') return show()
+      line.textContent = reason(error)
+      save.disabled = false
+    }
+  }
+  return el('div', { class: 'row' }, all)
+}
+/** After the device's own sheet. The passkey is saved by then, so closing this loses nothing. */
+function nameCard(id, then) {
+  const one = id === 'release' ? who?.releaseKey : who?.passkeys?.find(other => other.id === id)
+  if (!one) return
+  const field = nameField(one.name), save = doing('Done', async () => { await rename(id, field.value); await done(); then?.() })
+  field.oninput = () => { save.disabled = !field.value.trim() }
+  field.onkeydown = event => { if (event.key === 'Enter' && !save.disabled) save.click() }
+  asking(el('h2', {}, 'Your passkey is saved'), el('p', {}, 'Give it a name you’ll know later.'), el('label', {}, 'Name', field), el('div', { class: 'end' }, said(), save))
+  field.select()
+}
+/** What stands first when the line is about a passkey. The log keeps the name from that time. */
+const ABOUT_KEY = { passkeyAdded: name => `Passkey “${name}” added`, passkeyRemoved: name => `Passkey “${name}” removed`, passkeyRenamed: name => name,
+  releaseKeyAdded: name => `Release passkey “${name}” added`, releaseKeyRemoved: name => `Release passkey “${name}” removed`, releaseKeyRenamed: name => name }
+function logRow(one) {
+  const at = When(one.at)
+  if (ABOUT_KEY[one.what] && one.about) return row(ABOUT_KEY[one.what](one.about), at)
+  if (HAPPENED[one.what]) return row(HAPPENED[one.what], [at, NAMES[one.about] || one.about.replace(/^(code|passkey), /, (_, how) => ({ code: 'Authenticator app, ', passkey: 'Passkey, ' })[how])].filter(Boolean).join('. '))
+  const [about, key] = one.what === 'released' ? one.about.split(', with ') : [one.about]
+  return row(happened({ ...one, about }, 'You'), at + (key ? `. With ${key}` : ''))
 }
 
 /* ---------- The team ---------- */
@@ -422,7 +492,8 @@ function happened({ what, about }, who) {
 function doing(words, work, kind = 'main') {
   const one = el('button', { type: 'button', class: kind }, words)
   one.onclick = async () => {
-    const line = card.querySelector('.said')
+    // In a table there is no such line.
+    const line = one.closest('dialog')?.querySelector('.said') || {}
     one.disabled = true
     line.textContent = ''
     try {
@@ -435,8 +506,8 @@ function doing(words, work, kind = 'main') {
   }
   return one
 }
-function copying(link, kind) {
-  const copy = doing('Copy link', async () => {
+function copying(link, kind, words = 'Copy link') {
+  const copy = doing(words, async () => {
     try {
       await navigator.clipboard.writeText(link)
       copy.textContent = 'Copied'
@@ -532,6 +603,7 @@ function inside(me) {
   const isNew = shown !== wanted()[0]
   who = me
   shown = wanted()[0]
+  if (isNew) naming = null
   drawn = ''
   frame()
   main.className = isNew ? 'new' : ''
