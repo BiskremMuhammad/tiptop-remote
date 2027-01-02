@@ -145,6 +145,14 @@ async function insights(browser) {
     must((await one.tab.locator('#main').innerText()).includes(words) && !/NaN|undefined|null/.test(await one.tab.locator('#main').innerText()) && !one.errors.length, words)
     await one.context.close()
   }
+  const group = (weeks, people, two, online) => ({ weeks, people, two, online, phone: 0 }), weeks = async (week, month) => {
+    const one = await open(counted([null, 2], { week: { day: '2027-01-08', week, month } })), says = (await one.tab.locator('.stay').allInnerTexts()).map(text => text.split('\n').filter(Boolean).slice(1).join(', '))
+    must(!one.errors.length && (await one.tab.locator('.count').innerText()).includes('last on 8 Jan') && !/came back/.test(await one.tab.locator('#main').innerText()), 'the week says its day')
+    await one.context.close()
+    return says.join('; ')
+  }
+  must(await weeks(group(1, 36, 30, 'all but a few'), null) === '30 of 36, who joined a week ago; All but a few, of 36 who joined a week ago; Too few people, It needs at least 5 who joined a month ago.', 'new people: a number, a word, or too few')
+  must(await weeks(group(4, 9, 0, 9), group(2, 6, 0, 'some')) === '0 of 9, who joined 1 to 5 weeks ago; 9 of 9, who joined 1 to 5 weeks ago; Some, of 6 who joined 1 to 2 months ago', 'weeks that were counted together say so')
   const none = await open({ ...counted([]), use: null })
   must(/isn’t counted yet/.test(await none.tab.locator('#main').innerText()), 'without a count it says so')
   await none.context.close()
