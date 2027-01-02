@@ -6,6 +6,7 @@ use crate::{
     fail::{Fail, Result},
     secret::Cookie,
     store::{self, now},
+    totals,
 };
 use axum::{
     Json,
@@ -99,6 +100,7 @@ pub fn start(app: &Arc<App>) {
         let mut asked: Option<Instant> = None;
         loop {
             look(&app).await;
+            totals::look(&app);
             if asked.is_none_or(|asked| asked.elapsed() >= ASK_GITHUB_AGAIN) {
                 asked = Some(Instant::now());
                 let is_silent = match ask_github(&app).await {
@@ -461,7 +463,7 @@ pub async fn insights(
     Query(asked): Query<Asked>,
 ) -> Result<Json<Value>> {
     let cookie = Cookie::Session.read(&headers).ok_or(Fail::OUT)?;
-    let (looks, ships) = app.store.with(|db| {
+    let (looks, ships, days) = app.store.with(|db| {
         store::is_session(db, &cookie)?
             .then_some(())
             .ok_or(Fail::OUT)?;
@@ -473,7 +475,7 @@ pub async fn insights(
             .prepare("SELECT body FROM ships ORDER BY run DESC LIMIT ?1")?
             .query_map([RELEASES_SHOWN as i64], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        Ok((looks, ships))
+        Ok((looks, ships, totals::shown(&app, db)?))
     })?;
     let said = said(&app);
     let ships = ships
@@ -490,6 +492,7 @@ pub async fn insights(
     // No clock on earth is further away.
     let east = asked.east.clamp(-14 * 60, 14 * 60);
     Ok(Json(json!({
+        "use": days,
         "server": server(&looks, now(), east),
         "github": { "at": said.at, "isSilent": said.is_silent, "ships": ships, "downloads": said.downloads },
     })))

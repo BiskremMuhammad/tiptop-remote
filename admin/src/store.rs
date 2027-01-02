@@ -128,6 +128,10 @@ CREATE TABLE IF NOT EXISTS release_keys (
     key BLOB NOT NULL,
     made INTEGER NOT NULL
 ) STRICT;
+-- How many people use Tiptop, each night, as totals only. For 400 days, and by kind of device never an exact number below five.
+CREATE TABLE IF NOT EXISTS totals (day TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT;
+-- Once a week, of those who joined a week and a month before: how many have two devices, and how many were online. Also for 400 days.
+CREATE TABLE IF NOT EXISTS weeks (day TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT;
 -- With which passkey somebody signed in, only to show its name. A session with a code isn't in it.
 CREATE TABLE IF NOT EXISTS session_passkeys (
     session BLOB PRIMARY KEY REFERENCES sessions ON DELETE CASCADE,

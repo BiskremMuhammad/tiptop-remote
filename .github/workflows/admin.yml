@@ -58,7 +58,8 @@ jobs:
           health | grep "$BUILD"
           curl -sf -H "Host: admin.example.com" http://127.0.0.1:8791/ | grep '<title>Tiptop</title>'
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8791/)" = 404 ] # Without its name it shows nothing.
-          [ "$(docker inspect -f '{{.Config.User}}{{range .Mounts}} {{.Destination}}{{end}}' tiptop-admin)" = '65532:65532 /data' ]
+          # Its own data, and of the server only the totals, which it can't change.
+          docker inspect -f '{{.Config.User}}{{range .Mounts}}{{println}}{{.Source}} {{.Destination}} {{.RW}}{{end}}' tiptop-admin | sed 's|^/.*/tiptop_admin_data/_data |its-own |' | LC_ALL=C sort | diff - <(printf '/opt/tiptop/totals /totals false\n65532:65532\nits-own /data true\n' | LC_ALL=C sort)
           [ "$(sudo stat -c '%U %a' admin.env)" = 'root 600' ]
           database=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_admin_data)/admin.db
           sudo sqlite3 "$database" "INSERT INTO users VALUES (zeroblob(16), 'first', 'viewer', 0)"

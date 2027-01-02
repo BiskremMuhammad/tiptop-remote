@@ -61,6 +61,8 @@ pub struct Config {
     pub list_lives: Duration,
     /// Whether it looks by itself, every five minutes. Only the real one does.
     pub looks: bool,
+    /// The folder with the totals. None: nobody counts.
+    pub totals: Option<PathBuf>,
     /// How long it waits before it asks a silent server once more.
     pub try_again: Duration,
     /// What it needs to release. Without it there is no button.
@@ -80,6 +82,7 @@ impl Config {
             places: Places::default(),
             list_lives: Duration::from_secs(30),
             looks: false,
+            totals: None,
             try_again: Duration::from_secs(15),
             release: None,
             build: String::new(),
@@ -123,6 +126,7 @@ impl Config {
             );
         }
         config.looks = true;
+        config.totals = get("ADMIN_TOTALS").map(PathBuf::from);
         // Anything wrong here only takes the button away. It never keeps the page from starting.
         let release = [
             "ADMIN_RELEASE_APP",
