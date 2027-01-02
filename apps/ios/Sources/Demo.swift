@@ -17,6 +17,8 @@ struct Demo {
 
     private static let environment = ProcessInfo.processInfo.environment
     static var isOn: Bool { environment["TIPTOP_DEMO"] != nil }
+    /// TIPTOP_REPORT=ask, off, on or sent shows the weekly report: its question, or what Settings has. =third: the question comes after the next computer.
+    static let report = environment["TIPTOP_REPORT"].flatMap(WeeklyReport.Scene.init).map { WeeklyReport.pretend($0, .ios) }
     static func ifAsked() throws -> Demo? { try isOn ? Demo() : nil }
 
     private init() throws {

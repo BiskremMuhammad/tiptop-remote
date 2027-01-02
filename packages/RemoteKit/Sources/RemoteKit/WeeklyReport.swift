@@ -34,7 +34,9 @@ public final class WeeklyReport {
         /// When the report about that week goes out.
         var plan: Plan?
     }
-    private struct Plan: Codable, Equatable { var week: Int, at: Date }
+    /// `left`: its moment passed while nobody had the app open, and so many seconds of it being open are still to wait. They go on the next time,
+    /// because on a phone it is often open for less than a minute or two.
+    private struct Plan: Codable, Equatable { var week: Int, at: Date, left: Double? = nil }
     private var saved: Saved?
 
     /// The one that opens or is open. Only one can be.
@@ -75,7 +77,7 @@ public final class WeeklyReport {
         if defaults.bool(forKey: Self.on), let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             (self.saved, isOn) = (saved, true)
             // The app wasn't open then.
-            if let plan = saved.plan, plan.at <= now() { self.saved?.plan?.at = soon }
+            if let plan = saved.plan, plan.at <= now() { self.saved?.plan = soon(plan) }
             tick()
         } else { forget() }
     }
@@ -213,7 +215,10 @@ public final class WeeklyReport {
 
     // MARK: Sending
 
-    private var soon: Date { now().addingTimeInterval(random(60...600)) }
+    private func soon(_ plan: Plan) -> Plan {
+        let left = plan.left ?? random(60...600)
+        return Plan(week: plan.week, at: now().addingTimeInterval(left), left: left)
+    }
 
     private func tick() {
         timer?.invalidate()
@@ -236,10 +241,11 @@ public final class WeeklyReport {
             if let plan = next.plan, plan.week == over {
                 let late = now.timeIntervalSince(plan.at)
                 // The device slept then. As if the app opens now.
-                if late > 180 { next.plan?.at = soon } else if late >= 0 { return send(over, next) }
+                if late > 180 { next.plan = soon(plan) } else if late >= 0 { return send(over, next) } else if plan.left != nil { next.plan?.left = -late }
             } else {
                 let moment = NoteWeek.start(over + 1).addingTimeInterval(random(0...(2 * 24 * 60 * 60 - 1)))
-                next.plan = Plan(week: over, at: moment > now ? moment : soon)
+                let plan = Plan(week: over, at: moment)
+                next.plan = moment > now ? plan : soon(plan)
             }
         }
         guard next != saved else { return }
@@ -261,17 +267,19 @@ public final class WeeklyReport {
 
     #if DEBUG
     /// For looking at the screens. Nothing is kept or sent.
-    public enum Scene: String { case ask, off, on, sent }
-    public static func pretend(_ scene: Scene) -> WeeklyReport {
+    /// `third`: two were opened, so after the next one the question comes.
+    public enum Scene: String { case ask, off, on, sent, third }
+    public static func pretend(_ scene: Scene, _ kind: WeeklyNote.Kind) -> WeeklyReport {
         let name = "tiptop-demo-report", defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let report = WeeklyReport(folder: .temporaryDirectory.appending(path: name), defaults: defaults, kind: .mac, tells: [], version: { .newest }, send: nil)
+        let report = WeeklyReport(folder: .temporaryDirectory.appending(path: name), defaults: defaults, kind: kind, tells: [], version: { .newest }, send: nil)
         report.isAsking = scene == .ask
-        report.wasAsked = true
+        report.wasAsked = scene != .third
+        if scene == .third { report.openings = 2 }
         if scene == .on || scene == .sent { report.set(true) }
         if scene == .sent {
             let count = NoteCount(opened: 12, worked: 9, failed: ["noAnswer": 2, "line": 1], pictures: ["1to2": 9], seconds: 85 * 60, days: [0, 1, 3, 4], home: 8, internet: 1, computers: ["mac"], used: ["clipboard", "zoom"])
-            report.saved?.last = Sent(note: count.note(0, kind: .mac, app: .newest, tells: [.clipboard, .files, .secondDisplay, .keyMapping, .zoom], firstNote: false, firstInBlock: false), on: NoteWeek.start(1))
+            report.saved?.last = Sent(note: count.note(0, kind: kind, app: kind == .mac ? .newest : .unknown, tells: [.clipboard, .files, .secondDisplay, .keyMapping, .zoom], firstNote: false, firstInBlock: false), on: NoteWeek.start(1))
         }
         return report
     }

@@ -9,13 +9,18 @@ final class ClipboardSync {
     private let channel: SecureChannel
     private let board = UIPasteboard.general
     private var seen: Int
+    /// What was copied before this can go over too, but isn't what `shared` is for.
+    private let before: Int
+    /// A text that was copied since then went over, either way. Never which one.
+    var shared: (() -> Void)?
     private var isOpen = true
     /// Nothing goes either way. What comes meanwhile is gone.
     var isBehindLock = false
 
     init(channel: SecureChannel, sendsCurrent: Bool) {
         self.channel = channel
-        seen = sendsCurrent ? -1 : board.changeCount
+        before = board.changeCount
+        seen = sendsCurrent ? -1 : before
     }
 
     func stop() { isOpen = false }
@@ -40,6 +45,7 @@ final class ClipboardSync {
         seen = board.changeCount
         guard let text, !text.isEmpty, text.utf8.count <= Clipboard.limit else { return }
         try? channel.send(.clipboard, json: Clipboard(text: text))
+        if board.changeCount != before { shared?() }
     }
 
     func receive(_ clipboard: Clipboard) {
@@ -47,5 +53,6 @@ final class ClipboardSync {
         // Only on this device: Apple's own shared clipboard would send it back to where it came from, and round again.
         board.setItems([["public.utf8-plain-text": clipboard.text]], options: [.localOnly: true])
         seen = board.changeCount
+        shared?()
     }
 }

@@ -39,10 +39,8 @@ final class RemoteSession {
         clipboard = ClipboardSync(channel: channel, sendsCurrent: true)
         files = SharedFiles(channel: channel, computer: name)
         screen.start(clipboard)
-        // After the clipboard was made, which sends at once what was copied before.
-        #if os(macOS)
+        // After the clipboard was made, which on a Mac sends at once what was copied before.
         clipboard.shared = { [controls] in controls.used?(.clipboard) }
-        #endif
         files.moved = { [controls] in controls.used?(.files) }
         displays.chose = { [controls] in controls.used?(.secondDisplay) }
         controls.choiceChanged = { [displays] in displays.isChoiceOpen = $0 }

@@ -11,8 +11,17 @@ struct SettingsView: View {
     @AppStorage(ClipboardSync.setting) private var clipboard = true
     @AppStorage(KeySwap.setting) private var altIsCommand = false
     @AppStorage(SmallControls.setting) private var hasSmallControls = false
+    @State private var showsReport = false
 
     var body: some View {
+        ZStack {
+            all.opacity(showsReport ? 0 : 1).disabled(showsReport).accessibilityHidden(showsReport)
+            if showsReport, let sent = model.report?.last { LastReportPage(sent: sent) { showsReport = false }.transition(.opacity) }
+        }
+        .animation(Theme.quick, value: showsReport)
+    }
+
+    private var all: some View {
         ScrollingPage(above: 52, done: done) {
             VStack(spacing: 24) {
                 Text("Settings").font(.system(size: Theme.text(30), weight: .semibold))
@@ -26,6 +35,7 @@ struct SettingsView: View {
                         Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)
                     }
                 }
+                if let report = model.report { Panel("Make Tiptop better") { ReportRows(report: report) { showsReport = true } } }
                 Panel("Experience") {
                     ThemePicker()
                     Line()

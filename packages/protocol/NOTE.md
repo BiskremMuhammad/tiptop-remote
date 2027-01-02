@@ -9,7 +9,7 @@ Somebody who said yes lets this device tell us once a week how well Tiptop works
 `POST /v1/note`, JSON, at most 1024 bytes. On a connection of its own, without `Authorization` and cookies: a request with either is refused. Add no name of the app or system to the headers.
 
 - **The week** is a whole one in UTC, Monday to Sunday. The server takes it only in the week after it. The first one is 2027-01-04.
-- **When:** once, at a random moment in the first two days after the week. If the app wasn't open then, 1 to 10 minutes after it next opens. After the following week it is thrown away.
+- **When:** once, at a random moment in the first two days after the week. If the app wasn't open then, after it was open for 1 to 10 minutes more, all times together: on a phone it is often open only for a moment. Only while it is open, and never with a right to run in the background. After the following week it is thrown away.
 - **Mark it as sent first, then send it, and never try again.** The answer doesn't matter: 200, 400, 404 while the entrance is closed, 413, 429, or none. The app says nothing about it.
 - **A week without an opening is sent too,** with zeros, as long as the person had said yes before it ended.
 - Debug copies and tests never send.
@@ -28,8 +28,9 @@ So that all four apps count alike:
 - **`rougher`:** no app can tell this today, because only the other computer knows. So it is missing everywhere.
 - **`clipboard`:** a text that was copied during the session went over, in either direction. Only yes or no, never how much or what. What was copied before the session and comes along at its start doesn't count.
 - **`files`:** one began to go over, in either direction. **`secondDisplay`:** the person chose another display. **`keyMapping`:** a key went over as another one, because "Alt works as Command" is on. **`zoom`:** the picture was closer than all of it.
-- **`dictation`:** the Mac can't tell, because the system does that itself. So it is missing there.
-- **The question** comes once, after the third opening that worked and its session are over. That number is the only thing kept before an answer.
+- **`dictation`:** the Mac can't tell, because the system does that itself. So it is missing there. Elsewhere it is words that were spoken into the on-screen keyboard and went over. Only yes or no, never what was said or how much.
+- **A phone that left the app for a moment** and comes back to the same session, or not in time, had one opening. What ends while the app is away was closed here, so it isn't `lost`.
+- **The question** comes once, after the third opening that worked and its session are over. That number is the only thing kept before an answer. Never over an open session, and not in the moment in which somebody comes back to the app.
 
 ## The fields
 
@@ -52,8 +53,8 @@ One object, in any order. Everything is required unless it says "may be missing"
 | `rougher` | the picture was less sharp because the line was slow: `"never"`, `"some"` (in some sessions), `"most"`. May be missing |
 | `computers` | which kinds were opened and worked: `{"mac": true, "windows": false}` |
 | `used` | `clipboard`, `files`, `secondDisplay`, `keyMapping`, `dictation`, `zoom`, each `true` or `false`. Each may be missing, the object not |
-| `firstNote` | this device never sent one before |
-| `firstInBlock` | the first week in this block with an opening. Blocks are four weeks, counted from Monday 2027-01-04 |
+| `firstNote` | none went out from this device since this was last switched on. Switching it off forgets everything, so a device can say this more than once |
+| `firstInBlock` | the first week in this block with an opening. Blocks are four weeks, counted from Monday 2027-01-04. Said twice in a block if it was switched off and on again in between |
 
 "Usual" is the group with the most openings in it. If two have the same number, the slower one.
 

@@ -9,6 +9,8 @@ final class AppModel {
     /// Nil when this copy was built without a server.
     let account: AccountService?
     let firstStart: FirstStartMemory
+    /// Nil without a server that could take one.
+    let report: WeeklyReport?
     /// Nil without an account server.
     private(set) var notices: Notices?
     @ObservationIgnored private var isAway = false
@@ -29,6 +31,8 @@ final class AppModel {
         if let demo = try Demo.ifAsked() {
             (viewer, pin, account, firstStart) = (demo.viewer, demo.pin, demo.account, FirstStartMemory(demo: FirstStartMemory.scene))
             notices = SystemNotices.demo(demo.account)
+            report = Demo.report
+            viewer.report = report
             return
         }
         #endif
@@ -64,6 +68,16 @@ final class AppModel {
             try AccountService(server: $0, lists: PlainLists(folder), viewerKey: own.viewer, deviceKey: own.device, name: name, platform: .ios, look: nil)
         }
         firstStart = FirstStartMemory()
+        report = AccountSetup.server.flatMap(ReportSender.init).map { sender in
+            #if DEBUG
+            let send: (@Sendable (Data) async -> Void)? = nil
+            #else
+            let send: (@Sendable (Data) async -> Void)? = { await sender.send($0) }
+            #endif
+            // The App Store updates the app, and doesn't tell it whether there is a newer one.
+            return WeeklyReport(folder: folder.appending(path: "WeeklyReport"), kind: .ios, tells: WeeklyNote.Use.allCases, version: { .unknown }, send: send)
+        }
+        viewer.report = report
         if let account { join(account, own) }
         search()
     }

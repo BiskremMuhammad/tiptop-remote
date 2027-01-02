@@ -238,6 +238,30 @@ import Testing
         #expect(device.raw.count == 1)
     }
 
+    /// A phone's app is open for a minute or two at a time, and may be stopped in between.
+    @Test func openOnlyForMomentsItGoesOutAllTheSame() async throws {
+        let device = Device()
+        device.report.set(true)
+        device.now = NoteWeek.start(1).addingTimeInterval(3 * 24 * 60 * 60)
+        // 330 seconds are to wait.
+        var rounds = 0
+        while device.raw.isEmpty, rounds < 12 {
+            if rounds % 2 == 0 { device.report = device.start() }
+            device.report.look()
+            for _ in 0..<2 { device.pass(60); device.report.look() }
+            try await device.settle()
+            rounds += 1
+            device.now += 2 * 60 * 60
+        }
+        #expect(device.raw.count == 1 && rounds == 3)
+    }
+
+    @Test func theIPhoneTellsDictation() {
+        let note = NoteCount(opened: 1, worked: 1, used: ["dictation"]).note(0, kind: .ios, app: .unknown, tells: WeeklyNote.Use.allCases, firstNote: false, firstInBlock: false)
+        #expect(note.used == ["clipboard": false, "files": false, "secondDisplay": false, "keyMapping": false, "dictation": true, "zoom": false])
+        #expect(note.rows.contains(.init(name: "Used", value: "Dictation")) && note.rows.contains(.init(name: "This device", value: "iPhone or iPad")))
+    }
+
     @Test func afterTheFollowingWeekItIsThrownAway() async throws {
         let device = Device()
         device.report.set(true)
