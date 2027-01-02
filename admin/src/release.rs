@@ -4,7 +4,7 @@ use crate::{
     App, board,
     fail::{Fail, Result},
     job::{Done, Held, Job, Platform, Released, Settings},
-    second::{Asked, New, browser, session},
+    second::{Asked, New, browser, label, session},
     secret::{Cookie, Hash},
     store::{self, User, now},
 };
@@ -71,7 +71,7 @@ pub async fn add_key(
             .finish_passkey_registration(&new.passkey, &state)
             .map_err(|_| Fail::NO)?;
         let key = public(&passkey).ok_or(Fail::NO)?;
-        let name = browser(&headers);
+        let name = label(&new.name).unwrap_or_else(|| browser(&headers));
         let add = "INSERT OR IGNORE INTO release_keys (user, id, name, key, made) VALUES (?1, ?2, ?3, ?4, ?5)";
         if db.execute(add, params![user.id, passkey.cred_id(), name, key, now()])? == 0 {
             return Err(Fail::NO);
@@ -82,10 +82,11 @@ pub async fn add_key(
 }
 
 pub fn remove_key(db: &Transaction, user: &User) -> Result<()> {
-    if db.execute("DELETE FROM release_keys WHERE user = ?1", [user.id])? == 0 {
-        return Err(Fail::NOT_HERE);
-    }
-    store::note(db, user, "releaseKeyRemoved", "")
+    let remove = "DELETE FROM release_keys WHERE user = ?1 RETURNING name";
+    let name: Option<String> = db
+        .query_row(remove, [user.id], |row| row.get(0))
+        .optional()?;
+    store::note(db, user, "releaseKeyRemoved", &name.ok_or(Fail::NOT_HERE)?)
 }
 
 /// For "Your sign-in". The public half is no secret: the owner carries it to where it counts.

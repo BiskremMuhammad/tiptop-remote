@@ -33,6 +33,8 @@ impl Fail {
     pub const ALREADY_TESTS: Fail = Fail(StatusCode::CONFLICT, "alreadyTests");
     pub const TOO_MANY_TESTERS: Fail = Fail(StatusCode::CONFLICT, "tooManyTesters");
     pub const NO_PLATFORM: Fail = Fail(StatusCode::BAD_REQUEST, "noPlatform");
+    /// Nothing that can be seen was typed.
+    pub const NO_NAME: Fail = Fail(StatusCode::BAD_REQUEST, "noName");
     pub const NO_ADDRESS: Fail = Fail(StatusCode::BAD_REQUEST, "noAddress");
     pub const BUSY: Fail = Fail(StatusCode::TOO_MANY_REQUESTS, "tooMany");
     /// Google's or Apple's keys can't be had right now.

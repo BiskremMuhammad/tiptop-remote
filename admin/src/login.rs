@@ -279,8 +279,16 @@ pub async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<
         };
         let has = |table| Ok::<_, Fail>(store::count(db, table, &user.id)? > 0);
         let (passkey, code) = (has("passkeys")?, has("authenticators")? && !user.is_super());
+        // Which ones may be lost. Google or Apple alone doesn't show it.
+        let names: Vec<String> = match is_recovered {
+            true => db
+                .prepare("SELECT name FROM passkeys WHERE user = ?1 ORDER BY made")?
+                .query_map([user.id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?,
+            false => vec![],
+        };
         Ok(Json(json!({ "state": "half", "email": user.email, "role": user.role, "passkey": passkey, "code": code,
-            "recovery": has("recovery")?, "mustSetUp": is_recovered || !(passkey || code) })))
+            "recovery": has("recovery")?, "passkeys": names, "mustSetUp": is_recovered || !(passkey || code) })))
     })
 }
 
@@ -306,10 +314,11 @@ fn inside(db: &rusqlite::Transaction, user: &User, cookie: &Hash) -> Result<Valu
         },
     )?;
     let sessions = list(
-        "SELECT hash, made, used, browser FROM sessions WHERE user = ?1 ORDER BY used DESC",
+        "SELECT hash, sessions.made, used, browser, name FROM sessions LEFT JOIN session_passkeys ON session = hash LEFT JOIN passkeys ON id = passkey
+            WHERE sessions.user = ?1 ORDER BY used DESC",
         &|row| {
             Ok(
-                json!({ "isThis": row.get::<_, Hash>(0)? == *cookie, "made": row.get::<_, i64>(1)?, "used": row.get::<_, i64>(2)?, "browser": row.get::<_, String>(3)? }),
+                json!({ "isThis": row.get::<_, Hash>(0)? == *cookie, "made": row.get::<_, i64>(1)?, "used": row.get::<_, i64>(2)?, "browser": row.get::<_, String>(3)?, "passkey": row.get::<_, Option<String>>(4)? }),
             )
         },
     )?;

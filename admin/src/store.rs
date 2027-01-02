@@ -128,6 +128,11 @@ CREATE TABLE IF NOT EXISTS release_keys (
     key BLOB NOT NULL,
     made INTEGER NOT NULL
 ) STRICT;
+-- With which passkey somebody signed in, only to show its name. A session with a code isn't in it.
+CREATE TABLE IF NOT EXISTS session_passkeys (
+    session BLOB PRIMARY KEY REFERENCES sessions ON DELETE CASCADE,
+    passkey BLOB NOT NULL REFERENCES passkeys ON DELETE CASCADE
+) STRICT;
 ";
 
 pub struct Store(Mutex<Connection>);

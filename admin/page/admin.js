@@ -5,9 +5,9 @@ const card = document.getElementById('card')
 const root = document.documentElement
 const NAMES = { google: 'Google', apple: 'Apple' }
 const HAPPENED = {
-  firstSignIn: 'First sign-in', signedIn: 'Signed in', signedOut: 'Signed out', signedOutEverywhere: 'Signed out everywhere', passkeyAdded: 'Passkey added', passkeyRemoved: 'Passkey removed',
+  firstSignIn: 'First sign-in', signedIn: 'Signed in', signedOut: 'Signed out', signedOutEverywhere: 'Signed out everywhere', passkeyAdded: 'Passkey added', passkeyRemoved: 'Passkey removed', passkeyRenamed: 'Passkey renamed',
   codeAdded: 'Authenticator added', codeRemoved: 'Authenticator removed', recoveryMade: 'New recovery codes', recoveryUsed: 'Recovery code used', wayAdded: 'Sign-in added', wayRemoved: 'Sign-in removed',
-  secondStepForgotten: 'Second step reset', releaseKeyAdded: 'Release passkey added', releaseKeyRemoved: 'Release passkey removed',
+  secondStepForgotten: 'Second step reset', releaseKeyAdded: 'Release passkey added', releaseKeyRemoved: 'Release passkey removed', releaseKeyRenamed: 'Release passkey renamed',
 }
 const ROLES = { super: 'Super admin', admin: 'Admin', support: 'Support', viewer: 'Viewer' }
 const WHY = {
@@ -16,7 +16,7 @@ const WHY = {
   notYours: 'Your role can’t do that.', yourself: 'Another super admin has to do that.', theirPasskeyFirst: 'They need a passkey first.', already: 'They’re in the team already.',
   alreadyTests: 'They’re a tester already.', tooManyTesters: 'There are too many testers.', noPlatform: 'Choose what they test.',
   github: 'GitHub doesn’t answer. Try again in a moment.', another: 'Another version waits now. Look again.', noReleaseKey: 'Releasing is set up on the Mac first.',
-  noAddress: 'That isn’t an email address.', notHere: 'That isn’t there any more.',
+  noAddress: 'That isn’t an email address.', noName: 'Type a name.', notHere: 'That isn’t there any more.',
 }
 
 // Every text goes in as text, never as HTML.
@@ -54,12 +54,32 @@ async function usePasskey(question) {
   return { id: made.id, rawId: text(made.rawId), type: made.type,
     response: { authenticatorData: text(authenticatorData), clientDataJSON: text(clientDataJSON), signature: text(signature), userHandle: userHandle && text(userHandle) } }
 }
+/** Who keeps passkeys, by the number that each one puts into a new one. From the public list at github.com/passkeydeveloper/passkey-authenticator-aaguids. */
+const KEEPERS = {
+  'fbfc3007-154e-4ecc-8c0b-6e020557d7bd': 'Apple Passwords', 'dd4ec289-e01d-41c9-bb89-70fa845d4bf2': 'Apple Passwords', 'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4': 'Google Password Manager',
+  'adce0002-35bc-c60a-648b-0b25f1f05503': 'Chrome', '771b48fd-d3d4-4f74-9232-fc157ab0507a': 'Edge', 'b5397666-4885-aa6b-cebf-e52262a439a2': 'Chromium',
+  '08987058-cadc-4b81-b6e1-30de50dcbe96': 'Windows Hello', '9ddd1817-af5a-4672-a2b9-3e3dd95000a9': 'Windows Hello', '6028b017-b1d4-4c02-b4b3-afcdafc96bb2': 'Windows Hello', 'd3452668-01fd-4c12-926c-83a4204853aa': 'Microsoft Password Manager',
+  'd548826e-79b4-db40-a3d8-11116f7e8349': 'Bitwarden', 'bada5566-a7aa-401f-bd96-45619a55120d': '1Password', '50726f74-6f6e-5061-7373-50726f746f6e': 'Proton Pass', '531126d6-e717-415c-9320-3d9aa6981239': 'Dashlane',
+  '0ea242b4-43c4-4a1b-8b17-dd6d0b6baec6': 'Keeper', 'b84e4048-15dc-4dd0-8640-f4f60813c8af': 'NordPass', 'b78a0a55-6ef8-d246-a042-ba0f6d55050c': 'LastPass', 'f3809540-7f14-49c1-a8b3-8f813b225541': 'Enpass',
+  'fdb141b2-5d84-443e-8a35-4698c205a502': 'KeePassXC', 'eaecdef2-1c31-5634-8639-f1cbd9c00a08': 'KeePassDX', '53414d53-554e-4700-0000-000000000000': 'Samsung Pass',
+}
+/** The best name that a browser can really know: who keeps it, and the kind of device it was made with. Many say nothing about the keeper, and then it isn't named. */
+function bestName(made, agent = navigator.userAgent, touches = navigator.maxTouchPoints) {
+  const about = new Uint8Array(made.response.getAuthenticatorData?.() || []).slice(37, 53)
+  const keeper = KEEPERS[[...about].map(one => one.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')]
+  // An iPad says that it is a Mac, but no Mac has a touch screen.
+  const kind = [[/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Android/, 'Android'], [/Mac OS X/, touches > 1 ? 'iPad' : 'Mac'], [/Windows/, 'Windows PC'], [/Linux/, 'Linux']].find(([part]) => part.test(agent))?.[1]
+  // Made with something else than this device: then the browser doesn't say with what.
+  const own = made.authenticatorAttachment !== 'cross-platform' && kind
+  const other = (made.response.getTransports?.() || []).includes('usb') ? 'Security key' : 'Another device'
+  return [keeper, own || (made.authenticatorAttachment === 'cross-platform' ? !keeper && other : '')].filter(Boolean).join(', ') || 'Passkey'
+}
 /** $to: where the server takes it. One for releasing is never one for signing in. */
 async function makePasskey(question, to = 'passkey') {
   const wants = question.publicKey
   const made = await navigator.credentials.create({ publicKey: { ...wants, challenge: bytes(wants.challenge), user: { ...wants.user, id: bytes(wants.user.id) }, excludeCredentials: ids(wants.excludeCredentials) } })
   const { attestationObject, clientDataJSON } = made.response
-  return ask(to, { name: '', passkey: { id: made.id, rawId: text(made.rawId), type: made.type, response: { attestationObject: text(attestationObject), clientDataJSON: text(clientDataJSON) } } })
+  return ask(to, { name: bestName(made), passkey: { id: made.id, rawId: text(made.rawId), type: made.type, response: { attestationObject: text(attestationObject), clientDataJSON: text(clientDataJSON) } } })
 }
 
 let wrong = { '?no': 'That sign-in can’t open this page.', '?later': WHY.provider, '?busy': WHY.tooMany }[location.search] || ''
@@ -505,7 +525,7 @@ function frame() {
   header.hidden = false
   header.replaceChildren(el('a', { class: 'brand', href: '#/home' }, ...logo('logo-small', [138, 116]), 'Tiptop Dashboard'),
     el('nav', { class: 'tabs', 'aria-label': 'Pages' }, ...tabs.map(([name, words]) => el('a', { href: '#/' + name, ...current(name) }, words))),
-    el('a', { class: 'me', href: '#/you', 'aria-label': PAGES.you, ...current('you') }, 'You', face(who.email)), menu)
+    el('a', { class: 'me', href: '#/you', 'aria-label': PAGES.you, ...current('you') }, face(who.email)), menu)
 }
 
 function inside(me) {

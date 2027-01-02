@@ -211,6 +211,7 @@ pub fn router(mut config: Config) -> Result<Router, String> {
         .route("/api/second", post(second::second))
         .route("/api/setup", post(second::set_up))
         .route("/api/passkey", post(second::add_passkey))
+        .route("/api/passkey/name", post(second::rename))
         .route("/api/code", post(second::add_code))
         .route("/api/releasekey", post(release::add_key))
         .route("/api/release", get(release::now_at).post(release::release))

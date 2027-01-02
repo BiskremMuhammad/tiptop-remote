@@ -61,6 +61,15 @@ async fn the_release_passkey_is_apart_from_the_one_for_signing_in() {
     let signature: Signature = release.sign_bytes(b"x");
     public.verify(b"x", &signature).unwrap();
 
+    // Its name is only a label: the key stays, and what it may do.
+    let rename = json!({ "name": "For releasing" });
+    assert_eq!(sam.post("/api/passkey/name", rename).await.0, 200);
+    let me = sam.me().await;
+    assert_eq!(me["releaseKey"]["name"], "For releasing");
+    assert_eq!(BASE64_STANDARD.encode(&der), me["releaseKey"]["key"]);
+    assert_eq!(me["passkeys"][0]["name"], "Mac");
+    assert_eq!(me["log"][0]["what"], "releaseKeyRenamed");
+
     // It is for somebody else than the one for signing in: else Apple would replace that one.
     assert_ne!(release.user(), key.user());
     // It signs nobody in, whatever name it says, and proves nothing.

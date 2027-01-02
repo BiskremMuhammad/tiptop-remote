@@ -44,7 +44,7 @@ button:disabled{opacity:.35;cursor:default}
 .tabs a{display:flex;align-items:center;height:36px;padding:0 16px;border-radius:10px;color:var(--soft);font-weight:500;white-space:nowrap;transition:color var(--quick)}
 .tabs a:hover{color:var(--text)}
 .tabs a[aria-current]{background:var(--raised);color:var(--text);box-shadow:0 4px 20px -8px var(--shadow)}
-.me{justify-self:end;display:flex;align-items:center;gap:8px;height:44px;padding:0 6px 0 12px;border-radius:14px;font-weight:500}
+.me{justify-self:end;display:grid;place-items:center;width:44px;height:44px;border-radius:50%}
 .me:hover,.me[aria-current]{background:var(--fill)}
 .face{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--accent) 18%,var(--panel))}
 .burger{display:none;justify-self:end;width:44px;height:44px;place-items:center;border-radius:14px;background:var(--fill)}

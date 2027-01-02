@@ -598,3 +598,88 @@ async fn nothing_that_opens_the_page_is_in_the_file() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_passkey_has_the_name_that_its_person_gives_it() {
+    let site = Site::new().await;
+    let mut sam = site.browser();
+    let (key, codes) = sam.join("1", FIRST).await;
+    let me = sam.me().await;
+    assert_eq!(me["sessions"][0]["passkey"], "Mac");
+    let id = me["passkeys"][0]["id"].clone();
+    let body: String = site.ask("SELECT body FROM passkeys");
+
+    let name = async |browser: &mut Browser, id: &Value, name: &str| {
+        let new = json!({ "id": id, "name": name });
+        browser.post("/api/passkey/name", new).await
+    };
+    let (status, answer) = name(&mut sam, &id, "  Work\u{202e}\n MacBook ").await;
+    assert_eq!((status, &answer["name"]), (200, &json!("Work MacBook")));
+    // The same again is no change, and nothing at all is no name.
+    assert_eq!(name(&mut sam, &id, "Work MacBook").await.0, 200);
+    for nothing in ["", "  ", "\u{200b}\t"] {
+        assert_eq!(name(&mut sam, &id, nothing).await.1["error"], "noName");
+    }
+    let (_, long) = name(&mut sam, &id, &"ä".repeat(99)).await;
+    assert_eq!(long["name"], "ä".repeat(40));
+    assert_eq!(name(&mut sam, &id, "Work MacBook").await.0, 200);
+
+    let me = sam.me().await;
+    assert_eq!(me["passkeys"][0]["name"], "Work MacBook");
+    assert_eq!(me["sessions"][0]["passkey"], "Work MacBook");
+    assert_eq!(me["log"][2]["what"], "passkeyRenamed");
+    assert_eq!(me["log"][2]["about"], "“Mac” is now “Work MacBook”");
+    let count = "SELECT count(*) FROM log WHERE what = 'passkeyRenamed'";
+    assert_eq!(site.ask::<i64>(count), 3);
+
+    // Only the label changed: it opens the same as before, and the log says with which one.
+    assert_eq!(site.ask::<String>("SELECT body FROM passkeys"), body);
+    let mut later = site.browser();
+    assert_eq!(sign_in(&mut later, &key).await, 200);
+    let about = later.me().await["log"][0]["about"].clone();
+    assert!(about.as_str().unwrap().starts_with("“Work MacBook”, "));
+
+    // Nobody else's, no unknown one, and nobody who isn't in.
+    let mut eve = site.browser();
+    eve.join("2", SECOND).await;
+    assert_eq!(name(&mut eve, &id, "Mine").await.0, 404);
+    assert_eq!(name(&mut sam, &json!("AAAA"), "Mine").await.0, 404);
+    assert_eq!(name(&mut sam, &json!("?"), "Mine").await.0, 404);
+    assert_eq!(name(&mut sam, &Value::Null, "Mine").await.0, 404);
+    let mut out = site.browser();
+    assert_eq!(name(&mut out, &id, "Mine").await.0, NO);
+    out.first_step("google", "1", FIRST).await;
+    assert_eq!(name(&mut out, &id, "Mine").await.0, NO);
+
+    // The names of what may be lost show only after a recovery code.
+    assert_eq!(out.me().await["passkeys"], json!([]));
+    let recovery = json!({ "recovery": codes[0] });
+    assert_eq!(out.post("/api/second", recovery).await.0, 200);
+    assert_eq!(out.me().await["passkeys"], json!(["Work MacBook"]));
+}
+
+#[tokio::test]
+async fn a_file_from_before_opens_with_all_that_is_in_it() {
+    let site = Site::new().await;
+    let mut sam = site.browser();
+    let (key, _) = sam.join("1", FIRST).await;
+    assert_eq!(sam.me().await["sessions"][0]["passkey"], "Mac");
+    // As the program from before left it.
+    site.sql("DROP TABLE session_passkeys");
+    let again = Site::with(|config| config.database = site.file.clone()).await;
+    let mut still = again.browser();
+    still.cookies = sam.cookies.clone();
+    let me = still.me().await;
+    assert_eq!(
+        (&me["state"], &me["sessions"][0]["passkey"]),
+        (&json!("in"), &Value::Null)
+    );
+    assert_eq!(me["passkeys"].as_array().unwrap().len(), 1);
+    let mut later = again.browser();
+    assert_eq!(sign_in(&mut later, &key).await, 200);
+    assert_eq!(later.me().await["sessions"][0]["passkey"], "Mac");
+    // And back: the program from before knows nothing of the new table, and still opens the file and ends sessions.
+    assert_eq!(site.ask::<i64>("PRAGMA user_version"), 1);
+    site.sql("PRAGMA foreign_keys = ON; DELETE FROM sessions; DELETE FROM passkeys");
+    assert_eq!(site.ask::<i64>("SELECT count(*) FROM session_passkeys"), 0);
+}
