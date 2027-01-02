@@ -35,6 +35,10 @@ static partial class Native
         return GetLastInputInfo(ref last) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - last.Time)) : TimeSpan.Zero;
     }
 
+    /// Seconds since Windows started, without those that it slept.
+    public static double Awake() => QueryUnbiasedInterruptTime(out var time) ? time / 1e7 : 0;
+    [LibraryImport("kernel32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool QueryUnbiasedInterruptTime(out ulong time);
+
     /// Replaces a file, and comes back only when that is on the disk.
     public static bool Replace(string from, string to) => MoveFileEx(from, to, 1 | 8);
     [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW", StringMarshalling = StringMarshalling.Utf16)][return: MarshalAs(UnmanagedType.Bool)] private static partial bool MoveFileEx(string from, string to, uint flags);

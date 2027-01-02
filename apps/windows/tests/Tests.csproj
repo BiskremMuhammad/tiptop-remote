@@ -33,5 +33,7 @@
     <Compile Include="../src/DisplayShapes.cs" />
     <Compile Include="../src/ShortcutPlan.cs" />
     <Compile Include="../src/SeenDisplays.cs" />
+    <Compile Include="../src/WeeklyNote.cs" />
+    <Compile Include="../src/WeeklyReport.cs" />
   </ItemGroup>
 </Project>

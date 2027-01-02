@@ -37,6 +37,8 @@ sealed class AppModel
     /// Null without an account to ask for something.
     public Notices? Notices;
     public readonly nint Window;
+    /// Where the lists are. Null with pretend computers.
+    public readonly string? Folder;
     /// Its keys are gone for good, and another `AppModel` has to go on. Null: they couldn't be deleted. Then it goes on as after a restart.
     public event Action<AsNew?>? Renewed;
 
@@ -59,7 +61,7 @@ sealed class AppModel
             folder = EngineTools.OwnFolder(folder);
             Directory.CreateDirectory(folder);
             Settings = kept ?? Settings.Read(Path.Combine(folder, "settings.json"));
-            Pc = new(Environment.MachineName, folder);
+            (Folder, Pc) = (folder, new(Environment.MachineName, folder));
         }
         Core = Pc.Tiptop();
         if (Inbox.Folder is { } inbox) Core.SetInbox(inbox);
@@ -100,7 +102,7 @@ sealed class AppModel
     public bool IsConnected => Host.State.Viewer != null || Viewer.Session != null;
     /// Somebody uses a computer through this app, or is in the middle of something. An update restarts the app, so whatever mustn't be interrupted goes in here.
     public bool IsBusy => IsSettingPin() ||
-        Host.State is { Viewer: not null } or { IsPairing: true } or { Request: not null } || Host.IsAsking
+        Viewer.Report?.IsAsking == true || Host.State is { Viewer: not null } or { IsPairing: true } or { Request: not null } || Host.IsAsking
         || Viewer.Session != null || Viewer.Opening != null || Viewer.CodeCheck != null || !Settings.IsSaved
         || Account is { } account && (account.State.Request != null || account.State.RecoveryCode != null || account.IsPreparing || account.IsInBrowser
             || account.State.Phase is not (AccountPhase.Active or AccountPhase.SignedOut));

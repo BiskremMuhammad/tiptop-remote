@@ -13,11 +13,15 @@ static class Theme
 {
     public static readonly SolidColorBrush Base = new(), Text = new(), Soft = new(), Line = new(), Fill = new(), Button = new(),
         ButtonText = new(), Panel = new(), Accent = new(), Raised = new(), GoogleLine = new(), AppleFill = new(), AppleText = new(), Online = new(Hex(0x6FA36B)), White = new(Hex(0xFFFFFF)), Selection = new(Hex(0x9F5437)), GoogleText = new(Hex(0x1F1F1F)), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
+    /// Around the question about the weekly report: paler, because the letter stands over the computer.
+    public static readonly SolidColorBrush PaleVeil = new();
     /// Over another computer's picture, around the card with the tips. See `SeeThrough`.
     public static readonly SolidColorBrush Cover = new();
     /// Of a switch that is off.
     public static readonly SolidColorBrush Track = new();
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
+    /// At the top of a card 400 wide, behind the letter.
+    public static readonly RadialGradientBrush CardGlow = new() { MappingMode = BrushMappingMode.Absolute, Center = new Point(200, 0), GradientOrigin = new Point(200, 0), RadiusX = 260, RadiusY = 170 };
     /// What scrolls out of a list fades away, at its top and at its bottom.
     public static readonly LinearGradientBrush FadeAbove = Down(), FadeBelow = Down();
     /// The same in a panel.
@@ -43,6 +47,7 @@ static class Theme
         void Set(SolidColorBrush brush, Color light, Color dark) => brush.Color = IsDark ? dark : light;
         Set(Base, Hex(0xEFEAE4), Hex(0x171210));
         Set(Veil, Hex(0xEFEAE4, 0.7), Hex(0x171210, 0.7));
+        Set(PaleVeil, Hex(0xEFEAE4, 0.88), Hex(0x171210, 0.88));
         Set(Text, Hex(0x241D19), Hex(0xF5EEE7));
         Set(Soft, Hex(0x695E56), Hex(0xAB9D92));
         Set(Line, Hex(0x3C281C, 0.1), Hex(0xFFEBDC, 0.09));
@@ -58,6 +63,7 @@ static class Theme
         Set(Accent, Hex(0x9F5437), Hex(0xDD9A76));
         var glow = IsDark ? Hex(0x241C18) : Hex(0xF8F5F1);
         Fade(Glow, glow, 1);
+        Fade(CardGlow, glow, 1);
         // The ground up there, where a third of the light behind the computer is left. Slow at its end, or a dark device would show a straight edge there.
         Fade(FadeAbove, Mix(Base.Color, glow, 0.33), (0, 1), (0.3, 0.88), (0.65, 0.45), (1, 0));
         Fade(FadeBelow, Base.Color, (0, 0), (1, 0.9));

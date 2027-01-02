@@ -7,7 +7,7 @@ namespace Tiptop;
 sealed class OwnUpdates(Updater updater) : IVersions
 {
     /// The number of this build, which grows with every one. 0: nobody released it, so it stays as it is.
-    static uint Own => uint.TryParse(Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(one => one.Key == "TiptopBuild")?.Value, out var own) ? own : 0;
+    public static uint Own => uint.TryParse(Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(one => one.Key == "TiptopBuild")?.Value, out var own) ? own : 0;
 
     /// Null in a package and in a build that nobody released.
     public static NewVersions? Make(MainWindow window, Func<AppModel?> model, Settings settings, Action quit)

@@ -54,6 +54,8 @@ sealed class NewVersions(IVersions versions, UpdateNotes notes, Func<bool> byIts
     public bool IsWaiting { get; private set; }
     /// There is a newer one, and it isn't in yet. For the dot.
     public bool HasNewer => found != null;
+    /// The last look found nothing newer. False before the first one. One that failed says nothing, so it stays as it was.
+    public bool IsNewest { get; private set; }
 
     public string Words => IsWaiting ? "Waits until nobody is connected" : StepWords;
     /// Also while it waits, for the menu near the clock.
@@ -155,6 +157,7 @@ sealed class NewVersions(IVersions versions, UpdateNotes notes, Func<bool> byIts
             var newest = await versions.Look(notes.Highest);
             isOver.Cancel();
             heardAt = seconds();
+            IsNewest = newest == null;
             if (newest == null)
             {
                 // Also when the one that was here was taken back.

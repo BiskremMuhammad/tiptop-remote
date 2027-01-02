@@ -755,6 +755,11 @@ impl RemoteScreen {
         KeyboardHook::has_idle_windows_key()
     }
 
+    /// Whether a key went over as another one, because Alt works as Command. For the weekly note: never which key.
+    pub fn has_swapped_keys(&self) -> bool {
+        KeyboardHook::has_swapped()
+    }
+
     /// Since the last key that went to the other computer.
     pub fn quiet_seconds(&self) -> f64 {
         KeyboardHook::quiet().as_secs_f64()

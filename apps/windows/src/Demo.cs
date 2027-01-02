@@ -14,7 +14,7 @@ using Windows.Graphics.Imaging;
 namespace Tiptop;
 
 /// Pretend computers, to see and test every screen on one PC: `--demo`, with `--pin` as if Windows Hello was dismissed, `--no-hello` as if it was never set up, `--time-to-type 6` for the seconds there are to type a new PIN, `--look light`,
-/// `--account code`, `--own made` for how "Start your own" and "Take off" end, `--then closed` for how the first one ends with new keys, `--way apple`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
+/// `--account code`, `--own made` for how "Start your own" and "Take off" end, `--then closed` for how the first one ends with new keys, `--way apple`, `--report ask` for the weekly report, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
 static partial class Demo
 {
     static readonly string[] arguments = Arguments();
@@ -79,6 +79,39 @@ static partial class Demo
             "failed" => outside with { Problem = new AccountProblem.SignInFailed() },
             _ => outside,
         };
+    }
+
+    // MARK: The weekly report
+
+    static string Reports => Path.Combine(Path.GetTempPath(), "Tiptop demo, report");
+
+    /// `ask`: the question is there at once. `third`: two computers were opened before. `on`: nothing was sent yet. `sent`: that one went out. Anything else: it is off. Nothing ever leaves the demo.
+    public static WeeklyReport? Report(MainWindow window)
+    {
+        if (Option("--report") is not { } scene) return null;
+        if (Directory.Exists(Reports)) Directory.Delete(Reports, recursive: true);
+        Directory.CreateDirectory(Reports);
+        var memory = Path.Combine(Reports, "report.json");
+        if (scene is "ask" or "third") File.WriteAllText(memory, $$"""{"Opened":{{(scene == "ask" ? 3 : 2)}}}""");
+        var report = OwnReport.Make(window, memory, Path.Combine(Reports, "Report"), () => WeeklyNote.Version.Newest, null);
+        if (scene == "ask") report.Ask();
+        if (scene == "on") report.Set(true);
+        if (scene == "sent")
+            report.PretendSent(0, new()
+            {
+                Opened = 12, Worked = 9, Failed = new NoteCount().Failed.Add(WeeklyNote.Reason.NoAnswer, 2).Add(WeeklyNote.Reason.Line, 1), Pictures = new NoteCount().Pictures.Add(WeeklyNote.Picture.To2, 9),
+                Seconds = 85 * 60, Days = [0, 1, 3, 4], Home = 8, Internet = 1, Computers = [WeeklyNote.System.Mac], Used = [WeeklyNote.Use.Clipboard, WeeklyNote.Use.Zoom],
+            });
+        return report;
+    }
+
+    /// What is kept after an answer. `page`: what the link opens.
+    static void Answered(WeeklyReport report, string value)
+    {
+        var isKept = Directory.Exists(Path.Combine(Reports, "Report"));
+        if (value == "page") Must(Web.Asked == "https://tiptop-remote.com/privacy#better", "the link opens the part of our page about this");
+        else if (value == "yes") Must(report.IsOn && !report.IsAsking && isKept, "after a yes it counts");
+        else Must(!report.IsOn && !report.IsAsking && !report.IsDue && !isKept && File.ReadAllText(Path.Combine(Reports, "report.json")) == "{\"WasAsked\":true}", "after a no there is nothing but that it was asked");
     }
 
     // MARK: Files
@@ -230,6 +263,8 @@ static partial class Demo
                     case "say": model.Viewer.Session!.Files.Say("That can’t be sent."); await Task.Delay(300); break;
                     // Under a name that the picture then shows.
                     case "report": EngineTools.DemoCopy([.. Enumerable.Range(1, int.Parse(value)).Select(i => Sample(i == 1 ? "Report.pdf" : $"Picture {i}.png", 3))]); await Task.Delay(700); break;
+                    case "answered": Answered(model.Viewer.Report!, value); break;
+                    case "comes": window.ComeForward(); await Task.Delay(700); break;
                     case "front": await InFront(window, model); break;
                     case "notify": await Notify(window, model, value); break;
                     // As if somebody had clicked a notification.

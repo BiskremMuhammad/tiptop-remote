@@ -42,6 +42,8 @@ sealed class SeenDisplays(Action letGo, Func<uint, bool> show, Func<double, Acti
     public event Action? Changed;
     /// Another one is on the screen, with its number.
     public event Action<int?>? Switched;
+    /// The person chose one.
+    public event Action? Chose;
 
     int? Number(uint? id)
     {
@@ -54,6 +56,7 @@ sealed class SeenDisplays(Action letGo, Func<uint, bool> show, Func<double, Acti
         if (Number(id) is not { } number || id == (wanted ?? Shown)) return;
         letGo();
         if (!show(id)) return;
+        Chose?.Invoke();
         Stop();
         // Back to the one that is there: that ends it.
         wanted = id == Shown ? null : id;

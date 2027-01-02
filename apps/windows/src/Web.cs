@@ -6,6 +6,8 @@ namespace Tiptop;
 static class Web
 {
     /// Opened as they stand here: nothing about this copy, this PC or the account goes along.
+    /// `Report`: the part about the weekly report.
+    public const string Report = "https://tiptop-remote.com/privacy#better";
     public const string Support = "https://wa.me/201550799688", Privacy = "https://tiptop.biskremer.com/privacy", Developer = "https://biskremer.com/";
 
     /// Windows would start any program for another kind of address.

@@ -23,6 +23,8 @@ The package is only for Windows 11 24H2 and newer: older ones would close Tiptop
 - `packages/engine`: everything that is the same on every system.
 - `obj/engine/tiptop.cs`: the engine in C#, made by the build and never committed.
 
+**The weekly report.** `WeeklyReport.cs` asks once, counts and says when it goes, by `packages/protocol/NOTE.md`. `WeeklyNote.cs` has what is in it, and the engine sends it. Only a released build sends (`OwnReport.cs`). Without a yes there is nothing but `report.json` beside the lists; after one, the folder `Report`, which goes as a whole when it is switched off. Minimised, closed to the icon near the clock or with this PC locked, the app counts as in the background (`Front.IsOpen`).
+
 ## Who asks for Windows Hello
 
 Windows Hello can't make the kind of key the protocol needs (P-256; it answers "not supported"). So there are two:

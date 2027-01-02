@@ -32,6 +32,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public Trouble? LooseProblem => Problem is { } problem && problem.IsLoose(Devices.Select(device => device.Id)) ? problem : null;
     public RemoteSession? Session { get; private set; }
     public AccountModel? Account;
+    /// Only hears what happens here. Null where there is none.
+    public WeeklyReport? Report;
     /// Every computer on this network, each time that changed.
     public event Action<Nearby[]>? Found;
 
@@ -75,6 +77,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     {
         // News from before the PIN question may come after it, and must not take it away.
         if (Opening == null || pin != null) return;
+        if (!isAsking) Report?.Answered();
         Stage = OpeningSteps.After(isAsking, saidYes);
         Notify();
     });
@@ -160,6 +163,9 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             Notify();
             return;
         }
+        if (device.IsPaired) Report?.Begins();
+        // Why it didn't open, for the report. Null: the person called it off.
+        OpeningProblem? reason = null;
         (Opening, Pressed, Stage, Problem, attempt) = (device.Id, device, OpeningStep.Reaching, null, new Attempt());
         (isGivenUp, saidYes) = (false, false);
         Refresh();
@@ -184,14 +190,18 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             else
             {
                 var session = new RemoteSession(Queue, opened, device.IsPaired ? device.Name : opened.Host().Name, settings, events);
-                session.Ended += reason =>
+                session.Pictured += () => Report?.ShowsPicture();
+                session.Used += what => Report?.Uses(what);
+                session.Ended += ended =>
                 {
                     if (Session != session) return;
-                    (Session, Pressed, Problem) = (null, null, reason is { } why ? new Trouble(why, device.Id, session.Name) : null);
+                    Report?.Ends(ended);
+                    (Session, Pressed, Problem) = (null, null, ended is { } why ? new Trouble(why, device.Id, session.Name) : null);
                     Refresh();
                     Notify();
                 };
                 Session = session;
+                Report?.LetIn(() => (opened.Host().System switch { HostSystem.Mac => WeeklyNote.System.Mac, HostSystem.Windows => WeeklyNote.System.Windows, _ => null }, opened.IsDirect()));
             }
         }
         // The person changed their mind; nothing to explain.
@@ -204,20 +214,22 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             var isMissing = false;
             try { isMissing = !await AppModel.HasHello(); }
             catch (Exception) { }
+            reason = isMissing ? OpeningProblem.CannotAsk : Words.Why(error);
             Problem = isMissing ? new Trouble(AppModel.SetUpHello, device.Id, device.Name, CanTryAgain: true) : new Trouble(Words.Why(error), device.Id, device.Name);
         }
         // It proved who it is and said it doesn't know this PC. Then pairing again is the only way in, so it shows up as new.
         // One on the account only has to hear of this PC.
         catch (EngineException.Denied error) when (error.reason == DenialReason.UnknownDevice && (!device.IsPaired || device.IsOwnPair))
         {
+            reason = OpeningProblem.NotSignedInThere;
             Remove(device);
             Problem = Gone(device);
         }
-        catch (Exception error) { Problem = new(Words.Why(error), device.Id, device.Name); }
+        catch (Exception error) { reason = Words.Why(error); Problem = new(Words.Why(error), device.Id, device.Name); }
         (Opening, Question, CodeCheck, pin, code) = (null, null, null, null, null);
         attempt.Dispose();
         attempt = null;
-        if (Session == null) Pressed = null;
+        if (Session == null) { Pressed = null; Report?.Ends(reason); }
         Refresh();
         Notify();
     }
@@ -233,6 +245,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public void AnswerPin(PinAnswer answer)
     {
         if (pin == null) return;
+        if (answer is PinAnswer.Pin) Report?.Answered();
         Stage = answer is PinAnswer.Pin ? OpeningStep.CheckingPin : OpeningStep.Reaching;
         Question = null;
         pin.TrySetResult(answer);

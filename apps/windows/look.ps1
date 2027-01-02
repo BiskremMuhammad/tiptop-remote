@@ -229,6 +229,12 @@ foreach ($look in 'light', 'dark') {
     See "pin-long-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:The_quiet_MacBook_Air_on_the_desk_in_the_library wait:700 press:Open wait:3000 shot:pin-long-$look type:123456 wait:3000 shot:pin-long-wrong-$look"
     See "pin-arabic-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:حاسوب_غرفة_المكتب_الكبيرة wait:700 press:Open wait:3000 type:123456 wait:3000 shot:pin-arabic-wrong-$look"
 }
+# The weekly report: the question and both answers, the rows in Settings, and the last one that went out. Then the question by itself after the third opening, and never over the open computer.
+foreach ($look in 'light', 'dark') {
+    See "report-$look" @('--look', $look, '--report', 'ask') "says:Help_make_Tiptop_better wait:900 shot:report-question-$look press:See_what_we_collect_and_why answered:page escape silent:Help_make_Tiptop_better answered:no press:Settings wait:900 press:Security wait:700 shot:report-off-$look press:Share_how_Tiptop_works_for_you wait:700 says:Nothing_sent_yet. answered:yes shot:report-on-$look press:Share_how_Tiptop_works_for_you wait:700 silent:See_the_last_report answered:no"
+    See "report-last-$look" @('--look', $look, '--report', 'sent') "press:Settings wait:900 press:Security wait:700 says:Sent_on_11_January shot:report-sent-$look press:See_the_last_report wait:900 says:Sent_on_11_January._This_is_all_of_it. shot:report-last-$look escape marked:See_the_last_report press:Done wait:900 shot:report-home-$look"
+}
+See 'report-third' @('--look', 'light', '--report', 'third') 'comes press:Open open silent:Help_make_Tiptop_better press:Leave says:Help_make_Tiptop_better wait:900 shot:report-third press:Share wait:700 silent:Help_make_Tiptop_better answered:yes'
 # A new PIN: two that differ, then the same twice. Whoever cancels, leaves the page or takes too long starts again.
 foreach ($look in 'light', 'dark') {
     See "pin-new-$look" @('--look', $look) "press:Settings wait:900 press:Security wait:700 press:Change says:New_PIN,_6_numbers shot:pin-new-$look type:135790 says:Type_it_again shot:pin-again-$look type:135791 says:Those_didn’t_match._Try_again. shot:pin-differs-$look type:135790 says:Type_it_again type:135790 says:Saved._Each_computer_gets_it_the_next_time_you_open_it_with_Windows_Hello. silent:Type_it_again shot:pin-saved-$look"
@@ -287,6 +293,8 @@ try {
         See "displays-shortcuts-large-$look" @('--look', $look) "over desk:1,2,3 small wait:700 press:Open open holds wait:1500 shot:displays-shortcuts-large-$look letgo press:Leave wait:1500"
         See "shortcuts-large-$look" @('--look', $look) "over small wait:700 press:Open open holds shot:shortcuts-large-$look letgo press:Leave wait:1500"
         See "update-large-$look" @('--look', $look, '--newer', 'unsafe') "small wait:700 press:Help wait:900 press:Check_for_updates wait:900 shot:update-large-$look"
+        See "report-large-$look" @('--look', $look, '--report', 'ask') "small wait:900 shot:report-question-large-$look press:Don’t_share wait:700 answered:no"
+        See "report-last-large-$look" @('--look', $look, '--report', 'sent') "small press:Settings wait:900 press:Security wait:900 shot:report-sent-large-$look press:See_the_last_report wait:900 shot:report-last-large-$look"
         See "help-large-$look" @('--look', $look) "small wait:700 shot:home-large-$look press:Help wait:900 shot:help-large-$look scroll:9000 wait:700 shot:help-large-end-$look"
     }
 }

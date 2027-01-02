@@ -15,6 +15,10 @@ sealed class Front
     public bool Is { get; private set; }
     /// Told only when `Is` became another.
     public event Action? Changed;
+    /// The window can be seen and somebody can be here, also while another one is the active one. Otherwise the app is in the background: minimised, closed
+    /// to the icon near the clock, or this PC is locked, asleep or showing another person's desktop.
+    public bool IsOpen { get; private set; }
+    public event Action? Opened;
 
     public void Activated(bool now) { isActive = now; Look(); }
     /// Not minimised, and not closed to the icon near the clock.
@@ -54,6 +58,8 @@ sealed class Front
 
     void Look()
     {
+        var isOpen = isShown && away == Away.Nowhere;
+        if (isOpen != IsOpen) { IsOpen = isOpen; Opened?.Invoke(); }
         var now = isActive && isShown && away == Away.Nowhere;
         if (now == Is) return;
         Is = now;

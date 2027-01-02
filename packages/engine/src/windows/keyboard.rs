@@ -68,6 +68,8 @@ struct Target {
     dropped: BTreeSet<u16>,
     last: Instant,
     alt_is_command: bool,
+    /// A key went over as another one. Only that, never which.
+    has_swapped: bool,
     own: Own,
     /// The Windows key that is down and was pressed alone. As long as `held` hasn't got it, the other computer doesn't know: it may be for
     /// our zoom.
@@ -101,6 +103,7 @@ impl KeyboardHook {
             dropped: BTreeSet::new(),
             last: Instant::now(),
             alt_is_command,
+            has_swapped: false,
             own: Own::new(),
             windows_key: None,
             is_spent: false,
@@ -168,6 +171,11 @@ impl KeyboardHook {
     /// Whether a Windows key is still down that isn't for the other computer.
     pub fn has_idle_windows_key() -> bool {
         target().as_ref().is_some_and(Target::has_idle_windows_key)
+    }
+
+    /// Whether a key went over as another one since this began, because Alt works as Command.
+    pub fn has_swapped() -> bool {
+        target().as_ref().is_some_and(|target| target.has_swapped)
     }
 
     /// Since the last key that went to the other computer. Windows may not count those as use of this PC.
@@ -399,8 +407,9 @@ impl Target {
             self.held.remove(&usage);
         }
         self.last = Instant::now();
+        let other = self.goes_as(usage);
         (self.send)(Pressed::Key(Key {
-            usage: self.change(usage),
+            usage: other,
             down,
             is_repeat,
             modifiers: self.modifiers(caps_lock),
@@ -528,12 +537,19 @@ impl Target {
         } else {
             self.held.remove(&usage);
         }
+        let other = self.goes_as(usage);
         (self.send)(Pressed::Key(Key {
-            usage: self.change(usage),
+            usage: other,
             down,
             is_repeat: false,
             modifiers: self.modifiers(caps_lock),
         }));
+    }
+
+    fn goes_as(&mut self, usage: u16) -> u16 {
+        let other = self.change(usage);
+        self.has_swapped |= other != usage;
+        other
     }
 
     fn change(&self, usage: u16) -> u16 {
@@ -581,6 +597,7 @@ mod tests {
             dropped: BTreeSet::new(),
             last: Instant::now(),
             alt_is_command: false,
+            has_swapped: false,
             own: Own::new(),
             windows_key: None,
             is_spent: false,
@@ -883,6 +900,30 @@ mod tests {
     }
 
     #[test]
+    fn it_knows_whether_a_key_went_over_as_another_one() {
+        for (is_command, code, extended, swaps) in [
+            (true, ALT, false, true),
+            (true, LEFT_WINDOWS, true, true),
+            (true, A, false, false),
+            (false, ALT, false, false),
+            (false, LEFT_WINDOWS, true, false),
+        ] {
+            let (mut target, _sent) = listening();
+            target.set_alt_is_command(is_command);
+            target.switch(false);
+            for down in [true, false] {
+                target.take(code, extended, down, false);
+            }
+            assert!(!target.has_swapped, "it stayed here");
+            target.switch(true);
+            for down in [true, false] {
+                target.take(code, extended, down, false);
+            }
+            assert_eq!(target.has_swapped, swaps, "{is_command} {code:#x}");
+        }
+    }
+
+    #[test]
     fn a_key_released_over_another_window_is_not_down_any_more() {
         let (mut target, sent) = listening();
         assert!(target.take(ENTER, false, true, false));
@@ -909,6 +950,7 @@ mod tests {
             dropped: BTreeSet::new(),
             last: Instant::now(),
             alt_is_command: true,
+            has_swapped: false,
             own: Own::new(),
             windows_key: None,
             is_spent: false,
