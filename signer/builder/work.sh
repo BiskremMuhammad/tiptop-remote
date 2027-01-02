@@ -28,7 +28,8 @@ fetch)
     # When main wants another Xcode, GitHub builds until this Mac has it too.
     is=$(xcodebuild -version | tr '\n' ' ')
     wants=$(sed -nE 's/^version=([0-9.]+) build=([0-9A-Za-z]+)$/Xcode \1 Build version \2 /p' .github/xcode.sh)
-    [ "$is" = "$wants" ] || { echo "Here is \"$is\", and the code wants \"$wants\"."; exit 1; }
+    # build.sh reads this line.
+    [ "$is" = "$wants" ] || { echo "Here is \"$is\"."; echo "another $(sed -E 's/^Xcode ([^ ]+) Build version ([^ ]+) $/Xcode: \1 (\2)/' <<<"$wants")"; exit 9; }
     # Sparkle, by the commit that the project names. Xcode compares the program in it with the sum that stands there.
     project mac
     cd "$W/src/apps/mac"

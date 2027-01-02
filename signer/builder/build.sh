@@ -58,7 +58,7 @@ step() {
         [ -z "$why" ] || { end_all; wait "$job" 2>/dev/null; fails "$why"; }
         sleep 1
     done
-    wait "$job" || fails "$1"
+    wait "$job" || { [ "$? $1" = "9 fetch" ] && why=$(tail -1 "$log" | grep -xE 'another Xcode: [0-9.]{1,12} \([0-9A-Za-z]{1,12}\)'); fails "${why:-$1}"; }
     # Nothing of one step goes on into the next, which has other rights.
     end_all || fails "something of \"$1\" can't be ended"
 }

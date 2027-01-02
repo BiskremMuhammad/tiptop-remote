@@ -50,6 +50,9 @@ sudo cp "$here/build.sh" "$root/fake/build.sh"
 sudo tee "$root/fake/work.sh" >/dev/null <<'END'
 W=$2 what=$3 how=${4:0:1}; cd "$W"
 case $what$how in
+fetch7) echo "another Xcode: 27.4 (27D10)"; exit 9;;
+fetch8) echo "another Xcode: 27.4 (27D10) and more"; exit 9;;
+mac9) echo "another Xcode: 27.4 (27D10)"; exit 9;;
 fetch*)
     # Everything that could outlast a step, or a whole build.
     /usr/bin/perl -e 'use POSIX; fork and exit; POSIX::setsid(); $SIG{$_} = "IGNORE" for qw(TERM HUP INT); sleep 7202' &
@@ -102,6 +105,9 @@ c|a pipe|the Mac app's file
 d|a file that is too big|the Mac app's file
 e|an empty file|the Mac app's file
 f|a step that fails|mac
+7|another Xcode is wanted|another Xcode: 27.4 (27D10)
+8|a step says so in other words|fetch
+9|a later step says so|mac
 END
 
 order "$(c 1)"; fake & job=$!
@@ -136,7 +142,10 @@ echo; echo "== The real apps, started by launchd"
 commit=$(git -C "$here" rev-parse "${1:-origin/main}") || exit 1
 sudo mkdir "$root/real"; sudo cp "$here/build.sh" "$here/work.sh" "$root/real/"; sudo chmod 755 "$root/real/build.sh" "$root/real/work.sh"
 sudo cp -c -R -p "${DEVELOPER_DIR%/Contents/Developer}" "$root/real/Xcode.app" && sudo cp -R "$RUNNER_TEMP/xcodegen" "$root/real/xcodegen" && sudo chown -R root:wheel "$root/real/xcodegen" || { echo "WRONG  Xcode's copy"; exit 1; }
-printf '%s\n' "source=https://github.com/$GITHUB_REPOSITORY.git" server=https://server.example google=1-test.apps.googleusercontent.com | sudo tee "$root/real/values" >/dev/null
+# The values that stand in every finished app, out of a published one, and never said: only with them the sum below can be the one that release.yml says.
+curl -sSfL --retry 3 -o "$RUNNER_TEMP/last.zip" "https://github.com/$GITHUB_REPOSITORY/releases/download/mac%2Fv1.26.1229%2B1303/Tiptop-Remote-1.26.1229-1303.zip" && echo "0a751640cadc03608bb4cf97c5a521ef22af1407da03ecbe9c2c73814c8ecbf5  $RUNNER_TEMP/last.zip" | shasum -a 256 -c - >/dev/null || { echo "WRONG  the published app"; exit 1; }
+unzip -p "$RUNNER_TEMP/last.zip" "Tiptop Remote.app/Contents/Info.plist" >"$RUNNER_TEMP/last.plist"
+printf '%s\n' "source=https://github.com/$GITHUB_REPOSITORY.git" "server=$(plutil -extract TiptopServer raw "$RUNNER_TEMP/last.plist")" "google=$(plutil -extract TiptopGoogleClient raw "$RUNNER_TEMP/last.plist")" | sudo tee "$root/real/values" >/dev/null
 settings real minutes=70 room=5 most=500000000
 # An order that is gone empties "built", too.
 as "$signer" /bin/rm "$order"; settings fake; fake; is "Before it, nothing is there" [ -z "$(sudo ls -A "$built")" ]
@@ -151,9 +160,15 @@ sudo tee "/Library/LaunchDaemons/$label.plist" >/dev/null <<END
 </dict></plist>
 END
 sudo launchctl bootstrap system "/Library/LaunchDaemons/$label.plist"
-began=$SECONDS; order "$commit"
+order "$commit"
+for ((n = 0; n < 900; n++)); do pgrep -U "$user" -f 'work.sh.* mac ' >/dev/null && break; sleep 1; done
+# As when the Mac is switched off in the middle of a build and started again: the order lies there when launchd loads the job, and nobody writes it anew.
+sudo launchctl bootout "system/$label"
+for ((n = 0; n < 60; n++)); do sudo launchctl print "system/$label" >/dev/null 2>&1 || break; sleep 1; done
+is "Ended in the middle of a build, and it says nothing of it" [ -z "$(sudo ls -A "$built")" ]
+sudo launchctl bootstrap system "/Library/LaunchDaemons/$label.plist"; began=$SECONDS
 for ((n = 0; n < 900; n++)); do sudo test -e "$built/says" && break; sleep 5; done
-is "Both apps of $commit were built, in $(((SECONDS - began) / 60)) minutes" [ "$(says 1) $(says 2)" = "$commit built" ]
+is "The order lay there when the job was loaded. Both apps of $commit were built, in $(((SECONDS - began) / 60)) minutes" [ "$(says 1) $(says 2)" = "$commit built" ]
 [ "$(says 2)" = built ] || sudo tail -80 "$root/real/log"
 is "Nothing of the builder is left" gone
 line=3
@@ -162,6 +177,7 @@ for one in mac ios; do
     is "$one: the sum that it says" [ "$(shasum -a 256 <"$built/$one.zip" | cut -d ' ' -f 1)" = "$(says $line)" ]
     line=4
 done
+echo "       To compare with \"sum=\" in release.yml's job for the same commit: mac.zip of $commit has the SHA-256 $(shasum -a 256 <"$built/mac.zip" | cut -d ' ' -f 1)"
 as "$signer" /bin/rm "$order"
 for ((n = 0; n < 60; n++)); do [ -n "$(sudo ls -A "$built")" ] || break; sleep 1; done
 is "When the order goes, launchd starts it and the files go" [ -z "$(sudo ls -A "$built")" ]
