@@ -3,6 +3,8 @@ PRODUCT_NAME = Tiptop Remote
 PRODUCT_MODULE_NAME = Tiptop
 SWIFT_VERSION = 5.0
 CODE_SIGN_STYLE = Automatic
+// Without the names of the folders that it was built in, so that two Macs make the same file from the same commit: .github/release/zip.sh.
+OTHER_LDFLAGS[config=Release] = $(inherited) -Wl,-S
 
 // Notifications from Apple. YES only once the profile has Push Notifications, or signing fails. Set it in Signing.local.xcconfig.
 TIPTOP_PUSH = NO
