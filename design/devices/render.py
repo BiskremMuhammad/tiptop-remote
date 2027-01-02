@@ -187,6 +187,8 @@ def area(loc, target, size, power, color):
     o = bpy.data.objects.new("softbox", l); bpy.context.collection.objects.link(o); o.location = loc
     o.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
 
+def ready(s): pass   # other-computer/render.py changes the scene here
+
 def scene(style, finish, turn=False):
     device, _, shape = style.partition("-"); shape = shape or next(iter(SHAPES[device]))
     bpy.ops.wm.read_factory_settings(use_empty=True); s = bpy.context.scene
@@ -209,6 +211,7 @@ def scene(style, finish, turn=False):
     p = bpy.context.preferences.addons["cycles"].preferences; p.compute_device_type = "METAL"; p.get_devices()
     for d in p.devices: d.use = d.type == "METAL"
     s.cycles.device = "GPU"; r.film_transparent = True; r.resolution_x = WIDTH; r.resolution_y = int(WIDTH * .8); r.resolution_percentage = 100
+    ready(s)
     r.image_settings.file_format = "PNG"; r.image_settings.color_mode = "RGBA"; s.view_settings.view_transform = "AgX"; s.view_settings.look = "AgX - Medium High Contrast"
     if not turn:
         r.filepath = os.path.join(OUT, f"{style}-{finish}.png"); bpy.ops.render.render(write_still=True); return
@@ -228,4 +231,5 @@ def scene(style, finish, turn=False):
     bpy.context.view_layer.update(); q = [world_to_camera_view(s, o, p) for p in pts]; xs, ys = [p.x for p in q], [1 - p.y for p in q]
     json.dump({"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys)}, open(os.path.join(OUT, f"{style}-screen.json"), "w"))
 
-for j in JOBS: scene(j[0], j[1], len(j) > 2)
+if __name__ == "__main__":
+    for j in JOBS: scene(j[0], j[1], len(j) > 2)
