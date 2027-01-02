@@ -32,7 +32,7 @@ async fn world() -> (Places, Arc<World>) {
         "updated_at": "2026-12-31T12:40:00Z", "head_repository": { "full_name": from }, "actor": { "login": "secret" } })
     };
     let runs = json!({ "workflow_runs": [run(3, OURS, "in_progress"), run(2, "stranger/tiptop-remote", "completed"), run(4, OURS, "completed"), run(1, OURS, "completed")] }).to_string();
-    let jobs = json!({ "jobs": [{ "name": "proof", "conclusion": "success" }, { "name": "testflight", "conclusion": "success", "completed_at": "2026-12-31T12:30:00Z", "runner_name": "secret" },
+    let jobs = json!({ "jobs": [{ "name": "proof", "conclusion": "success" }, { "name": "proof-others", "conclusion": "success" }, { "name": "testflight", "conclusion": "success", "completed_at": "2026-12-31T12:30:00Z", "runner_name": "secret" },
         { "name": "google-play", "conclusion": "failure", "completed_at": "2026-12-31T12:20:00Z" }] }).to_string();
     let release = |tag: &str, who: &str, zip: u32| {
         json!({ "tag_name": tag, "draft": false, "published_at": "2026-12-31T13:00:00Z", "author": { "login": who }, "body": format!("From commit {SHA}. More"),

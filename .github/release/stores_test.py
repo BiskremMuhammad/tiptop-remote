@@ -34,14 +34,11 @@ def step(name):
 
 # When they run. The conditions themselves, read the way GitHub does.
 def runs(name, **changed):
-    now = {"event": "push", "ref": "refs/heads/main", "proof": "success", "cancelled": False, "IPHONE": "on", "ANDROID": "on", "notices": "yes",
-           "first": "success", "began": "yes"} | changed
+    now = {"event": "push", "ref": "refs/heads/main", "proof": "success", "cancelled": False, "IPHONE": "on", "ANDROID": "on", "notices": "yes"} | changed
     words = line(name, "if").removeprefix("${{ ").removesuffix(" }}")
-    before = {"testflight-2": "testflight", "testflight-3": "testflight-2"}.get(name, "-")
-    for word, value in {"!cancelled()": not now["cancelled"], "github.event_name": now["event"], "github.ref": now["ref"], "needs.proof.result": now["proof"], "vars.IPHONE": now["IPHONE"],
-                        "vars.ANDROID": now["ANDROID"], "needs.android.outputs.notices": now["notices"], f"!needs.{before}.outputs.began": not now["began"], f"needs.{before}.result": now["first"]}.items():
+    for word, value in {"!cancelled()": not now["cancelled"], "github.event_name": now["event"], "github.ref": now["ref"], "needs.proof-others.result": now["proof"], "vars.IPHONE": now["IPHONE"],
+                        "vars.ANDROID": now["ANDROID"], "needs.android.outputs.notices": now["notices"]}.items():
         words = words.replace(word, repr(value))
-    words = re.sub(r"contains\(fromJSON\('(.*?)'\), (.*?)\)", r"(\2 in \1)", words)
     if re.search(r"needs\.|vars\.|github\.|cancelled\(", words): sys.exit(f"{name} asks for something that this test doesn't know: {words}")
     return bool(eval(words.replace("&&", "and").replace("||", "or")))
 
@@ -52,16 +49,43 @@ for name, switch in (("testflight", "IPHONE"), ("google-play", "ANDROID")):
                           "a run that was stopped": {"cancelled": True}, "not set up yet": {switch: ""}}.items():
         ok(f"{name}: {what} sends nothing", not runs(name, **changed))
 ok("google-play: a bundle without notifications isn't sent", not runs("google-play", notices="no"))
-for name in ("testflight-2", "testflight-3"):
-    ok(f"{name}: only when the one before got no Mac", runs(name, first="cancelled", began="") and runs(name, first="failure", began=""))
-    ok(f"{name}: not after one that began, went well, was left out or stopped", not any((runs(name, first="failure"), runs(name), runs(name, first="skipped", began=""), runs(name, first="cancelled", began="", cancelled=True))))
+
+
+# The two more tries for a job that got no Mac. $tries: of each one before, its result and whether it began.
+def again(name, *tries, **changed):
+    words, first = line(name, "if").removeprefix("${{ ").removesuffix(" }}"), re.sub(r"-\d$", "", name)
+    now = {"needs.number.result": "success", "needs.proof-others.result": "success", "vars.IPHONE": "on"} | changed
+    for number, (result, began) in enumerate(tries, 1):
+        one = first if number == 1 else f"{first}-{number}"
+        now |= {f"!needs.{one}.outputs.began": not began, f"needs.{one}.result": result}
+    for word in sorted(now, key=len, reverse=True): words = words.replace(word, repr(now[word]))
+    words = words.replace("always()", "True").replace("&&", "and")
+    if re.search(r"needs\.|vars\.|github\.|\w\(", words): sys.exit(f"{name} asks for something that this test doesn't know: {words}")
+    return bool(eval(words))
+
+
+for first in ("mac", "iphone", "testflight"):
+    second, third, went, left = f"{first}-2", f"{first}-3", ("success", "yes"), ("skipped", "")
+    # Whatever GitHub calls one that never began. With "!cancelled()" it left out the next one, so that word mustn't come back.
+    for word in ("cancelled", "failure", "", "abandoned"):
+        none = (word, "")
+        ok(f"{first}: \"{word}\" without a Mac is tried again, twice", again(second, none) and again(third, none, none))
+    ok(f"{first}: no more tries after one that began, or went well", not any((again(second, went), again(third, went, left), again(second, ("failure", "yes")), again(third, ("failure", "yes"), left),
+                                                                              again(third, none, went), again(third, none, ("failure", "yes")))))
+    ok(f"{first}: each try sees all before it, and asks with always()", all(line(one, "if").startswith("${{ always() && ") for one in (second, third)) and first in re.findall(r"[\w-]+", line(third, "needs")) and second in re.findall(r"[\w-]+", line(third, "needs")))
+for name, tries in (("testflight-2", [none]), ("testflight-3", [none, none])):
+    for what, changed in {"without the proof": {"needs.proof-others.result": "skipped"}, "a proof that failed": {"needs.proof-others.result": "failure"}, "not set up yet": {"vars.IPHONE": ""}}.items():
+        ok(f"{name}: {what} sends nothing", not again(name, *tries, **changed))
 
 # Only a text corrected: whats_new.py stops the job "number" (test.sh tries that). What is left is that nothing goes on without it.
 needs = {name: re.findall(r"[\w-]+", line(name, "needs")) for name in re.findall(r"^  ([\w-]+):\n", flow[flow.index("\njobs:"):], re.M) if name != "number"}
 def behind(name): return {name} | {more for one in needs.get(name, []) for more in behind(one)}
-ok("a corrected text: every upload waits for the proof, and that for \"number\", the tests and all builds", all({"proof", "together", "tested", "apple", "android", "windows", "number"} <= behind(name) for name in UPLOADS))
-ok("without the tests there is no proof, and by hand there is none at all", "(needs.tested.result == 'success' || github.event_name == 'workflow_dispatch') &&" in line("together", "if") and "github.event_name == 'push'" in line("proof", "if") and line("tested", "if") == "github.event_name == 'push'")
-ok("nothing is built or proved when \"number\" stops", all("number" in needs[name] for name in ("tested", "apple", "android", "windows", "together")) and "needs.number.result == 'success'" in line("apple-2", "if") and "needs.together.result == 'success'" in line("proof", "if"))
+ok("a corrected text: every upload waits for the proof, and that for \"number\", the tests and all builds", all({"proof-others", "together", "tested", "mac", "iphone", "android", "windows", "number"} <= behind(name) for name in UPLOADS))
+ok("the Mac waits for no other app, and for the tests all the same", behind("proof") == {"proof", "number", "tested", "mac", "mac-2", "mac-3"} and "needs.tested.result == 'success'" in line("proof", "if"))
+ok("exactly one job has the name that the Mac's signer asks for", not re.findall(r"^    name: ", flow, re.M) and flow.count("\n  proof:\n") == 1)
+ok("without the tests there is no proof, and by hand there is none at all", "(needs.tested.result == 'success' || github.event_name == 'workflow_dispatch') &&" in line("together", "if") and all("github.event_name == 'push'" in line(one, "if") for one in ("proof", "proof-others")) and line("tested", "if") == "github.event_name == 'push'")
+ok("nothing is built or proved when \"number\" stops", all("number" in needs[name] for name in ("tested", "mac", "iphone", "android", "windows", "together", "proof")) and all("needs.number.result == 'success'" in line(one, "if") for one in ("mac-2", "mac-3", "iphone-2", "iphone-3", "proof")) and "needs.together.result == 'success'" in line("proof-others", "if"))
+ok("the last page comes also when something broke off, but not without a version", line("sent", "if") == "${{ !cancelled() && needs.number.result == 'success' }}")
 
 # Where the keys are.
 jobs = re.findall(r"^  ([\w-]+):\n", flow[flow.index("\njobs:"):], re.M)
@@ -117,7 +141,20 @@ try:
             (script := try_in / "work" / path).write_text(f"#!/bin/bash\nexit {code}\n"); script.chmod(0o755)
         (try_in / "output").write_text("")
         ok(f"Android's values for notifications are {what}: {answer}, and the job goes on", run(name)[0] == 0 and (try_in / "output").read_text() == f"notices={answer}\n")
-    ok("a store that says no holds up neither the Mac nor the other store", not any(set(UPLOADS) & behind(name) for name in ("proof", "together")) and "google-play" not in behind("testflight-3") and not {"testflight", "testflight-2", "testflight-3"} & behind("google-play"))
+    ok("a store that says no holds up neither the Mac nor the other store", not any(set(UPLOADS) & behind(name) for name in ("proof", "proof-others", "together")) and "google-play" not in behind("testflight-3") and not {"testflight", "testflight-2", "testflight-3"} & behind("google-play"))
+
+    # The two proofs take exactly the files that were built.
+    for name, files in (("The Mac's file is the one that was built", {"MAC": "mac.zip"}), ("The three files are the ones that were built", {"IOS": "ios.zip", "ANDROID": "android.aab", "WINDOWS": "Tiptop-Setup.exe"})):
+        if sys.platform == "darwin": tool("sha256sum", "#!/bin/bash\nshift; exec shasum -a 256 --check --strict\n")
+        shutil.rmtree(made); made.mkdir()
+        for file in files.values(): (made / file).write_text(file)
+        sums = {key: sha256(file.encode()).hexdigest() for key, file in files.items()}
+        ok(f"{name}: yes", run(name, **sums)[0] == 0)
+        for key, file in files.items():
+            ok(f"{file} isn't what its job reported", run(name, **sums | {key: "0" * 64})[0] != 0)
+            ok(f"{file}: its job reported nothing", run(name, **sums | {key: ""})[0] != 0)
+        (made / "more").write_text("x"); ok(f"{name}: one file more", run(name, **sums)[0] != 0)
+    shutil.rmtree(made); made.mkdir(); (made / "ios.zip").write_bytes(b"app")
 
     name = "The list of Android versions is online"
     if shutil.which("jq"):
@@ -202,7 +239,14 @@ try:
 
     # The page at the end.
     for what, changed, words in (("not set up yet", {"IPHONE": "off", "ANDROID": "off"}, "setup for it isn't done yet"), ("sent", {}, "TestFlight: sent to the testers"), ("Google is busy", {"ANDROID": "waits"}, "not sent yet"), ("failed", {"IPHONE": "failed"}, "NOT sent"), ("by hand", {"GITHUB_EVENT_NAME": "workflow_dispatch"}, "nothing was tested, signed or sent")):
-        code, said, page = run("Where everything went", **{"VERSION": "1.26.1231", "BUILD": "1711", "RELEASE": "yes", "GITHUB_EVENT_NAME": "push", "IPHONE": "sent", "ANDROID": "sent"} | changed)
+        code, said, page = run("Where everything went", **{"VERSION": "1.26.1231", "BUILD": "1711", "RELEASE": "yes", "GITHUB_EVENT_NAME": "push", "MAC": "success", "OTHERS": "success", "TOGETHER": "success", "BUILT": "Mac yes\niPhone yes\nAndroid yes\nWindows yes\n", "IPHONE": "sent", "ANDROID": "sent"} | changed)
         ok(f"the page says: {what}", code == 0 and words in page, said)
+    # The Mac goes on alone. What is missing is named, and that the others stay too.
+    gone = {"OTHERS": "skipped", "TOGETHER": "skipped", "IPHONE": "failed", "ANDROID": "failed"}
+    for what, changed, right, wrong in (("two didn't build", gone | {"BUILT": "Mac yes\niPhone yes\nAndroid no\nWindows no\n"}, ("NOT built: Android, Windows", "Mac: the signer takes it", "iPhone, Android and Windows: NOT sent, none", "a higher number"), ("all four are built", "sent to the testers")),
+                                        ("the Mac didn't build", gone | {"MAC": "skipped", "BUILT": "Mac no\niPhone yes\nAndroid yes\nWindows yes\n"}, ("NOT built: Mac", "Mac: NOT sent"), ("the signer takes",)),
+                                        ("the tests are red", gone | {"MAC": "skipped"}, ("NOT all through", "Mac: NOT sent"), ("the signer takes",))):
+        code, said, page = run("Where everything went", **{"VERSION": "1.26.1231", "BUILD": "1711", "RELEASE": "yes", "GITHUB_EVENT_NAME": "push", "BUILT": "Mac yes\niPhone yes\nAndroid yes\nWindows yes\n", "MAC": "success"} | changed)
+        ok(f"the page says: {what}", code == 0 and all(one in page for one in right) and not any(one in page for one in wrong), said)
 finally: shutil.rmtree(try_in)
 sys.exit(f"{len(failed)} wrong: {'; '.join(failed)}" if failed else 0)
