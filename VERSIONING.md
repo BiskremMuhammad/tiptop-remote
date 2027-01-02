@@ -30,7 +30,7 @@ A merge to `main` ships no app. A version ships when a pull request puts it on t
 5. **When everybody can have the Mac version:** `.github/release/on-github.sh` shows the text for GitHub's page of releases, and `on-github.sh publish` puts it there. It goes by the public list, so it can't be too early.
 
 - **A run failed or was stopped:** open it. Its last page says which apps went out and which didn't. Was it only GitHub, such as no free Mac, press "Re-run failed jobs". It stays the same version, and needs no new pull request. If a newer merge stopped the tests, do that first in CI or Windows of the same commit.
-- **To stop a run that waits for a Mac:** cancel it again until nothing in it waits. Each try that is left starts once more.
+- **To stop a run that waits for a Mac:** `gh api -X POST repos/BiskremMuhammad/tiptop-remote/actions/runs/<id>/force-cancel`. A plain cancel only ends one try, and the next one starts.
 - **Another app doesn't build:** the Mac goes to its testers without waiting for the others. iPhone, Android and Windows leave only together, so then none of them does. Repair it and ship a new entry with the same name and `(2)`, or `(3)`: it gets a higher number, in all four. Everybody gets a Mac version only when the owner releases it.
 - **A second one on the same day:** `## 1.27.0105 (2)` on top. People see the same name.
 - **After a stopped version:** ship a new entry, on the same day with `(2)`.
