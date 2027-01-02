@@ -131,8 +131,7 @@ jobs:
           says TiptopServer "$SERVER"; says TiptopGoogleClient "$GOOGLE_APPLE"; says TiptopAppleSignIn YES; says TiptopPush YES; says TiptopTestSignIn NO
           says CFBundleShortVersionString "$VERSION"; says CFBundleVersion "$BUILD"
           [ $APP = ios ] || says SUFeedURL "$(sed -n "s/^UPDATES := //p" Makefile)"
-          # Without what macOS hides beside files: whoever takes it refuses a zip with more in it than the app.
-          ditto -c -k --norsrc --noextattr --noacl --keepParent "$made" "out/$APP.zip"
+          .github/release/zip.sh "$made" "$info" "out/$APP.zip"
           echo "sum=$(shasum -a 256 "out/$APP.zip" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
           echo "is=$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")" | tee -a "$GITHUB_OUTPUT"
       - name: The finished Mac app starts

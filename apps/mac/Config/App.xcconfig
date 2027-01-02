@@ -5,6 +5,8 @@ SWIFT_VERSION = 5.0
 ENABLE_HARDENED_RUNTIME = YES
 ENABLE_APP_SANDBOX = NO
 CODE_SIGN_STYLE = Manual
+// Without the names of the folders that it was built in, so that two Macs make the same file from the same commit: .github/release/zip.sh.
+OTHER_LDFLAGS[config=Release] = $(inherited) -Wl,-S
 // Debug copies are a device of their own and keep nothing in the keychain, so they need no profile.
 CODE_SIGN_IDENTITY = Apple Development
 PROVISIONING_PROFILE_SPECIFIER =
