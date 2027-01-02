@@ -52,6 +52,9 @@ public final class WeeklyReport {
     }
     @ObservationIgnored private var current: Current?
     @ObservationIgnored private var timer: Timer?
+    /// The app was opened or came back then. Nil while it is away or the device sleeps, and then nothing is ever sent.
+    @ObservationIgnored private var since: Date?
+    @ObservationIgnored private var looked: Date
 
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let defaults: UserDefaults
@@ -73,11 +76,11 @@ public final class WeeklyReport {
         self.now = now; self.clock = clock; self.random = random
         wasAsked = defaults.bool(forKey: Self.asked)
         openings = defaults.integer(forKey: Self.number)
+        (since, looked) = (now(), now())
         // Both have to say yes. So a yes never comes back with a backup, on this device or another one.
         if defaults.bool(forKey: Self.on), let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             (self.saved, isOn) = (saved, true)
-            // The app wasn't open then.
-            if let plan = saved.plan, plan.at <= now() { self.saved?.plan = soon(plan) }
+            begin()
             tick()
         } else { forget() }
     }
@@ -215,33 +218,65 @@ public final class WeeklyReport {
 
     // MARK: Sending
 
+    /// Right when the app opens or comes back, the same internet address also signs in to the account. Nobody may be able to match the two.
+    private static let quiet = 60.0
     private func soon(_ plan: Plan) -> Plan {
-        let left = plan.left ?? random(60...600)
+        let left = max(Self.quiet, plan.left ?? random(60...600))
         return Plan(week: plan.week, at: now().addingTimeInterval(left), left: left)
+    }
+
+    /// The app was left, or the device goes to sleep.
+    public func pause() {
+        guard since != nil else { return }
+        since = nil
+        timer?.invalidate()
+        timer = nil
+        bank()
+        guard isOn, var next = saved, let plan = next.plan, plan.left != nil else { return }
+        next.plan?.left = max(0, plan.at.timeIntervalSince(now()))
+        saved = next
+        _ = keep(next)
+    }
+    /// It is in front again, or awake. Does nothing without a `pause` before.
+    public func resume() {
+        guard since == nil else { return }
+        begin()
+        if isOn { tick() }
+    }
+    /// From now on the app is open. What is left goes on, and a moment that passed meanwhile becomes a later one.
+    private func begin() {
+        let now = now()
+        (since, looked) = (now, now)
+        if let plan = saved?.plan, plan.left != nil || plan.at <= now { saved?.plan = soon(plan) }
     }
 
     private func tick() {
         timer?.invalidate()
+        guard since != nil else { return }
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
         timer.tolerance = 10
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
-    /// Once a minute while it is on.
+    /// So that little is missing when the app ends without a word.
+    private func bank() { if current?.hasPicture == true { count { [time = time()] in $0.seconds += time } } }
+
+    /// Once a minute while it is on and the app is open.
     func look() {
-        guard isOn else { return }
-        // So that little is missing when the app ends without a word.
-        if current?.hasPicture == true { count { [time = time()] in $0.seconds += time } }
-        guard var next = saved else { return }
+        guard isOn, since != nil else { return }
+        // It stood still, and nobody said so.
+        if abs(now().timeIntervalSince(looked)) > 2 * 60 { begin() }
+        looked = now()
+        bank()
+        guard var next = saved, let since else { return }
         let now = now(), over = NoteWeek.number(now) - 1
         // Too late for these.
         next.weeks = next.weeks.filter { $0.key >= over }
         if send != nil, over >= max(0, next.since), over > next.sent ?? -1 {
             if let plan = next.plan, plan.week == over {
-                let late = now.timeIntervalSince(plan.at)
-                // The device slept then. As if the app opens now.
-                if late > 180 { next.plan = soon(plan) } else if late >= 0 { return send(over, next) } else if plan.left != nil { next.plan?.left = -late }
+                if plan.at > now { if plan.left != nil { next.plan?.left = plan.at.timeIntervalSince(now) } }
+                else if now.timeIntervalSince(since) >= Self.quiet { return send(over, next) }
             } else {
                 let moment = NoteWeek.start(over + 1).addingTimeInterval(random(0...(2 * 24 * 60 * 60 - 1)))
                 let plan = Plan(week: over, at: moment)

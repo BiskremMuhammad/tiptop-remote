@@ -85,6 +85,12 @@ final class AppModel {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak report] _ in
             MainActor.assumeIsolated { report?.ends(nil) }
         }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak report] _ in
+            MainActor.assumeIsolated { report?.pause() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak report] _ in
+            MainActor.assumeIsolated { report?.resume() }
+        }
         #if !DEBUG
         // Before the account, which can bring a removal at once.
         lists.keepTrying { [weak self] _ in Task { @MainActor in self?.isUnsaved = lists.isUnsaved } }

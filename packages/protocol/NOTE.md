@@ -9,7 +9,7 @@ Somebody who said yes lets this device tell us once a week how well Tiptop works
 `POST /v1/note`, JSON, at most 1024 bytes. On a connection of its own, without `Authorization` and cookies: a request with either is refused. Add no name of the app or system to the headers.
 
 - **The week** is a whole one in UTC, Monday to Sunday. The server takes it only in the week after it. The first one is 2027-01-04.
-- **When:** once, at a random moment in the first two days after the week. If the app wasn't open then, after it was open for 1 to 10 minutes more, all times together: on a phone it is often open only for a moment. Only while it is open, and never with a right to run in the background. After the following week it is thrown away.
+- **When:** once, at a random moment in the first two days after the week. If the app wasn't open then, after it was open for 1 to 10 minutes more, all times together: on a phone it is often open only for a moment. Never in the first minute after the app was opened or came back, however little is left: the same internet address signs in to the account right then, and nobody may be able to match the two. Waking from sleep is coming back. Never while the app is in the background. After the following week it is thrown away.
 - **Mark it as sent first, then send it, and never try again.** The answer doesn't matter: 200, 400, 404 while the entrance is closed, 413, 429, or none. The app says nothing about it.
 - **A week without an opening is sent too,** with zeros, as long as the person had said yes before it ended.
 - Debug copies and tests never send.
