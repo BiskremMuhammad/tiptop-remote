@@ -14,6 +14,7 @@ mod store;
 mod team;
 mod testers;
 mod token;
+mod totals;
 
 pub use board::Places;
 pub use config::{Config, Provider, database};

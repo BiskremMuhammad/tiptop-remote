@@ -8,7 +8,9 @@ services:
     user: "65532:65532" # Also what the files in the volume belong to.
     env_file: admin.env
     ports: ["127.0.0.1:8791:8080"]
-    volumes: ["data:/data"]
+    # The totals of the night, one small file that server/deploy/tiptop-count writes. Nothing else of the server is in that folder.
+    environment: { ADMIN_TOTALS: /totals/today.json }
+    volumes: ["data:/data", "/opt/tiptop/totals:/totals:ro"]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

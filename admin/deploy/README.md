@@ -1,6 +1,6 @@
 # Where the admin page runs
 
-On the same machine as Tiptop's server and apart from it: `/opt/tiptop-admin`, one container with its own network, one Docker volume (`tiptop_admin_data`), one nginx file and two timers. It touches neither the server nor the machine's other projects.
+On the same machine as Tiptop's server and apart from it: `/opt/tiptop-admin`, one container with its own network, one Docker volume (`tiptop_admin_data`), one nginx file and two timers. It touches neither the server nor the machine's other projects. Of the server it sees one folder, and can only read it: `/opt/tiptop/totals`, with the night's totals (see "Count for the dashboard" in `server/deploy/README.md`).
 
 **The page's name isn't public.** It stands only on the machine and in the owner's own notes: never here, in a pull request, an issue or a workflow. That keeps away the noise and nothing else, so the login may never count on it. Everybody comes through Cloudflare, whose certificate is for all names under the domain and doesn't tell ours. So Cloudflare could read along. Releases are signed on the owner's Mac and don't pass here.
 

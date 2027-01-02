@@ -209,3 +209,74 @@ async fn a_silent_github_is_said_and_nothing_is_made_up() {
     let nothing = json!({ "at": null, "isSilent": true, "ships": [], "downloads": [] });
     assert_eq!(says["github"], nothing);
 }
+
+#[tokio::test]
+async fn the_nights_totals_stay_for_400_days_and_no_longer() {
+    let (places, _) = world().await;
+    let site = Site::with(looking(places.clone())).await;
+    let mut sam = site.browser();
+    sam.join("1", FIRST).await;
+    let says = until(&mut sam, |says| !says["server"]["at"].is_null()).await;
+    assert_eq!(says["use"], Value::Null, "nobody counts yet");
+
+    let body = json!({ "accounts": 20, "new": "under 5", "people": 10, "mac": 5, "iphone": 0, "android": 0, "windows": 0 });
+    site.sql(&format!(
+        "INSERT INTO totals SELECT date('now', value || ' days'), '{body}' FROM json_each('[-401, -400, -30]')"
+    ));
+    let day = |ago: i32| site.ask::<String>(&format!("SELECT date('now', '{ago} days')"));
+    // Each time it starts on the same file, with what the count wrote.
+    let file = site.file.with_file_name("today.json");
+    for (text, newest) in [
+        (
+            json!({ "day": day(0), "accounts": 25, "people": 10, "mac": 5, "ios": "under 5", "android": 0, "windows": 0, "linux": 0, "new": null }),
+            day(0),
+        ),
+        // Still to come, no day at all, more than we may know, and nothing.
+        (
+            json!({ "day": day(3), "accounts": 25, "people": 10, "mac": 5, "ios": 0, "android": 0, "windows": 0, "new": 0 }),
+            day(0),
+        ),
+        (
+            json!({ "day": "2026-02-31", "accounts": 25, "people": 10, "mac": 5, "ios": 0, "android": 0, "windows": 0, "new": 0 }),
+            day(0),
+        ),
+        (
+            json!({ "day": day(-1), "accounts": 23, "people": 10, "mac": 5, "ios": 0, "android": 0, "windows": 0, "new": 0 }),
+            day(0),
+        ),
+        (Value::Null, day(0)),
+    ] {
+        std::fs::write(&file, text.to_string()).unwrap();
+        let again = Site::with(|config| {
+            looking(places.clone())(config);
+            config.database = site.file.clone();
+            config.totals = Some(file.clone());
+        })
+        .await;
+        let before = site.ask::<i64>("SELECT count(*) FROM looks");
+        let mut still = again.browser();
+        still.cookies = sam.cookies.clone();
+        for _ in 0..200 {
+            if site.ask::<i64>("SELECT count(*) FROM looks") > before {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let days = still.get("/api/insights").await.1["use"].clone();
+        let all: Vec<_> = days
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| one["day"].clone())
+            .collect();
+        assert_eq!(
+            all,
+            [json!(day(-400)), json!(day(-30)), json!(newest)],
+            "{text}"
+        );
+        assert_eq!(days[2]["iphone"], "under 5");
+        assert_eq!(days[2]["new"], Value::Null);
+    }
+    assert!(file.exists());
+}
