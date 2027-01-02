@@ -1,10 +1,10 @@
-//! How many people use Tiptop, as totals only. `tiptop-count` on the server's machine writes two small files, and this reads nothing else of the server.
+//! How many people use Tiptop, as totals only. `tiptop-count` on the server's machine writes three small files, and this reads nothing else of the server.
 //! It takes each value by name, so a file with more in it would bring nothing more in here.
 //! Our privacy page promises how: the exact numbers by kind of device are only shown, straight from the file, and never written down or logged.
 //! What is kept of them, for 400 days, is [`Kept`]: there, anything below five is only "under 5".
 use crate::{App, fail::Result, store::now};
 use rusqlite::{Transaction, params};
-use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{fs::File, io::Read, path::Path};
 
@@ -48,6 +48,70 @@ struct Today {
     new: Option<u32>,
     people: u32,
     kinds: Kinds<u32>,
+}
+
+/// Once a week. A group is None when too few people joined. The file itself is already rough, so nothing exact about a few people ever comes here.
+#[derive(Debug, Deserialize, Serialize)]
+struct Week {
+    #[serde(skip_serializing)]
+    day: String,
+    /// Who joined 7 to 13 days before.
+    #[serde(deserialize_with = "given")]
+    week: Option<Group>,
+    /// Who joined 30 to 36 days before.
+    #[serde(deserialize_with = "given")]
+    month: Option<Group>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Group {
+    /// How many weeks of joining it took to have at least five people.
+    weeks: u8,
+    people: u32,
+    /// Have a computer and a second device.
+    two: Share,
+    /// Had a device online in the last 7 days.
+    online: Share,
+    /// Had a phone or tablet online in the last 7 days.
+    phone: Share,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+enum Share {
+    Exact(u32),
+    Rough(Word),
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+enum Word {
+    #[serde(rename = "a few")]
+    Few,
+    #[serde(rename = "some")]
+    Some,
+    #[serde(rename = "all but a few")]
+    Most,
+}
+
+impl Group {
+    /// Never fewer than five people, nor an exact number that says something about a few of them.
+    fn is_right(&self) -> bool {
+        self.people >= 5
+            && [&self.two, &self.online, &self.phone]
+                .iter()
+                .all(|share| match share {
+                    Share::Rough(_) => true,
+                    Share::Exact(count) => {
+                        let rest = self.people.checked_sub(*count);
+                        !(1..5).contains(count) && rest.is_some_and(|rest| !(1..5).contains(&rest))
+                    }
+                })
+    }
+}
+
+/// It may be null, but it has to be there.
+fn given<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Option<Group>, D::Error> {
+    Option::deserialize(from)
 }
 
 /// A number of devices as it may be kept. This is the only place that decides it.
@@ -123,8 +187,26 @@ pub fn look(app: &App) {
         .totals
         .as_deref()
         .and_then(|folder| read::<Night>(folder, "night.json"));
+    let week = app
+        .config
+        .totals
+        .as_deref()
+        .and_then(|folder| read::<Week>(folder, "week.json"))
+        .filter(|one| {
+            [&one.week, &one.month]
+                .into_iter()
+                .flatten()
+                .all(Group::is_right)
+        });
     let kept = app.store.with(|db| {
         db.execute("DELETE FROM totals WHERE day < date('now', '-400 days')", [])?;
+        db.execute("DELETE FROM weeks WHERE day < date('now', '-400 days')", [])?;
+        if let Some(week) = &week {
+            db.execute(
+                "INSERT OR REPLACE INTO weeks (day, body) SELECT ?1, ?2 WHERE date(?1) = ?1 AND ?1 BETWEEN date('now', '-14 days') AND date('now', '+1 day')",
+                params![week.day, json!(week).to_string()],
+            )?;
+        }
         if let Some(night) = &night {
             // Only a real day, written the one way, and none that is still to come: the two clocks may be in different zones.
             db.execute(

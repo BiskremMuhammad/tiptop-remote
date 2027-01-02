@@ -373,6 +373,7 @@ const DRAW = {
     return [hero(title, note), el('div', { class: 'shelf' }, machine('website', 150, 'Website', works(website), 'tiptop.biskremer.com'),
       machine('server', 142, 'Server', works(server?.works), server?.works ? `Answers in ${(server.ms / 1000).toFixed(1)} seconds, build ${server.build.slice(0, 7)}` : ''),
       machine('signer', 92, 'Signer', { stopped: dot('Stopped', 'bad'), awake: dot('Awake'), silent: dot('No sign of life', 'bad'), unknown: dot('No answer', 'bad') }[is], signer ? 'Last heard ' + when(signer.time) : 'On your Mac')),
+    numbers && el('div', { class: 'since' }, reach(numbers.server), quick(numbers.server)),
     el('div', { class: 'stack' }, part('Tests', el('span', { class: 'soft small' }, 'Each line is one change'), ...(board.runs.length ? changes().slice(0, 10).map(runs => {
       const [state, run] = result(runs)
       const isShip = run.kind === 'Release'
@@ -627,7 +628,7 @@ function draw() {
   if (!shown) return
   const fresh = document.getElementById('fresh')
   const line = looked()
-  const now = JSON.stringify([shown, wanted()[1], !OWN[shown] && [releases, pressed, who.releaseKey], OWN[shown] ? OWN[shown]() : { ...board, at: board?.at && 1 }, board ? '' : silence])
+  const now = JSON.stringify([shown, wanted()[1], !OWN[shown] && [releases, pressed, who.releaseKey], OWN[shown] ? OWN[shown]() : { ...board, at: board?.at && 1 }, shown === 'server' && numbers?.server, board ? '' : silence])
   // Only what changed is drawn again, so the keyboard's place isn't lost.
   if (now === drawn && fresh) return void (fresh.textContent = line)
   const wasReleases = drawn.startsWith('["releases"')
@@ -658,7 +659,12 @@ async function look() {
     try {
       if (shown === 'insights') await askInsights()
       else if (shown === 'releases' || shown === 'home') [board] = await Promise.all([ask('board'), lookRelease()])
-      else board = await ask('board')
+      else if (shown === 'server') {
+        // Without its past the page still says how it is now.
+        const past = askInsights().catch(() => {})
+        board = await ask('board')
+        await past
+      } else board = await ask('board')
       silence = ''
     } catch (error) {
       if (error.message === 'out' && shown) return show()
@@ -667,7 +673,7 @@ async function look() {
     draw()
   }
   clearTimeout(next)
-  next = setTimeout(look, (shown === 'insights' ? numbers?.github.at : board?.at) ? (isMoving() ? 5000 : 30000) : 2000)
+  next = setTimeout(look, (shown === 'insights' ? numbers : board?.at) ? (isMoving() ? 5000 : 30000) : 2000)
 }
 // Also at the front door, where somebody may paste the link from an invitation.
 addEventListener('hashchange', () => { if (shown || main.querySelector('.logo')) show().then(() => scrollTo(0, 0)) })

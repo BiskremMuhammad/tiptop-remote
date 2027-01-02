@@ -327,3 +327,44 @@ async fn the_nights_stay_for_400_days_and_by_kind_only_roughly() {
     let says = with_totals(&site, &sam, &places, &folder).await;
     assert_eq!((days(&says).len(), &says["night"]), (3, &Value::Null));
 }
+
+#[tokio::test]
+async fn the_weeks_are_kept_only_without_exact_numbers_about_a_few() {
+    let (places, _) = world().await;
+    let site = Site::with(looking(places.clone())).await;
+    let mut sam = site.browser();
+    sam.join("1", FIRST).await;
+    until(&mut sam, |says| !says["server"]["at"].is_null()).await;
+    site.sql("INSERT INTO weeks SELECT date('now', value || ' days'), '{}' FROM json_each('[-401, -400]')");
+    let folder = site.file.with_file_name("weeks");
+    std::fs::create_dir(&folder).unwrap();
+    let day = site.ask::<String>("SELECT date('now')");
+    let group = |people: u32, two: Value, online: Value| json!({ "weeks": 1, "people": people, "two": two, "online": online, "phone": "some" });
+    let (right, month) = (
+        group(12, json!(6), json!("all but a few")),
+        group(9, json!(0), json!(9)),
+    );
+    let count = "SELECT count(*) FROM weeks";
+    for (week, why) in [
+        (group(4, json!(0), json!(4)), "fewer than five people"),
+        (group(12, json!(3), json!(6)), "a few who did"),
+        (group(12, json!(9), json!(6)), "a few who didn't"),
+        (group(12, json!(13), json!(6)), "more than all"),
+        (group(12, json!("maya"), json!(6)), "another word"),
+    ] {
+        let file = json!({ "day": day, "at": 1, "week": week, "month": null }).to_string();
+        std::fs::write(folder.join("week.json"), file).unwrap();
+        with_totals(&site, &sam, &places, &folder).await;
+        assert_eq!(site.ask::<i64>(count), 1, "{why}");
+    }
+    let mut more = right.clone();
+    more["who"] = json!(["somebody"]);
+    let file = json!({ "day": day, "at": 1, "week": more, "month": month, "who": "somebody" });
+    std::fs::write(folder.join("week.json"), file.to_string()).unwrap();
+    with_totals(&site, &sam, &places, &folder).await;
+    let kept = site.ask::<String>("SELECT body FROM weeks ORDER BY day DESC");
+    assert_eq!(
+        serde_json::from_str::<Value>(&kept).unwrap(),
+        json!({ "week": right, "month": month })
+    );
+}

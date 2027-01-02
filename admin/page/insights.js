@@ -1,7 +1,7 @@
 'use strict'
-/* What the page "Insights" shows. Loaded before admin.js, whose small parts it uses once it draws.
+/* What the page "Insights" shows, and what "Server" says about the last 30 days. Loaded before admin.js, whose small parts it uses once it draws.
    Every number says what it means, where it is from and how old it is. What we don't know is said, and never drawn as 0. */
-let numbers = null, asTable = false
+let numbers = null, asTable = false, asList = false
 const askInsights = async () => { numbers = await ask('insights?east=' + -new Date().getTimezoneOffset()) }
 
 const MINUTE = 60000
@@ -48,28 +48,28 @@ function quick(server) {
   if (!days.length) return el('section', { class: 'group tale' }, answer(question, 'We don’t know yet', ''))
   const last = days.at(-1), rest = days.slice(0, -1).map(one => one.ms).sort((a, b) => a - b), usual = rest[rest.length >> 1]
   const note = days.length < 7 ? 'Too early to compare: that needs a week.' : `Usually ${seconds(usual)}. ${last.ms > usual * 1.5 ? 'Slower than usual.' : last.ms < usual / 1.5 ? 'Quicker than usual.' : 'As before.'}`
-  const choice = el('button', { type: 'button', class: 'link', 'aria-label': asTable ? 'Show as picture' : 'Show as table' }, asTable ? 'Picture' : 'Table')
-  choice.onclick = () => { asTable = !asTable; drawn = ''; draw(); main.querySelector('.answer .link')?.focus() }
+  const choice = el('button', { type: 'button', class: 'link', 'aria-label': asList ? 'Show as picture' : 'Show as table' }, asList ? 'Picture' : 'Table')
+  choice.onclick = () => { asList = !asList; again('.answer .link') }
   return el('section', { class: 'group tale' }, answer(question, `Answers in ${seconds(last.ms)} ${last.day === server.today ? 'today' : 'on ' + dayName(last.day)}`, note, days.length >= 7 && choice),
-    days.length >= 7 && (asTable ? el('div', { class: 'sheet', tabIndex: 0 }, el('table', { class: 'num' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, 'Answer time'))),
+    days.length >= 7 && (asList ? el('div', { class: 'sheet', tabIndex: 0 }, el('table', { class: 'num' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, 'Answer time'))),
       el('tbody', {}, ...days.map(one => el('tr', {}, el('th', { scope: 'row' }, dayName(one.day)), el('td', {}, one.ms + ' ms'))).reverse()))) : line(days)))
 }
 
+function shape(name, about, words = '') {
+  const one = document.createElementNS('http://www.w3.org/2000/svg', name)
+  for (const [key, value] of Object.entries(about)) one.setAttribute(key, value)
+  one.textContent = words
+  return one
+}
 /** A line through the days. A day we didn't see is a hole in it. */
 function line(days) {
   const all = el('div', { class: 'chart', tabIndex: 0, role: 'img', 'aria-label': `Answer time from ${days[0].ms} to ${days.at(-1).ms} milliseconds. Use the arrow keys, or show it as a table.` })
   const tip = el('div', { class: 'tip num', role: 'status', hidden: true })
-  const make = (name, about, words = '') => {
-    const one = document.createElementNS('http://www.w3.org/2000/svg', name)
-    for (const [key, value] of Object.entries(about)) one.setAttribute(key, value)
-    one.textContent = words
-    return one
-  }
   const [first, last] = [days[0].day, days.at(-1).day], high = 176, bottom = high - 28, top = 12, left = 48
   const most = Math.max(...days.map(one => one.ms)), step = [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].find(one => one * 2 >= most) || most
   let wide = 0, at = days.length - 1
   const x = one => left + (one.day - first) / (last - first) * (wide - left - 8), y = ms => bottom - ms / (2 * step) * (bottom - top)
-  const picture = make('svg', { 'aria-hidden': 'true', height: high }), hair = make('path', { class: 'hair' }), here = make('circle', { r: 5 })
+  const picture = shape('svg', { 'aria-hidden': 'true', height: high }), hair = shape('path', { class: 'hair' }), here = shape('circle', { r: 5 })
   const show = index => {
     at = index
     const one = days[at]
@@ -98,55 +98,153 @@ function line(days) {
     wide = all.clientWidth
     picture.setAttribute('width', wide)
     const way = days.map((one, i) => `${i && days[i - 1].day === one.day - 1 ? 'L' : 'M'}${x(one)} ${y(one.ms)}h0`).join('')
-    picture.replaceChildren(...[0, step, 2 * step].flatMap(ms => [make('path', { d: `M${left} ${y(ms)}H${wide}` }), make('text', { x: 0, y: y(ms) + 4 }, ms)]),
-      make('text', { x: left, y: high - 4 }, dayName(first)), make('text', { x: wide, y: high - 4, 'text-anchor': 'end' }, dayName(last)), make('path', { class: 'is', d: way }), hair, here)
+    picture.replaceChildren(...[0, step, 2 * step].flatMap(ms => [shape('path', { d: `M${left} ${y(ms)}H${wide}` }), shape('text', { x: 0, y: y(ms) + 4 }, ms)]),
+      shape('text', { x: left, y: high - 4 }, dayName(first)), shape('text', { x: wide, y: high - 4, 'text-anchor': 'end' }, dayName(last)), shape('path', { class: 'is', d: way }), hair, here)
     rest()
   }).observe(all)
   return all
 }
 
-/* ---------- What GitHub says ---------- */
+/* ---------- Who uses it ---------- */
+/* People online, new people and all people are exact, with their history. Each kind of device is exact only for today and the last 30 days:
+   what is kept of it says "under 5" below five. Today isn't over, and a day that wasn't counted is not known, never 0. */
+const UNDER = 'under 5', NOT = null
+const THINGS = { people: 'People online', fresh: 'New people', all: 'All people' }, DEVICES = { iphone: 'iPhone and iPad', mac: 'Mac', windows: 'Windows', android: 'Android' }
+let thing = 'people', by = 'day'
+const say = count => count === NOT ? 'not known' : typeof count === 'number' ? count.toLocaleString('en') : count
+const Say = count => say(count).replace(/^[un]/, letter => letter.toUpperCase())
 
-const noGithub = github => github.isSilent ? 'GitHub doesn’t answer. We try again every hour.' : 'We’re asking GitHub.'
+/** Every day that was or should have been counted, the oldest first. A night is about the day before it. */
+function daysOf({ nights, today }) {
+  if (!nights.length) return []
+  const number = night => Date.parse(night.day) / 86400000, last = number(nights.at(-1))
+  // The night's count is at about four. Some hours later without a new one, and a day is missing.
+  const late = Math.max(0, Math.floor((Date.now() - (last * 24 + 7) * 60 * MINUTE) / (24 * 60 * MINUTE)))
+  const all = Array.from({ length: last + late - number(nights[0]) + 1 }, (_, i) => ({ day: number(nights[0]) + i - 1 }))
+  for (const night of nights) all[number(night) - number(nights[0])].night = night
+  return all
+}
+/** What the chart shows of one thing: [{ day, count, isToday }]. */
+function historyOf(use) {
+  const days = daysOf(use), isKind = Object.hasOwn(DEVICES, thing), { today } = use
+  // The first night has nothing to compare with, so new people begin with the second.
+  const sum = at => { const known = days.slice(Math.max(1, at - 29), at + 1).map(one => one.night?.new ?? NOT); return !known.length || known.includes(NOT) ? NOT : known.reduce((a, b) => a + b, 0) }
+  const count = ({ night }, at) => thing === 'fresh' && by === 'month' ? sum(at) : !night ? NOT : isKind ? night.kinds[thing] : thing === 'all' ? night.accounts : thing === 'fresh' ? night.new : by === 'day' ? night.people : night.people30
+  const all = days.map((one, at) => ({ day: one.day, count: count(one, at) }))
+  if (thing === 'fresh') all.shift()
+  // 30 whole days end with the last night, and what is kept of a kind too.
+  if (today && !isKind && (by === 'day' || thing === 'all')) all.push({ day: days.length ? days.at(-1).day + 1 : 0, count: thing === 'all' ? today.accounts : thing === 'fresh' ? today.new : today.people, isToday: true })
+  return all.slice(-30)
+}
+function change(all) {
+  const now = all.at(-1), before = all.at(-2)
+  if (!now || now.count === NOT) return ''
+  // Before the first count of a day the number is of the day before, and says so.
+  const isLast = by === 'day' && !now.isToday, gap = before && before.count !== NOT && now.count - before.count, than = now.isToday ? 'yesterday' : 'the day before'
+  if (isLast) return dayName(now.day)
+  if (!before) return 'The first day'
+  return before.count === NOT ? `${now.isToday ? 'Yesterday' : 'The day before'}: not known` : gap > 0 ? `${gap.toLocaleString('en')} more than ${than}` : gap ? `${now.isToday ? 'Yesterday' : 'The day before'}: ${say(before.count)}` : `As many as ${than}`
+}
+/** Draws again, and the keyboard stays where it was. */
+function again(where) {
+  drawn = ''
+  draw()
+  main.querySelector(where)?.focus({ preventScroll: true })
+}
+const withThing = (id, work) => { const was = thing; thing = id; const is = work(); thing = was; return is }
 
-function shipping(github) {
-  const question = 'How long does a version take to the testers?', { ships } = github
-  if (!ships.length) return el('section', { class: 'group tale' }, answer(question, 'We don’t know yet', noGithub(github)))
-  const took = (ship, at) => new Date(at) - new Date(ship.start)
-  // The Mac waits for a person, so it isn't in the sentence.
-  const slowest = ship => ship.iphone.at && ship.android.at ? Math.max(took(ship, ship.iphone.at), took(ship, ship.android.at)) : null
-  const [now, ...older] = ships, before = older.find(one => slowest(one) !== null)
-  const words = !now.built ? `${plain(now.version)} couldn’t be built` : slowest(now) !== null ? `${long(slowest(now))} to iPhone and Android`
-    : [now.iphone, now.android].some(way => way.how === 'failed') ? `${plain(now.version)} didn’t reach every store` : `${plain(now.version)} goes by hand`
-  const store = (ship, way) => way.at ? long(took(ship, way.at)) : way.how === 'failed' ? el('span', { class: 'bad' }, 'Failed') : 'By hand'
-  const mac = (ship, i) => ship.mac ? long(took(ship, ship.mac)) : !ship.built ? el('span', { class: 'bad' }, 'Failed') : !github.at ? 'No answer' : i ? 'Not sent' : 'Not yet'
-  return el('section', { class: 'group tale' }, answer(question, words, (before ? `Build ${before.build} took ${long(slowest(before))}. ` : '') + 'Until it’s sent to the store. The Mac also waits for a yes.'),
-    el('table', { class: 'num' }, el('thead', {}, el('tr', {}, el('td', {}), ...['iPhone', 'Android', 'Mac'].map(name => el('th', { scope: 'col' }, name)))),
-      el('tbody', {}, ...ships.map((ship, i) => el('tr', {}, el('th', { scope: 'row' }, plain(ship.version), el('small', {}, 'Build ' + ship.build)), el('td', {}, store(ship, ship.iphone)), el('td', {}, store(ship, ship.android)), el('td', {}, mac(ship, i)))))))
+function whoUses(use) {
+  const isKind = Object.hasOwn(DEVICES, thing), all = historyOf(use), name = THINGS[thing] || DEVICES[thing]
+  const choice = el('div', { class: 'choice', role: 'group', 'aria-label': 'Show' }, ...[['day', 'Today'], ['month', '30 days']].map(([id, words]) => {
+    const one = el('button', { type: 'button', 'data-by': id, 'aria-pressed': by === id }, words)
+    one.onclick = () => { by = id; again(`[data-by=${id}]`) }
+    return one
+  }))
+  const pressing = (id, ...inside) => {
+    const one = el('button', { type: 'button', 'data-is': id, 'aria-pressed': thing === id }, ...inside)
+    one.onclick = () => { thing = id; again(`[data-is=${id}]`) }
+    return one
+  }
+  const figures = el('div', { class: 'figures' }, ...Object.entries(THINGS).map(([id, words]) => withThing(id, () => {
+    const days = historyOf(use), count = days.at(-1)?.count ?? NOT
+    return [id, el('span', {}, words), el('strong', { class: count === NOT ? 'not' : '' }, Say(count)), el('span', {}, change(days))]
+  })).map(parts => pressing(...parts)))
+  const kinds = by === 'month' ? use.night?.kinds30 : (use.today || use.night)?.kinds, most = Math.max(1, ...Object.values(kinds || {}))
+  const title = name + (thing === 'all' ? '' : by === 'day' || isKind ? ', each day' : ', in 30 days')
+  const swap = button(asTable ? 'Chart' : 'Table', () => { asTable = !asTable; again('.plot .link') })
+  const key = (look, words) => el('span', {}, el('i', { class: look, 'aria-hidden': 'true' }), words), has = count => all.some(one => one.count === count), hasToday = thing !== 'all' && all.at(-1)?.isToday
+  return [el('div', { class: 'label uses' }, el('h2', {}, 'Who uses it'), choice), figures,
+    el('section', { class: 'group plot' }, el('div', { class: 'above' }, el('h2', {}, title), all.length > 1 && swap),
+      all.length < 2 ? el('div', { class: 'empty' }, el('b', {}, `${name}: ${say(all[0]?.count ?? NOT)}`), el('p', {}, 'Tomorrow you can compare.'))
+        : asTable ? el('div', { class: 'sheet', tabIndex: 0 }, el('table', { class: 'num' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, name))),
+          el('tbody', {}, ...all.map(one => el('tr', {}, el('th', { scope: 'row' }, one.isToday ? 'Today so far' : dayName(one.day)), el('td', {}, Say(one.count)))).reverse()))) : bars(all, name),
+      all.length > 1 && !asTable && (hasToday || has(UNDER) || has(NOT)) && el('p', { class: 'small soft marks' }, has(UNDER) && key('', 'Under 5. We don’t count closer, so nobody can be recognised.'), hasToday && key('', 'Today so far'), has(NOT) && key('no', 'Not known'))),
+    el('ul', { class: 'group kinds' }, ...Object.entries(DEVICES).map(([id, words]) => {
+      const count = kinds ? kinds[id] : NOT, bar = el('i', { 'aria-hidden': 'true' })
+      bar.style.setProperty('--part', (count || 0) / most * 100 + '%')
+      return el('li', {}, pressing(id, picture(id), el('strong', { class: count === NOT ? 'not' : '' }, Say(count)), el('span', { class: 'soft' }, words), bar))
+    }))]
 }
 
-function downloads(github) {
-  const question = 'How often is the Mac app downloaded?', all = github.downloads.slice(0, 4).map(one => ({ ...one, loaded: one.dmg + one.zip }))
-  if (!all.length) return el('section', { class: 'group tale' }, answer(question, 'We don’t know yet', noGithub(github)))
-  const most = all.reduce((best, one) => one.loaded > best.loaded ? one : best)
-  const more = most.before === null ? '' : most.loaded > most.before ? `${most.loaded - most.before} more than a week ago. ` : 'None in the last week. '
-  return el('section', { class: 'group tale' }, answer(question, most.loaded ? `${most.version} was downloaded ${most.loaded === 1 ? 'once' : most.loaded.toLocaleString('en') + ' times'}` : 'No downloads yet', more + 'Downloads, not people. Our own tests count too.'),
-    el('ul', { class: 'bars num' }, ...all.map(one => {
-      const bar = el('i')
-      bar.style.width = one.loaded / (most.loaded || 1) * 80 + '%'
-      return el('li', {}, one.version, el('span', { class: 'soft' }, `, build ${one.build}` + (one.loaded ? ': ' + [one.dmg && one.dmg + ' new', one.zip && one.zip + ' as an update'].filter(Boolean).join(', ') : '')), el('span', { class: 'bar' }, one.loaded > 0 && bar, el('b', {}, one.loaded)))
-    })))
+/** Each day is a count of its own, so bars and no line. Today isn't over and "under 5" isn't a number, so both are only an outline. Not known is a dash. */
+function bars(all, name) {
+  const counts = all.map(one => one.count), tip = el('div', { class: 'tip num', role: 'status', hidden: true }), last = all.length - 1
+  const box = el('div', { class: 'curve', tabIndex: 0, role: 'img', 'aria-label': `${name}: from ${say(counts[0])} to ${say(counts[last])}. Use the arrow keys, or press Table.` })
+  const high = 216, top = 12, bottom = high - 28, most = Math.max(5, ...counts.filter(Number)), left = Math.max(36, most.toLocaleString('en').length * 8 + 12)
+  const step = [1, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 25000, 100000, 1000000].find(one => one * 4 >= most) || most, rows = Math.max(2, Math.ceil(most / step))
+  const svg = shape('svg', { 'aria-hidden': 'true', height: high })
+  let wide = 0, at = last, marks = []
+  const slot = () => (wide - left) / all.length, x = i => left + slot() * (i + .5), y = count => bottom - count / (rows * step) * (bottom - top)
+  const show = i => {
+    at = i
+    tip.hidden = false
+    tip.replaceChildren(el('b', {}, Say(counts[i])), all[i].isToday ? 'Today so far' : dayName(all[i].day))
+    tip.style.left = Math.max(0, Math.min(wide - tip.offsetWidth, x(i) - tip.offsetWidth / 2)) + 'px'
+    marks.forEach((one, other) => { one.style.opacity = other === i ? 1 : .45 })
+  }
+  const rest = () => { tip.hidden = true; at = last; marks.forEach(one => { one.style.opacity = 1 }) }
+  const mark = (count, i) => {
+    const w = Math.min(40, slot() - (slot() > 20 ? 8 : slot() > 12 ? 4 : 2)), l = x(i) - w / 2
+    if (count === NOT) return shape('path', { class: 'gone', d: `M${x(i) - Math.min(6, w / 2)} ${bottom - 10}h${Math.min(12, w)}` })
+    if (count === 0) return shape('path', { class: 'one', d: `M${l} ${bottom}h${w}v-2h${-w}z` })
+    const h = bottom - y(count === UNDER ? 5 : count), r = Math.min(4, h, w / 2)
+    return shape('path', { class: count === UNDER || all[i].isToday && thing !== 'all' ? 'far' : 'one', d: `M${l} ${bottom}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z` })
+  }
+  box.append(svg, tip)
+  box.onpointermove = event => show(Math.max(0, Math.min(last, Math.floor((event.clientX - box.getBoundingClientRect().left - left) / slot()))))
+  box.onpointerleave = box.onblur = rest
+  box.onkeydown = event => {
+    const go = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
+    if (!go) return
+    event.preventDefault()
+    show(tip.hidden ? at : Math.max(0, Math.min(last, at + go)))
+  }
+  new ResizeObserver(() => {
+    if (!box.clientWidth || wide === box.clientWidth) return
+    wide = box.clientWidth
+    svg.setAttribute('width', wide)
+    marks = counts.map(mark)
+    const words = [[x(0) - slot() / 2, dayName(all[0].day), 'start'], ...(last > 3 ? [[x(last >> 1), dayName(all[last >> 1].day), 'middle']] : []), [wide, all[last].isToday ? 'Today' : dayName(all[last].day), 'end']]
+    svg.replaceChildren(...Array.from({ length: rows + 1 }, (_, i) => [shape('path', { class: 'grid', d: `M${left} ${y(i * step)}H${wide}` }), shape('text', { x: 0, y: y(i * step) + 4 }, (i * step).toLocaleString('en'))]).flat(),
+      ...marks, ...words.map(([from, text, anchor]) => shape('text', { x: from, y: high - 4, 'text-anchor': anchor }, text)))
+    rest()
+  }).observe(box)
+  return box
 }
 
+/** The page is a row of parts, one below the other. */
 function drawInsights() {
-  if (!numbers) return [el('div', { class: 'middle' }, silence ? hero('No answer', silence, button('Try again', show, 'main')) : hero('One moment', 'We’re looking.'))]
-  const { server, github } = numbers
-  return [el('div', { class: 'head' }, el('h1', { tabIndex: -1 }, 'Insights')), reach(server), el('div', { class: 'two even' }, shipping(github), downloads(github)), quick(server),
-    el('p', { class: 'later small soft' }, 'Later: how many people use it, who has the newest version, stars and reviews.')]
+  const only = (...about) => [el('div', { class: 'middle' }, hero(...about))]
+  if (!numbers) return silence ? only('No answer', silence, button('Try again', show, 'main')) : only('One moment', 'We’re looking.')
+  const { use } = numbers
+  if (!use) return only('Nothing counted yet', 'How many people use Tiptop isn’t counted yet.')
+  if (!use.nights.length && !use.today) return only('No answer', 'The server doesn’t tell us its numbers right now.', button('Try again', show, 'main'))
+  return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Insights'), !use.nights.length && el('p', {}, 'Counting began today.'))),
+    ...whoUses(use),
+    el('p', { class: 'soft small count' }, 'Counted about four times a day. Everybody with an account counts, you and your testers too.')]
 }
 /** The line at the very bottom. */
 function lookedInsights() {
-  if (!numbers) return ''
-  const { server, github } = numbers
-  return [server.at && `Looked ${when(server.at)}.`, github.isSilent && github.at && `GitHub doesn’t answer, its numbers are from ${when(github.at)}.`, silence].filter(Boolean).join(' ')
+  const at = numbers?.use && (numbers.use.today || numbers.use.night)?.at
+  return [at && `Counted ${when(at * 1000)}.`, silence].filter(Boolean).join(' ')
 }

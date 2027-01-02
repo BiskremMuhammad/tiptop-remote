@@ -38,6 +38,7 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
       if (body) hub.state = !url.pathname.endsWith('hold') ? 'going' : hub.state === 'out' ? 'takingBack' : 'holding'
       return route.fulfill({ json: { mac: hub.state === 'off' ? hub : { canHold: ['ready', 'out'].includes(hub.state), everybody: ['out', 'takingBack'].includes(hub.state) ? fresh : old, ...hub, got: undefined }, windows: hub.windows || { state: 'off' } } })
     }
+    if (url.pathname === '/api/insights') return more.numbers ? route.fulfill({ json: more.numbers }) : route.fulfill({ status: 502, json: {} })
     if (url.pathname === '/api/testers') return route.fulfill({ json: more.people })
     if (url.pathname === '/api/passkey/name') {
       const { id, name } = route.request().postDataJSON(), one = id ? more.passkeys.find(key => key.id === id) : more.releaseKey
@@ -54,7 +55,7 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
   tab.setDefaultTimeout(8000)
   tab.on('pageerror', error => errors.push(String(error)))
   await tab.goto('https://admin.example.com/#/' + path)
-  await tab.locator(['you', 'testers'].includes(path) ? '#fresh' : '#fresh:not(:empty)').waitFor({ state: 'attached' })
+  await tab.locator(['you', 'testers', 'insights'].includes(path) ? '#fresh' : '#fresh:not(:empty)').waitFor({ state: 'attached' })
   return { context, tab, errors, asked }
 }
 /** A passkey in the page itself: $no is the person who presses Cancel. */
@@ -107,6 +108,53 @@ async function names(browser) {
   must(!await team.tab.getByText('No test versions yet').count(), 'when the website doesn’t answer, it doesn’t say none')
   must(!/signer/i.test(await team.tab.locator('#main').innerText()) && !team.errors.length, 'no word about a signer, no errors ' + team.errors)
   await team.context.close()
+}
+/** What the count says after some nights. The newest is of this morning, so it is about yesterday. */
+function counted(news, more = {}) {
+  const day = ago => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10), kinds = { mac: 5, iphone: 'under 5', android: 'under 5', windows: 'under 5' }
+  const nights = news.map((one, i) => ({ day: day(news.length - 1 - i), accounts: 20 + i, new: one, people: 9, people30: 12, kinds })).filter(one => one.new !== 'missing')
+  return { server: { at: Date.now(), since: Date.now() - 9e8, works: true, today: 10, days: [{ day: 10, looks: 9, good: 9, ms: 80 }], now: { looks: 9, good: 9 }, unseen: 0, outages: [], before: null }, github: {},
+    use: { nights, night: { at: Date.now() / 1000, kinds: { mac: 5, iphone: 4, android: 0, windows: 1 }, kinds30: { mac: 6, iphone: 4, android: 3, windows: 2 } }, today: { at: Date.now() / 1000, accounts: 41, new: 2, people: 6, kinds: { mac: 3, iphone: 0, android: 0, windows: 0 } }, ...more } }
+}
+async function insights(browser) {
+  const open = (numbers, path = 'insights') => look(browser, { testers: fresh, more: { numbers } }, path)
+  const few = await open(counted([null, 3, 1, 'missing', null, 2])), { tab } = few, text = of => tab.locator(of).innerText(), figure = async id => (await text(`[data-is=${id}]`)).split('\n').filter(Boolean)
+  must((await figure('people')).join() === 'People online,6,Yesterday: 9', 'a day that isn’t over is never fewer than yesterday')
+  must((await figure('fresh')).join() === 'New people,2,As many as yesterday' && (await figure('all'))[1] === '41', 'new and all people')
+  must((await figure('mac')).join() === '3,Mac' && (await figure('iphone'))[0] === '0', 'a kind shows today’s number, and 0 is 0')
+  must((await text('.marks')).includes('Not known') && (await text('.marks')).includes('Today so far') && await tab.locator('.gone').count() === 1 && await tab.locator('.far').count() === 1, 'a night that is missing is a dash, and today an outline')
+  await tab.getByRole('button', { name: 'Table' }).click()
+  must(/Today so far\s+6/.test(await text('.plot table')) && /Not known/.test(await text('.plot table')), 'the table says the same')
+  must(await tab.evaluate(() => document.activeElement.textContent) === 'Chart', 'and the keyboard stays there')
+  await tab.getByRole('button', { name: 'Chart' }).click()
+  await tab.locator('[data-by=month]').click()
+  must((await figure('people')).join() === 'People online,12,The day before: not known' || (await figure('people')).join() === 'People online,12,As many as the day before', '30 days end with the last night')
+  must((await figure('fresh'))[1] === 'Not known' && (await figure('windows'))[0] === '2', 'a sum with a missing night isn’t known, and a kind has its 30 days')
+  await tab.locator('[data-is=iphone]').click()
+  must((await text('.plot h2')) === 'iPhone and iPad, each day' && (await text('.marks')).includes('Under 5. We don’t count closer') && !(await text('.plot')).includes('Today'), 'the history of a kind says under 5, and nothing of today')
+  must(await tab.locator('[data-is=iphone]').evaluate(one => one === document.activeElement), 'the keyboard stays where it was')
+  must(!/Mac app|GitHub|up\?/.test(await text('#main')) && (await text('#fresh')).startsWith('Counted today') && !few.errors.length, 'no downloads and no server here, no errors ' + few.errors)
+  await few.context.close()
+  const whole = await open(counted([null, 3, 1, 4, 0, 2], { today: null }))
+  must((await whole.tab.locator('[data-is=people]').innerText()).includes('9') && !/today so far|yesterday/i.test(await whole.tab.locator('.plot').innerText()), 'before the first count of a day, the day before says which one it is')
+  await whole.tab.locator('[data-by=month]').click()
+  must(/\b10\b/.test(await whole.tab.locator('[data-is=fresh]').innerText()), 'new in 30 days is the sum of the nights')
+  await whole.context.close()
+  for (const [use, words] of [[{ nights: [] }, 'Counting began today.'], [{ nights: [], today: null, night: null }, 'The server doesn’t tell us its numbers right now.']]) {
+    const one = await open(counted([], use))
+    must((await one.tab.locator('#main').innerText()).includes(words) && !/NaN|undefined|null/.test(await one.tab.locator('#main').innerText()) && !one.errors.length, words)
+    await one.context.close()
+  }
+  const none = await open({ ...counted([]), use: null })
+  must(/isn’t counted yet/.test(await none.tab.locator('#main').innerText()), 'without a count it says so')
+  await none.context.close()
+  const server = await open(counted([]), 'server')
+  await server.tab.getByText('Is the server up?').waitFor()
+  must(await server.tab.getByText('Is it quick?').count() === 1 && !server.errors.length, 'the server’s past is on its page')
+  await server.context.close()
+  const alone = await open(undefined, 'server')
+  must(await alone.tab.getByText('Everything works').count() === 1 && !alone.errors.length, 'and without its past the page still says how it is')
+  await alone.context.close()
 }
 const version = { id: 'x1', name: '1.2.4', build: 2 }, more = { releaseKey: { name: 'Mac', key: 'AAAA', made: Date.now() } }
 async function oneClick(browser) {
@@ -204,6 +252,7 @@ for (const kind of [chromium, webkit]) {
   try {
     await oneClick(browser)
     await names(browser)
+    await insights(browser)
     // Until the setup ran there is nothing to press, and never another window.
     const off = await look(browser, { testers: fresh }, 'releases/mac')
     must(await off.tab.getByText('Releasing from here doesn’t work yet.').isVisible() && !await off.tab.locator('.act button').count(), 'without its settings the Mac has no button')
