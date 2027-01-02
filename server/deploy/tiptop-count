@@ -2,7 +2,9 @@
 # How many accounts there are, how many are new, and how many accounts and devices were online, as totals for the dashboard. Nothing about anybody.
 #   tiptop-count         from the night's copy, into totals/night.json: the day before the copy, and the 30 days before it
 #   tiptop-count today   from a copy of its own that is deleted at once, into totals/now.json: today so far
-# The numbers are exact, and each file replaces the one before. So that an exact number by kind of device isn't kept, the dashboard never writes it down:
+# Once a week the night's run also writes totals/week.json: of those who joined a week and a month ago, how many were online since, and how many have
+# a computer and a second device. Only for five people or more, and rougher when it is nearly nobody or nearly everybody.
+# The other numbers are exact, and each file replaces the one before. So that an exact number by kind of device isn't kept, the dashboard never writes it down:
 # see admin/src/totals.rs. Our privacy page says so, and it had to be online first: no copy counts that is older than this script here.
 # What can't be known is null, never 0. When anything goes wrong, the file from before stays and says itself how old it is.
 set -euo pipefail
@@ -66,3 +68,33 @@ if [ $to = night ]; then json+=",\"people30\":${n[6]},\"kinds30\":$(kinds "${n[@
 echo "{$json}" > "$work/$to.json"
 chmod 644 "$work/$to.json"
 mv -T "$work/$to.json" "totals/$to.json"
+[ $to = night ] || exit 0
+
+# The week's, when the last ones are a week old. A night that failed is made up for by the next one.
+if [ -f totals/week.json ] && [ $((at - $(made totals/week.json))) -lt $((156 * 60 * 60)) ]; then exit 0; fi
+# An account began when its list did, by the clock of its first device. Fewer than five people who joined in that week: up to four weeks together.
+found=$(ask "$copy" "
+WITH starts AS (SELECT account, CAST(body AS TEXT) AS body FROM entries WHERE sequence = 0 AND account IN (SELECT account FROM members)),
+joined AS (SELECT account, CASE WHEN json_valid(body) THEN json_extract(body, '\$.time') END AS began FROM starts),
+mine AS (SELECT members.account, platform, seen >= ($at - 7 * 86400) * 1000 AS online
+    FROM members LEFT JOIN devices ON devices.id = members.device AND devices.account = members.account),
+facts AS (SELECT ($at - began / 1000) / 86400.0 AS days, count(*) > 1 AND max(coalesce(platform IN ('mac', 'windows'), 0)) AS two,
+    max(coalesce(online, 0)) AS online, max(coalesce(online AND platform IN ('ios', 'android'), 0)) AS phone
+    FROM joined JOIN mine USING (account) WHERE typeof(began) = 'integer' GROUP BY account),
+since(first) AS (VALUES (7), (30)), weeks(many) AS (VALUES (1), (2), (3), (4))
+SELECT first, many, count(*), sum(two), sum(online), sum(phone) FROM since JOIN weeks JOIN facts ON days >= first AND days < first + 7 * many
+GROUP BY first, many HAVING count(*) >= 5 ORDER BY first, many")
+[[ $found =~ ^(([0-9]{1,9}\|){5}[0-9]{1,9}($'\n'|$))*$ ]] || { echo "These are not the week's numbers."; exit 1; }
+rough() { # rough <how many> <of how many>
+    local few=$(($1 > 0 && $1 < 5)) most=$(($2 > $1 && $2 - $1 < 5))
+    case $few$most in 00) echo "$1";; 10) echo '"a few"';; 01) echo '"all but a few"';; 11) echo '"some"';; esac
+}
+group() { # group <days since they joined>: null is too few people.
+    local many people two online phone
+    IFS='|' read -r _ many people two online phone < <(grep -m 1 "^$1|" <<< "$found") || { echo null; return; }
+    printf '{"weeks":%s,"people":%s,"two":%s,"online":%s,"phone":%s}' "$many" "$people" \
+        "$(rough "$two" "$people")" "$(rough "$online" "$people")" "$(rough "$phone" "$people")"
+}
+echo "{\"day\":\"$(date -d "@$at" +%F)\",\"at\":$at,\"week\":$(group 7),\"month\":$(group 30)}" > "$work/week.json"
+chmod 644 "$work/week.json"
+mv -T "$work/week.json" totals/week.json
