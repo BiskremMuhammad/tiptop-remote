@@ -51,7 +51,7 @@ Every number says what it means, where it is from and how old it is (`src/insigh
 - **No downloads and no release times.** Until January 2027 we asked GitHub for them. Updates and new people were one number, so it misled. An older data file still has its tables `ships` and `downloads`, and nobody reads them.
 - **How many people use it** comes from `tiptop-count` on the server's machine: three small files, totals only (`src/totals.rs`). Kept for 400 days, each night: all accounts, new ones, and accounts that were online, exactly. By kind of device only "under 5" is kept for anything below five, 0 too. The exact numbers by kind are shown straight from the file, for the last night, 30 days and today so far, and stand in no data file, copy or log of ours. There is no sum of all devices. Once a week also how many of those who joined have two devices and are online (`weeks`), never closer than "a few" below five. The page shows the newest week, and its day. No account, no device and no name is in it.
 
-The two sign-in buttons follow Google's and Apple's own rules: their mark, only their colours, the same size.
+The first page has three round buttons and no words: a passkey, Google, Apple. Each has its name for a screen reader and as a tip. Google's and Apple's follow their own rules: their mark, only their colours, the same size.
 
 ## Settings
 

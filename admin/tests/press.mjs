@@ -30,6 +30,10 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
       asked.push([url.href, referer || '', origin || '', cookie || ''])
       return url.port === '47201' ? route.fulfill({ contentType: 'text/html', body: 'pretend signer' }) : route.abort()
     }
+    if (more.door && url.pathname !== '/api/me' && url.pathname.startsWith('/api/')) {
+      more.door.push([url.pathname, route.request().postDataJSON()])
+      return route.fulfill({ json: url.pathname === '/api/start' ? { to: 'https://accounts.example.com/' } : { publicKey: { challenge: 'eHk', rpId: 'admin.example.com', userVerification: 'required' } } })
+    }
     if (url.pathname === '/api/me') return route.fulfill({ json: { ...me, role, ...more } })
     if (url.pathname.startsWith('/api/release')) {
       const body = route.request().postDataJSON()
@@ -55,7 +59,7 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
   tab.setDefaultTimeout(8000)
   tab.on('pageerror', error => errors.push(String(error)))
   await tab.goto('https://admin.example.com/#/' + path)
-  await tab.locator(['you', 'testers', 'insights'].includes(path) ? '#fresh' : '#fresh:not(:empty)').waitFor({ state: 'attached' })
+  await tab.locator(more.door ? '.ways' : ['you', 'testers', 'insights'].includes(path) ? '#fresh' : '#fresh:not(:empty)').waitFor({ state: 'attached' })
   return { context, tab, errors, asked }
 }
 /** A passkey in the page itself: $no is the person who presses Cancel. */
@@ -67,6 +71,31 @@ const finger = tab => tab.evaluate(() => {
     return { id: 'AQID', rawId: new Uint8Array([1, 2, 3]).buffer, type: 'public-key', response: { authenticatorData: some('a'), clientDataJSON: some('c'), signature: some('s'), userHandle: null } }
   }
 })
+async function door(browser) {
+  const out = { state: 'out', ways: ['google', 'apple'] }, named = tab => tab.locator('.ways button').evaluateAll(all => all.map(one => one.ariaLabel + (one.title === one.ariaLabel && !one.innerText ? '' : '!')).join())
+  const more = { ...out, door: [] }, { tab, context, errors, asked } = await look(browser, { more }, '')
+  must(await named(tab) === 'Use a passkey,Continue with Google,Continue with Apple', 'three signs in this order, each with its name')
+  const places = () => tab.evaluate(() => JSON.stringify([...document.querySelectorAll('.ways button, h1')].map(one => { const { x, y, width, height } = one.getBoundingClientRect(); return [x, y, width, height].map(Math.round) })))
+  const before = await places()
+  await tab.evaluate(() => { CredentialsContainer.prototype.get = () => new Promise((_, no) => { window.cancel = () => no(new DOMException('', 'NotAllowedError')) }) })
+  await tab.getByRole('button', { name: 'Use a passkey' }).click()
+  await tab.waitForFunction(() => window.cancel)
+  must(await tab.locator('.ways button:disabled').count() === 3 && await tab.locator('.own.busy .spin').count() === 1 && await tab.locator('.spin').count() === 1, 'the pressed one turns, and none can be pressed')
+  await tab.waitForTimeout(300)
+  must(await places() === before, 'nothing jumps')
+  await tab.evaluate(() => window.cancel())
+  await tab.getByText('The passkey wasn’t used. Try again.').waitFor()
+  must(await tab.locator('.ways button:enabled').count() === 3 && !await tab.locator('.spin').count() && await places() === before, 'after Cancel it says so, and all three are there again in the same place')
+  more.door.length = 0
+  // In one go, because the page is gone a moment later.
+  must(await tab.evaluate(() => { document.querySelector('.google').click(); return !!document.querySelector('.google.busy') && !document.querySelector('.said').innerText }), 'the one for Google turns, and the old words are gone')
+  for (let i = 0; i < 40 && !asked.length; i++) await new Promise(done => setTimeout(done, 100))
+  must(JSON.stringify(more.door) === '[["/api/start",{"provider":"google"}]]' && asked[0]?.[0] === 'https://accounts.example.com/' && !errors.length, 'and the way to Google is asked for ' + errors)
+  await context.close()
+  const invited = 'A'.repeat(43), join = await look(browser, { more: { ...out, door: [] } }, 'join/' + invited)
+  must(await named(join.tab) === 'Continue with Google,Continue with Apple' && (await join.tab.locator('h1').innerText()) === 'Join the Tiptop team', 'an invitation has the two')
+  await join.context.close()
+}
 async function names(browser) {
   const more = { passkeys: [{ id: 'AQID', name: 'Mac', made: Date.now() }, { id: 'BBBB', name: 'iPhone', made: Date.now() }], releaseKey: { name: 'Mac for releases', key: 'AAAA', made: Date.now() }, sessions: [{ isThis: true, browser: 'Firefox on Mac', passkey: 'Mac', made: 1, used: 1 }],
     log: [{ at: Date.now(), what: 'released', about: '1.2.3, with “Mac for releases”' }, { at: Date.now(), what: 'released', about: '1.2.2' }, { at: Date.now(), what: 'passkeyRenamed', about: '“Old” is now “Mac”' }, { at: Date.now(), what: 'signedIn', about: 'passkey, Firefox on Mac' }] }
@@ -262,6 +291,7 @@ for (const kind of [chromium, webkit]) {
   const browser = await kind.launch({ executablePath: process.env[kind.name().toUpperCase()] })
   try {
     await oneClick(browser)
+    await door(browser)
     await names(browser)
     await insights(browser)
     // Until the setup ran there is nothing to press, and never another window.

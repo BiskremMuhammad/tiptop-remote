@@ -206,22 +206,32 @@ dialog::backdrop{background:color-mix(in srgb,var(--base) 70%,transparent);anima
 
 /* The door */
 .door{max-width:none;display:grid;place-content:center;justify-items:center;text-align:center;padding:24px}
-.logo{width:min(380px,82vw);height:auto;margin:-24px 0 -16px}
 .door h1{font-size:28px;margin:8px 0;text-wrap:balance}
-.door .logo~h1{font-size:var(--title);letter-spacing:-.03em;margin:4px 0 32px}
-.door .logo~h1:has(+.note){margin-bottom:8px}
 .note{color:var(--soft);max-width:360px;margin-bottom:24px;text-wrap:balance}
 .in{display:grid;justify-items:center;gap:12px;width:min(300px,100%)}
 .in>.main,.in form{width:100%}
 .door .main{min-height:50px;border-radius:25px;font-size:16px}
-.or{margin-top:12px}
-.ways{display:flex;gap:16px}
-/* Their rules, not our colours: white, with black or dark grey, in both themes. */
-.ways button{width:50px;height:50px;border-radius:50%;background:#fff;display:grid;place-items:center;border:1px solid #747775;transition:transform .15s ease-out}
+/* The first page sits a little above the real middle. */
+.first{align-content:center;padding-bottom:max(24px,9vh)}
+/* The drawing in it is 111 wide, the rest is its shadow. */
+.logo{width:128px;height:auto;margin-bottom:8px}
+.first h1{letter-spacing:-.01em;margin:0 0 32px}
+.first h1:has(+.note){margin-bottom:12px}
+.ways{display:flex;gap:20px}
+.ways button{width:60px;height:60px;border-radius:50%;display:grid;place-items:center;transition:transform .15s ease-out,opacity .25s}
 .ways button:active{transform:scale(.95)}
 .ways button:focus-visible{border-radius:50%}
-.ways img{width:22px;height:22px}
-.ways .apple{border-color:#000}
+.ways .own{background:var(--button);color:var(--button-text)}
+.sign{width:28px;height:28px;fill:currentColor;fill-rule:evenodd}
+/* Their rules, not our colours: white, with black or dark grey, in both themes. */
+.ways .google,.ways .apple{background:#fff;color:#1f1f1f;border:1px solid #747775}
+/* Without a line on dark, so that it looks as large as the others. */
+.ways .apple{color:#000;border-color:light-dark(#000,#fff)}
+.ways+.small{margin-top:16px;text-wrap:balance}
+.ways .busy{opacity:1}
+.ways .spin{width:24px;height:24px;border-color:color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor}
+/* Always there, so nothing jumps when words come. */
+.first .in .said{min-height:40px;margin-top:8px;font-size:15px;text-wrap:balance}
 .in .said{min-height:21px;margin:4px 0 0;font-size:13px}
 .finger{width:56px;height:56px;stroke:var(--soft);fill:none;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;margin:8px}
 form{display:grid;gap:16px}
