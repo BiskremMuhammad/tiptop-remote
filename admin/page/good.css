@@ -35,12 +35,13 @@
 .times .figures{margin:0 -4px 16px}
 .times .figures [aria-pressed=true]{background:none}
 .times .above{margin-bottom:12px}.times .above h3{margin-inline-end:auto;font-size:15px;font-weight:600;color:var(--text)}
-.times th:first-child{padding-inline-start:0}
+.times th,.times td{text-align:start}.times :is(th,td):first-child{padding-inline-start:0}
 @media(max-width:760px){
   .uses:has(>.small){flex-wrap:wrap}
   .fix{align-items:flex-start;gap:16px;padding:20px}.fix strong{font-size:22px}.lone{align-items:flex-start;padding:20px}
   .stamp.big2{width:48px;height:48px}.stamp.big2.bad{border-radius:14px}
   .halves,.thirds{grid-template-columns:minmax(0,1fr)}.thirds{row-gap:20px}
+  .rank ul{display:grid;gap:6px}.rank li{min-height:24px}
   .rank.long li{grid-template-columns:minmax(0,170px) minmax(0,1fr) 52px}
   /* Three rows, because a time is longer than a number. */
   .times .figures{grid-template-columns:minmax(0,1fr);margin-inline:-8px}

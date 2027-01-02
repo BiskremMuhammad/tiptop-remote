@@ -109,7 +109,7 @@ function judged(last) {
 function good({ day, weeks, month, isFalse, last }) {
   const title = note => el('div', { class: 'label uses' }, el('h2', {}, 'Is it good?'), el('span', { class: 'soft small' }, weekOf(day) + note))
   if (isFalse) return [title(''), alone('bad', 'These numbers can’t be trusted', 'More reports came than devices were online, so some may be false.')]
-  if (!last) return [title(''), alone('early', 'No numbers for that week', 'Fewer than 5 devices shared a report, or the numbers didn’t come. We don’t keep so few, so nobody can be recognised.')]
+  if (!last) return [title(''), alone('early', 'No numbers for that week', 'The numbers didn’t come, or fewer than 5 devices shared a report. We don’t keep numbers from so few, so nobody can be recognised.')]
   const { opened, worked, lost, notes, groups, days, session, rougher, line, computers, app } = last, found = judged(last), { why, told, quick, saw, always, per, enough, is } = found, failed = opened - worked
   const rest = sum(why.slice(3).map(([, [count]]) => count)), most = Math.max(...days, ...session)
   const reasons = [...why.slice(0, 3).map(([id, [count]]) => [FAILED[id], count, per(count)]), ...(rest ? [['Other reasons', rest, per(rest)]] : [])]

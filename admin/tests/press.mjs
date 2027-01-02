@@ -150,7 +150,7 @@ const WEEK = { isUnchecked: false, notes: 84, first: 9, opened: 452, worked: 440
   groups: [{ kind: 'mac', notes: 19, opened: 104, worked: 101 }, { kind: 'windows', notes: 10, opened: 50, worked: 48 }, { kind: 'ios', notes: 41, opened: 216, worked: 212 }, { kind: 'android', notes: 14, opened: 82, worked: 79 }],
   picture: [30, 27, 9, 4], rougher: [64, 6, 0], days: [14, 17, 33, 20], session: [13, 27, 21, 9], line: [34, 22, 14], computers: [48, 27], app: [61, 16, 5, 2], used: { clipboard: 45, files: 18, secondDisplay: 21, keyMapping: 14, dictation: 7, zoom: 36 } }
 const LATER = { day: '2027-05-31', month: 96, isFalse: false, last: WEEK, weeks: [[1870, 142, 101], null, [3420, 231, 158], [6840, 427, 268], [7480, 440, 285]].map((time, i) => ({ day: ['2027-05-03', '2027-05-10', '2027-05-17', '2027-05-24', '2027-05-31'][i], time })) }
-const SMALL = { day: '2027-01-04', month: null, isFalse: false, weeks: [{ day: '2027-01-04', time: [130, 8, 14] }], last: { ...WEEK, notes: 6, first: 6, opened: 9, worked: 8, lost: [0, 0], failed: { ...Object.fromEntries(Object.keys(WEEK.failed).map(why => [why, [0, 0]])), noAnswer: [1, 1] }, groups: [],
+const SMALL = { day: '2027-01-04', month: null, isFalse: false, weeks: [{ day: '2027-01-04', time: [255, 16, 14] }], last: { ...WEEK, notes: 6, first: 6, opened: 17, worked: 16, lost: [0, 0], failed: { ...Object.fromEntries(Object.keys(WEEK.failed).map(why => [why, [0, 0]])), noAnswer: [1, 1] }, groups: [],
   picture: [2, 2, 1, 0], rougher: [5, 0, 0], days: [1, 2, 2, 1], session: [2, 2, 1, 0], line: [3, 1, 1], computers: [4, 2], app: [6, 0, 0, 0], used: { clipboard: 3, files: 1, secondDisplay: 0, keyMapping: 0, dictation: 0, zoom: 2 } } }
 const TROUBLE = { ...LATER, last: { ...WEEK, opened: 390, worked: 355, lost: [14, 6], failed: { noAnswer: [19, 12], line: [8, 7], notAllowed: [1, 1], noPicture: [2, 2], pin: [3, 3], version: [1, 1], other: [1, 1] }, groups: [{ kind: 'mac', notes: 24, opened: 88, worked: 84 }, { kind: 'ios', notes: 41, opened: 186, worked: 178 }, { kind: 'others', notes: 19, opened: 116, worked: 93 }], picture: [20, 24, 11, 6], rougher: [43, 12, 6], days: [23, 24, 25, 12] } }
 async function isItGood(browser) {
@@ -174,12 +174,14 @@ async function isItGood(browser) {
     await says('.times', /125 hours of those who share 11 hours more than the week before Total time, each week.*Not known/, 'the sum, and a week nobody knows')
     await tab.locator('.times .above .link').click()
     await says('.times table', /31 May 125 hours .*10 May Not known 3 May 31 hours/, 'the table says the same')
+    const starts = await tab.locator('.times table tr').evaluateAll(all => all.map(one => { const last = document.createRange(); last.selectNodeContents(one.lastChild); return Math.round(last.getBoundingClientRect().x) }))
+    must(new Set(starts).size === 1, 'the heading begins right above its values')
     await says('.asks', /Mostly from a phone or tablet/, 'from what')
   })
   await see(SMALL, async (tab, says) => {
     await says('.fix', /Too early to say It needs at least 100 openings/, 'a small week is not judged')
     must(await tab.locator('.stamp.early').count() === 4 && !await tab.locator('.stamp.good, .stamp.bad').count(), 'nowhere')
-    await says('.asks', /8 of 9 openings worked.*Connection lost 0 of 8 .*Why the other one failed The computer didn’t answer 1 .*The first week.*four weeks Not known/, 'and has its real numbers')
+    await says('.asks', /16 of 17 openings worked.*Connection lost 0 of 16 .*Why the other one failed The computer didn’t answer 1 .*The first week.*four weeks Not known/, 'and has its real numbers')
     must(!/by device|From|Mostly/.test((await tab.locator('.asks').allInnerTexts()).join()), 'nothing by kind of device without groups')
   })
   await see(TROUBLE, async (tab, says) => {
@@ -205,7 +207,7 @@ async function isItGood(browser) {
   nobody.failed = Object.fromEntries(Object.keys(nobody.failed).map(why => [why, [0, 0]]))
   await see({ ...SMALL, weeks: [{ day: '2027-01-04', time: [0, 0, 0] }], last: nobody }, (_, says) => says('.asks', /Nobody opened a computer that week\..*Average session Not known.*0 hours/, 'a week without an opening'))
   await see({ ...LATER, isFalse: true, last: null }, (_, says) => says('.lone', /can’t be trusted/, 'false ones have no numbers'))
-  await see({ ...LATER, last: null }, (_, says) => says('.lone', /No numbers for that week Fewer than 5 devices/, 'a week without numbers'))
+  await see({ ...LATER, last: null }, (_, says) => says('.lone', /No numbers for that week The numbers didn’t come, or fewer than 5 devices/, 'a week without numbers'))
   await see(change({ isUnchecked: true }), (_, says) => says('.uses', /We couldn’t check if some are false/, 'it says when nobody could compare'))
 }
 async function insights(browser) {
