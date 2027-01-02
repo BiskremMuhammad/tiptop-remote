@@ -7,10 +7,10 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C HOME=$W/home CFFIXED_USER_HOM
 export GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
 USER=$(id -un); export USER LOGNAME=$USER
 umask 022; cd "$W"
-# source: the address of our code. And the same values that release.yml gives to the apps.
+# source: the address of our code. And the same values that release.yml gives to the apps. The address of the list stands in the code itself.
 # shellcheck source=/dev/null
 . "$here/values"
-: "${source:?}" "${server:?}" "${updates:?}" "${google:?}"
+: "${source:?}" "${server:?}" "${google:?}"
 # launchd lets a job open only 256 files.
 ulimit -S -n 4096
 # Xcode starts a sandbox of its own for some steps, and one doesn't go inside another. So those are off, and this one is around all of it.
@@ -40,6 +40,7 @@ mac | ios)
     version=$(sed -n 's/^version=//p' <<<"$is") number=$(sed -n 's/^build=//p' <<<"$is")
     [ "$number" = "$(git -C src rev-list --count HEAD)" ] || { echo "The number isn't the count of commits."; exit 1; }
     (cd src && closed .github/release/version.sh stamp "$version")
+    updates=$(sed -n 's/^UPDATES := //p' src/Makefile); [ -n "$updates" ] || { echo "The address of the list isn't in the code."; exit 1; }
     project "$what"
     cd "$W/src/apps/$what"
     # shellcheck disable=SC2016 # Xcode reads these. $() keeps its settings from taking // for a comment.

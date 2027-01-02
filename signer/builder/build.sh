@@ -42,7 +42,9 @@ empty() {
 says() { # Last, and whole: as long as it isn't there, nothing is.
     printf '%s\n' "$commit" "$@" >"$built/new" && chmod 644 "$built/new" && mv -f "$built/new" "$built/says"
 }
-fails() { note "failed: $1"; empty || note "the builder's folder isn't empty"; rm -f "${built:?}"/*.zip; says failed "$1"; exit 1; }
+# The order may have changed or gone while this worked, and launchd doesn't say so again. Then it starts over: it builds the new one, or empties "built".
+over() { [ "$(ordered)" = "$commit" ] || exec /bin/bash "$here/build.sh"; }
+fails() { note "failed: $1"; empty || note "the builder's folder isn't empty"; rm -f "${built:?}"/*.zip; says failed "$1"; over; exit 1; }
 # One step of the user's, as long as the order stands. $1: its name.
 step() {
     local job why=
@@ -76,7 +78,7 @@ safe() {
 }
 safe || { note "the settings don't name a builder of its own"; exit 1; }
 # One at a time. launchd never starts a second one, and the lock goes with this program.
-commit=$(ordered) || { rm -f "${built:?}"/*; empty || note "the builder's folder isn't empty"; note "no order"; exit 0; }
+commit=$(ordered) || { rm -f "${built:?}"/*; empty || note "the builder's folder isn't empty"; note "no order"; [ -z "$(ordered)" ] || exec /bin/bash "$here/build.sh"; exit 0; }
 # launchd looks at the folder, so it also comes when nothing is new.
 if [ "$(head -1 "$built/says" 2>/dev/null)" = "$commit" ]; then note "done already"; exit 0; fi
 rm -f "${built:?}"/*
@@ -92,3 +94,4 @@ chmod 644 "${built:?}"/*.zip
 [ "$(ordered)" = "$commit" ] || fails "the order was taken back"
 says built "$(shasum -a 256 "$built/mac.zip" | cut -d ' ' -f 1)" "$(shasum -a 256 "$built/ios.zip" | cut -d ' ' -f 1)"
 note "built in $SECONDS seconds"
+over

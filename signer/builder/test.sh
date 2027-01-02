@@ -7,6 +7,8 @@ if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-ho
     echo "Only on a machine of GitHub's." >&2; exit 1
 fi
 here=$(cd "$(dirname "$0")" && pwd)
+# A folder that the two users can be in, too.
+cd /
 root=/Library/TiptopBuilderTest data=/private/var/TiptopBuilderTest label=com.biskremer.tiptop.buildertest
 user=_tiptopbuild signer=_tiptopsign
 order=$data/signer/order built=$data/built private=$data/build
@@ -105,7 +107,11 @@ END
 order "$(c 1)"; fake & job=$!
 for ((n = 0; n < 60; n++)); do pgrep -U "$user" -f 'work.sh.* mac ' >/dev/null && break; sleep 0.5; done
 as "$signer" /bin/rm "$order"; began=$SECONDS; wait $job
-is "An order that is taken back ends the build" failed "the order was taken back"; is "  at once" [ $((SECONDS - began)) -lt 30 ]; is "  and nothing is left" gone
+is "An order that is taken back ends the build" last "no order"; is "  at once" [ $((SECONDS - began)) -lt 30 ]; is "  and nothing is left" gone; is "  nor does it say anything" [ -z "$(sudo ls -A "$built")" ]
+order "$(c 1)"; fake & job=$!
+for ((n = 0; n < 60; n++)); do pgrep -U "$user" -f 'work.sh.* mac ' >/dev/null && break; sleep 0.5; done
+order "$(c a)"; wait $job
+is "Another order while it works: that one is built" [ "$(says 1) $(says 2)" = "$(c a) built" ]; is "  and nothing is left" gone
 settings fake minutes=0; order "$(c 1)"; fake; is "One that takes too long ends" failed "it took too long"; is "  and nothing is left" gone
 settings fake room=999999; order "$(c 3)"; fake; is "One without room on the disk ends" failed "the disk is nearly full"
 
@@ -130,7 +136,7 @@ echo; echo "== The real apps, started by launchd"
 commit=$(git -C "$here" rev-parse "${1:-origin/main}") || exit 1
 sudo mkdir "$root/real"; sudo cp "$here/build.sh" "$here/work.sh" "$root/real/"; sudo chmod 755 "$root/real/build.sh" "$root/real/work.sh"
 sudo cp -c -R -p "${DEVELOPER_DIR%/Contents/Developer}" "$root/real/Xcode.app" && sudo cp -R "$RUNNER_TEMP/xcodegen" "$root/real/xcodegen" && sudo chown -R root:wheel "$root/real/xcodegen" || { echo "WRONG  Xcode's copy"; exit 1; }
-printf '%s\n' "source=https://github.com/$GITHUB_REPOSITORY.git" server=https://server.example updates=https://updates.example/list.xml google=1-test.apps.googleusercontent.com | sudo tee "$root/real/values" >/dev/null
+printf '%s\n' "source=https://github.com/$GITHUB_REPOSITORY.git" server=https://server.example google=1-test.apps.googleusercontent.com | sudo tee "$root/real/values" >/dev/null
 settings real minutes=70 room=5 most=500000000
 # An order that is gone empties "built", too.
 as "$signer" /bin/rm "$order"; settings fake; fake; is "Before it, nothing is there" [ -z "$(sudo ls -A "$built")" ]
@@ -140,6 +146,7 @@ sudo tee "/Library/LaunchDaemons/$label.plist" >/dev/null <<END
 <plist version="1.0"><dict>
     <key>Label</key><string>$label</string>
     <key>ProgramArguments</key><array><string>/bin/bash</string><string>$root/real/build.sh</string></array>
+    <key>RunAtLoad</key><true/>
     <key>WatchPaths</key><array><string>$order</string></array>
 </dict></plist>
 END
