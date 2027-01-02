@@ -7,6 +7,7 @@ mod insights;
 mod job;
 mod limits;
 mod login;
+mod notes;
 mod release;
 mod second;
 mod secret;
@@ -171,10 +172,24 @@ pub fn router(mut config: Config) -> Result<Router, String> {
             ),
         )
         .route(
+            "/good.js",
+            file(
+                "text/javascript; charset=utf-8",
+                include_bytes!("../page/good.js"),
+            ),
+        )
+        .route(
             "/insights.css",
             file(
                 "text/css; charset=utf-8",
                 include_bytes!("../page/insights.css"),
+            ),
+        )
+        .route(
+            "/good.css",
+            file(
+                "text/css; charset=utf-8",
+                include_bytes!("../page/good.css"),
             ),
         )
         .route(

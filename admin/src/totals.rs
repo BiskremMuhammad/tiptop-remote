@@ -168,7 +168,7 @@ impl From<&Night> for Kept {
 }
 
 /// None: there is no such file, or it isn't right.
-fn read<T: DeserializeOwned>(folder: &Path, name: &str) -> Option<T> {
+pub fn read<T: DeserializeOwned>(folder: &Path, name: &str) -> Option<T> {
     let mut text = String::new();
     let file = File::open(folder.join(name)).ok()?;
     file.take(LARGEST).read_to_string(&mut text).ok()?;

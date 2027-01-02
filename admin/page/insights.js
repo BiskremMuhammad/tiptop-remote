@@ -194,11 +194,11 @@ function whoUses(use) {
     }))]
 }
 
-/** Each day is a count of its own, so bars and no line. Today isn't over, "under 5" isn't a number and "at least" isn't all, so they are only an outline. Not known is a dash. */
-function bars(all, name) {
+/** Each day or week is a count of its own, so bars and no line. Today isn't over, "under 5" isn't a number and "at least" isn't all, so they are only an outline. Not known is a dash. */
+function bars(all, name, { telling, from = '', unit = '' } = {}) {
   const counts = all.map(one => one.count), tip = el('div', { class: 'tip num', role: 'status', hidden: true }), last = all.length - 1
-  const box = el('div', { class: 'curve', tabIndex: 0, role: 'img', 'aria-label': `${name}: from ${tell(all[0])} to ${tell(all[last])}. Use the arrow keys, or press Table.` })
-  const high = 216, top = 12, bottom = high - 28, most = Math.max(5, ...counts.filter(Number)), left = Math.max(36, most.toLocaleString('en').length * 8 + 12)
+  const box = el('div', { class: 'curve', tabIndex: 0, role: 'img', 'aria-label': `${name}: from ${(telling || tell)(all[0])} to ${(telling || tell)(all[last])}. Use the arrow keys, or press Table.` })
+  const high = 216, top = 12, bottom = high - 28, most = Math.max(5, ...counts.filter(Number)), left = Math.max(36, (most.toLocaleString('en') + unit).length * 8 + 12)
   const step = [1, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 25000, 100000, 1000000].find(one => one * 4 >= most) || most, rows = Math.max(2, Math.ceil(most / step))
   const svg = shape('svg', { 'aria-hidden': 'true', height: high })
   let wide = 0, at = last, marks = []
@@ -206,7 +206,7 @@ function bars(all, name) {
   const show = i => {
     at = i
     tip.hidden = false
-    tip.replaceChildren(el('b', {}, Tell(all[i])), all[i].isToday ? 'Today so far' : dayName(all[i].day))
+    tip.replaceChildren(el('b', {}, (telling || Tell)(all[i])), all[i].isToday ? 'Today so far' : from + dayName(all[i].day))
     tip.style.left = Math.max(0, Math.min(wide - tip.offsetWidth, x(i) - tip.offsetWidth / 2)) + 'px'
     marks.forEach((one, other) => { one.style.opacity = other === i ? 1 : .45 })
   }
@@ -233,7 +233,7 @@ function bars(all, name) {
     svg.setAttribute('width', wide)
     marks = counts.map(mark)
     const words = [[x(0) - slot() / 2, dayName(all[0].day), 'start'], ...(last > 3 ? [[x(last >> 1), dayName(all[last >> 1].day), 'middle']] : []), [wide, all[last].isToday ? 'Today' : dayName(all[last].day), 'end']]
-    svg.replaceChildren(...Array.from({ length: rows + 1 }, (_, i) => [shape('path', { class: 'grid', d: `M${left} ${y(i * step)}H${wide}` }), shape('text', { x: 0, y: y(i * step) + 4 }, (i * step).toLocaleString('en'))]).flat(),
+    svg.replaceChildren(...Array.from({ length: rows + 1 }, (_, i) => [shape('path', { class: 'grid', d: `M${left} ${y(i * step)}H${wide}` }), shape('text', { x: 0, y: y(i * step) + 4 }, (i * step).toLocaleString('en') + (i ? unit : ''))]).flat(),
       ...marks, ...words.map(([from, text, anchor]) => shape('text', { x: from, y: high - 4, 'text-anchor': anchor }, text)))
     rest()
   }).observe(box)
@@ -265,6 +265,7 @@ function drawInsights() {
   if (!use.nights.length && !use.today) return only('No answer', 'The server doesn’t tell us its numbers right now.', button('Try again', show, 'main'))
   return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Insights'), el('p', {}, use.nights.length ? 'People with an account, you and your testers too.' : 'Counting began today.'))),
     ...whoUses(use),
+    ...(numbers.good ? good(numbers.good) : []),
     ...(use.week ? stays(use.week) : []),
     use.week && el('p', { class: 'soft small count' }, `New people are counted once a week, last on ${dayName(Date.parse(use.week.day) / 86400000)}, without people who deleted their account. Online means a device was on, not that somebody used it.`)].filter(Boolean)
 }

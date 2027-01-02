@@ -3,6 +3,7 @@
 use crate::{
     App,
     fail::{Fail, Result},
+    notes,
     secret::Cookie,
     store::{self, now},
     totals,
@@ -170,7 +171,7 @@ pub async fn insights(
     Query(asked): Query<Asked>,
 ) -> Result<Json<Value>> {
     let cookie = Cookie::Session.read(&headers).ok_or(Fail::OUT)?;
-    let (looks, days) = app.store.with(|db| {
+    let (looks, days, good) = app.store.with(|db| {
         store::is_session(db, &cookie)?
             .then_some(())
             .ok_or(Fail::OUT)?;
@@ -178,12 +179,14 @@ pub async fn insights(
             .prepare("SELECT at, ms FROM looks ORDER BY at")?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        Ok((looks, totals::shown(&app, db)?))
+        let good = notes::shown(app.config.totals.as_deref(), now() / 1000, db)?;
+        Ok((looks, totals::shown(&app, db)?, good))
     })?;
     // No clock on earth is further away.
     let east = asked.east.clamp(-14 * 60, 14 * 60);
     Ok(Json(json!({
         "use": days,
+        "good": good,
         "server": server(&looks, now(), east),
     })))
 }

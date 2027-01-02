@@ -317,3 +317,53 @@ async fn the_weeks_are_kept_only_without_exact_numbers_about_a_few() {
         json!({ "week": right, "month": month })
     );
 }
+
+#[tokio::test]
+async fn the_weekly_notes_are_read_from_the_same_folder_and_never_kept() {
+    let (places, _) = world().await;
+    let site = Site::with(looking(places.clone())).await;
+    let mut sam = site.browser();
+    sam.join("1", FIRST).await;
+    until(&mut sam, |says| !says["server"]["at"].is_null()).await;
+    assert_eq!(sam.get("/api/insights").await.1["good"], Value::Null);
+
+    let folder = site.file.with_file_name("notes");
+    std::fs::create_dir_all(&folder).unwrap();
+    let again = Site::with(|config| {
+        looking(places.clone())(config);
+        config.database = site.file.clone();
+        config.totals = Some(folder.clone());
+    })
+    .await;
+    let mut still = again.browser();
+    still.cookies = sam.cookies.clone();
+    assert_eq!(still.get("/api/insights").await.1["good"], Value::Null);
+    let day: String = site.ask("SELECT date('now', '-6 days', 'weekday 1', '-14 days')");
+    let mut all = json!({});
+    for name in "notes opened worked lost lostDevices minutes days picture_under1 picture_1to2 picture_2to5 picture_over5 session_under5 session_5to15
+        session_15to60 session_longer days_0 days_1to2 days_3to5 days_6to7 line_home line_internet line_both rougher_never rougher_some rougher_most
+        computers_mac_yes computers_windows_yes app_newest app_before app_older app_unknown firstNote_yes firstInBlock_yes"
+        .split_whitespace()
+    {
+        all[name] = 7.into();
+    }
+    for why in "noAnswer line notAllowed noPicture pin version other".split(' ') {
+        all[format!("failed_{why}")] = 7.into();
+        all[format!("failedDevices_{why}")] = 7.into();
+    }
+    for what in "clipboard files secondDisplay keyMapping dictation zoom".split(' ') {
+        all[format!("used_{what}_yes")] = 7.into();
+    }
+    all["who"] = 7_654_321.into();
+    let file = json!({ "week": day, "doubt": false, "all": all, "maya": 7_654_321 });
+    std::fs::write(folder.join(format!("note-{day}.json")), file.to_string()).unwrap();
+    let says = still.get("/api/insights").await.1["good"].clone();
+    assert_eq!(says["day"], *day);
+    assert_eq!(says["last"]["notes"], 7);
+    assert!(!says.to_string().contains("7654321"), "only what it knows");
+    // Gone from the folder, gone from here.
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(still.get("/api/insights").await.1["good"], Value::Null);
+    // Only for those who are signed in.
+    assert_eq!(again.browser().get("/api/insights").await.0, 401);
+}
