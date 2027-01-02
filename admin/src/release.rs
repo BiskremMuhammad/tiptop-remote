@@ -562,7 +562,7 @@ pub async fn release(
     Json(answer): Json<PublicKeyCredential>,
 ) -> Result<Json<Value>> {
     let job = app.release.job.clone().ok_or(Fail::NOT_HERE)?;
-    let (user, asked) = app.store.with(|db| {
+    let (user, asked, name) = app.store.with(|db| {
         let (user, cookie) = session(db, &headers)?;
         let Some(Asked::Release(asked)) = app.asked.take(&cookie) else {
             return Err(Fail::NO);
@@ -570,13 +570,12 @@ pub async fn release(
         if !user.is_super() {
             return Err(Fail::NOT_YOURS);
         }
-        // Removed since.
-        let find = "SELECT count(*) FROM release_keys WHERE user = ?1 AND id = ?2";
-        let count: i64 = db.query_row(find, params![user.id, asked.id], |row| row.get(0))?;
-        if count != 1 {
-            return Err(Fail::NO);
-        }
-        Ok((user, asked))
+        // None: removed since.
+        let find = "SELECT name FROM release_keys WHERE user = ?1 AND id = ?2";
+        let name: Option<String> = db
+            .query_row(find, params![user.id, asked.id], |row| row.get(0))
+            .optional()?;
+        Ok((user, asked, name.ok_or(Fail::NO)?))
     })?;
     if !is_signed(&app, &asked, &answer) {
         return Err(Fail::NO);
@@ -595,8 +594,10 @@ pub async fn release(
         .map_err(|_| Fail::BROKEN)??;
     let one = app.release.of(held.platform);
     one.note((&held).into(), pressed, false).await;
-    app.store
-        .with(|db| store::note(db, &user, "released", &named(held.platform, &held.version)))?;
+    app.store.with(|db| {
+        let what = named(held.platform, &held.version);
+        store::note(db, &user, "released", &format!("{what}, with “{name}”"))
+    })?;
     Ok(Json(json!({})))
 }
 

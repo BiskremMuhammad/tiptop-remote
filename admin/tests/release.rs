@@ -429,7 +429,7 @@ async fn one_press_hands_the_locked_yes_to_the_job() {
     assert_eq!(again["error"], "another", "it goes out already");
     assert_eq!(
         site.ask::<String>("SELECT about FROM log WHERE what = 'released'"),
-        "1.2.3"
+        "1.2.3, with “A browser on a device”"
     );
 }
 
@@ -670,7 +670,7 @@ async fn windows_has_its_own_files_and_its_own_line() {
     );
     assert_eq!(
         site.ask::<String>("SELECT about FROM log WHERE what = 'released'"),
-        "1.2.3 for Windows"
+        "1.2.3 for Windows, with “A browser on a device”"
     );
 
     // Without its list nobody can release for it.
