@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.biskremer.tiptop.WeeklyNote
 import com.biskremer.tiptop.engine.FileProblem
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
@@ -86,6 +87,7 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
         lastMoved = SystemClock.elapsedRealtime()
         val others = moving.filter { it.id != now.id }
         val state = now.state
+        if (state !is FileState.Stopped) session.used?.invoke(WeeklyNote.Use.Files)
         moving = if (state is FileState.Moving) (others + now).sortedBy { it.id } else others
         // Whoever pressed Stop knows.
         if (state is FileState.Moving || (state is FileState.Stopped && state.why in listOf(FileProblem.CANCELLED, FileProblem.DISCONNECTED))) return

@@ -116,7 +116,7 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
     override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) = if (down && Usages.modifier(usage) == 0 && vain()) log("key thrown away") else log("key ${usage.toString(16)} ${if (isRepeat) "repeat" else if (down) "down" else "up"} modifiers $modifiers")
     override fun text(typed: String) = if (vain()) log("text thrown away") else log("text $typed")
     override fun releaseAll() = log("release all")
-    override fun sendClipboard(text: String) = log("clipboard of ${text.length}")
+    override fun sendClipboard(text: String): Boolean { log("clipboard of ${text.length}"); return true }
     override fun leave() { surface = null }
 
     override fun send(files: List<PickedFile>) = pretend(1u, true, files.first().name, files.size)

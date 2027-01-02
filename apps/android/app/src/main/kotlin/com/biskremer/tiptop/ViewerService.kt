@@ -82,6 +82,8 @@ class ViewerService(
     var hasPin by mutableStateOf(opener.hasPin); private set
 
     var account: Account? = null
+    /** Hears how openings went, if the person said yes to that. */
+    var report: WeeklyReport? = null
     private var nearby = emptyMap<String, Nearby>()
     private var attempt: Job? = null
     private var questions: Questions? = null
@@ -224,16 +226,21 @@ class ViewerService(
         forgetProblem()
         refusal = null
         saidYes = false
+        // Pairing isn't counted.
+        if (device.isPaired) report?.begins()
         // Begins at once. A job cancelled before it began would skip its `finally`, and nothing could be opened any more.
         attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val prompts = Questions(coroutineContext.job).also { questions = it }
-            val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; why?.let { say(it, last ?: device) } } }
+            val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; report?.ends(why); why?.let { say(it, last ?: device) } } }
+            session.onPicture = { report?.showsPicture() }
+            session.used = { report?.uses(it) }
             try {
                 session.start(
                     if (device.isPaired) opener.open(host!!, if (isThere) near else comesBack(host), prompts, session)
                     else opener.pair(near!!, prompts, session),
                 )
-                if (session.isOver) session.reason?.let { say(it, last ?: device) } else {
+                if (session.isOver) { report?.ends(session.reason); session.reason?.let { say(it, last ?: device) } } else {
+                    report?.letIn { session.computer.way }
                     this@ViewerService.session = session
                     session.pictures.isInFront = isInUse
                     if (device.isPaired && files.isNotEmpty()) session.files.send(files)
@@ -242,16 +249,26 @@ class ViewerService(
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
                 val named = opening ?: device
                 val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE
+                // Removed after it was pressed.
+                val isGone = error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) }
                 if (isUnknown && host != null && device.isOwnPair) opener.forget(host)
+                report?.ends(when {
+                    isUnknown -> OpeningProblem.NotSignedInThere
+                    error is Removed || isGone -> null
+                    error is EngineException.Cancelled || error is EngineException.CodeRejected -> refusal
+                    error is NoInternet -> OpeningProblem.NoInternet
+                    else -> OpeningProblem.of(error)
+                })
                 when {
                     error is Removed || (isUnknown && (host == null || device.isOwnPair)) -> sayGone(named.id, named.name)
-                    // Removed after it was pressed.
-                    error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) } -> sayGone(named.id, named.name)
+                    isGone -> sayGone(named.id, named.name)
                     // When the person changed their mind there is nothing to explain.
                     error is EngineException.Cancelled || error is EngineException.CodeRejected -> refusal?.let { say(it, named) }
                     else -> say(if (error is NoInternet) OpeningProblem.NoInternet else OpeningProblem.of(error), named)
                 }
             } finally {
+                // The person called it off. Otherwise it was said before.
+                if (this@ViewerService.session == null) report?.ends(null)
                 opening = null; codeCheck = null; attempt = null; questions = null
                 refresh()
             }
@@ -267,13 +284,14 @@ class ViewerService(
     // MARK: Questions
 
     /** The system begins to ask for the person, or has stopped. From any thread, as is the next one. Anything else that it asks for meanwhile, such as adding a device, changes nothing here. */
-    fun asks(isAsking: Boolean, reason: SignReason) { scope.launch(main) { if (opening != null && reason.opens) stage = if (isAsking) Stage.Biometric else if (saidYes) Stage.TheirYes else Stage.Reaching } }
+    fun asks(isAsking: Boolean, reason: SignReason) { scope.launch(main) { if (opening != null && reason.opens) { stage = if (isAsking) Stage.Biometric else if (saidYes) Stage.TheirYes else Stage.Reaching; if (!isAsking) report?.answered() } } }
     fun refused(why: OpeningProblem, reason: SignReason) { scope.launch(main) { if (reason.opens) refusal = why } }
     private val SignReason.opens get() = this is SignReason.Open || this is SignReason.Pair
 
     fun answerPin(reply: PinAnswer) {
         val waiting = pinAnswer ?: return
         stage = if (reply is PinAnswer.Pin) Stage.CheckingPin else Stage.Reaching
+        if (reply is PinAnswer.Pin) report?.answered()
         waiting.complete(reply)
     }
 

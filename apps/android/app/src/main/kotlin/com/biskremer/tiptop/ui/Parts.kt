@@ -19,12 +19,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -46,10 +46,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -57,11 +59,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -106,6 +110,17 @@ fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = t
             .background(Theme.colors.button, CircleShape).padding(horizontal = 30.dp, vertical = 12.dp),
         Alignment.Center,
     ) { Text(text, weight = FontWeight.SemiBold, color = Theme.colors.buttonText, align = TextAlign.Center) }
+}
+
+/** One of two that look the same, so that neither is the one to take. */
+@Composable
+fun EvenButton(text: String, modifier: Modifier = Modifier, action: () -> Unit) {
+    val taps = remember { MutableInteractionSource() }
+    val pressed by taps.collectIsPressedAsState()
+    val size by animateFloatAsState(if (pressed) 0.97f else 1f, tween(150), label = "press")
+    Box(modifier.scale(size).heightIn(min = 50.dp).tap(CircleShape, source = taps, action = action).background(Theme.colors.fill, CircleShape).padding(horizontal = 12.dp, vertical = 8.dp), Alignment.Center) {
+        Text(text, weight = FontWeight.SemiBold, align = TextAlign.Center)
+    }
 }
 
 @Composable
@@ -162,42 +177,61 @@ fun Card(title: String, note: String = "", content: @Composable () -> Unit) = Bo
  * Where that leaves the words less than two lines, as in half a phone, the whole card scrolls.
  */
 @Composable
-fun HeldCard(title: String, note: String, content: @Composable () -> Unit) = BoxWithConstraints(
-    Modifier.fillMaxSize().background(Theme.colors.base.copy(alpha = 0.78f)).pointerInput(Unit) {}.safeDrawingPadding().padding(20.dp), Alignment.Center,
+fun HeldCard(title: String, note: String, content: @Composable () -> Unit) = HeldCard(title, { if (note.isNotEmpty()) Text(note, color = Theme.colors.soft, align = TextAlign.Center) }, content = content)
+
+/** Behind what stands at the top of a card, as wide and high as the card is. */
+private fun DrawScope.light(color: Color) {
+    val middle = Offset(size.width / 2, 0f)
+    val far = size.width * 0.6f
+    scale(1f, size.height / size.width, middle) { drawCircle(Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), middle, far), far, middle) }
+}
+
+/** Stands at the top of a card. `out`: how much of it is above the card, `inside`: where the words begin below the card's edge. It goes where the room is needed for words. */
+class Crown(val out: Dp, val inside: Dp, val shade: Float, val picture: @Composable () -> Unit)
+
+@Composable
+fun HeldCard(title: String, words: @Composable () -> Unit, crown: Crown? = null, content: @Composable () -> Unit) = BoxWithConstraints(
+    Modifier.fillMaxSize().background(Theme.colors.base.copy(alpha = crown?.shade ?: 0.78f)).pointerInput(Unit) {}.safeDrawingPadding().padding(20.dp), Alignment.Center,
 ) {
     val shape = RoundedCornerShape(26.dp)
     val isLow = maxHeight < 380.dp && maxWidth > 480.dp
     val edge = if (isLow) 18.dp else 30.dp
-    val free = maxHeight - edge * 2
+    val top = crown?.takeIf { !isLow && maxHeight >= 500.dp * LocalDensity.current.fontScale }
+    val above = top?.inside ?: edge
+    val highest = maxHeight - (top?.out ?: 0.dp)
+    val free = highest - above - edge
+    val glow = Theme.colors.glow
+    Box(Modifier.padding(top = top?.out ?: 0.dp), Alignment.TopCenter) {
     val size = Theme.title * 0.72f
     Layout(
         {
             Column(Modifier.scrolls(rememberScrollState()), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
                 Text(title, size = size, weight = FontWeight.SemiBold, align = TextAlign.Center)
-                if (note.isNotEmpty()) Text(note, color = Theme.colors.soft, align = TextAlign.Center)
+                words()
             }
             Column(Modifier, Arrangement.spacedBy(if (isLow) 6.dp else 12.dp), Alignment.CenterHorizontally) { content() }
         },
-        Modifier.widthIn(max = if (isLow) 640.dp else 400.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).clip(shape).heightIn(max = maxHeight)
-            .scrolls(rememberScrollState()).semantics { paneTitle = title }.padding(horizontal = 26.dp, vertical = edge),
-    ) { (words, held), room ->
+        Modifier.widthIn(max = if (isLow) 640.dp else 400.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).clip(shape).drawBehind { if (top != null) light(glow) }.heightIn(max = highest).scrolls(rememberScrollState()).semantics { paneTitle = title }.padding(start = 26.dp, top = above, end = 26.dp, bottom = edge),
+    ) { (said, held), room ->
         val gap = (if (isLow) 26.dp else 12.dp).roundToPx()
         val wide = if (isLow) (room.maxWidth - gap) / 2 else room.maxWidth
         val below = held.measure(Constraints(maxWidth = wide))
         val high = wordsHeight(
-            words.maxIntrinsicHeight(wide), if (isLow) maxOf(free.roundToPx(), below.height) else free.roundToPx() - gap - below.height, (size.toPx() * 1.32f * 2).roundToInt(),
+            said.maxIntrinsicHeight(wide), if (isLow) maxOf(free.roundToPx(), below.height) else free.roundToPx() - gap - below.height, (size.toPx() * 1.32f * 2).roundToInt(),
         )
-        val above = words.measure(Constraints(maxWidth = wide, maxHeight = high))
+        val upper = said.measure(Constraints(maxWidth = wide, maxHeight = high))
         if (isLow) {
-            val all = maxOf(above.height, below.height)
+            val all = maxOf(upper.height, below.height)
             layout(room.maxWidth, all) {
-                above.place((wide - above.width) / 2, (all - above.height) / 2)
+                upper.place((wide - upper.width) / 2, (all - upper.height) / 2)
                 below.place(wide + gap + (wide - below.width) / 2, (all - below.height) / 2)
             }
-        } else layout(room.maxWidth, above.height + gap + below.height) {
-            above.place((wide - above.width) / 2, 0)
-            below.place((wide - below.width) / 2, above.height + gap)
+        } else layout(room.maxWidth, upper.height + gap + below.height) {
+            upper.place((wide - upper.width) / 2, 0)
+            below.place((wide - below.width) / 2, upper.height + gap)
         }
+    }
+    if (top != null) Box(Modifier.offset(y = -top.out)) { top.picture() }
     }
 }
 
@@ -264,12 +298,13 @@ fun SettingWords(title: String, note: String, modifier: Modifier = Modifier, not
 
 /**
  * What a row says, and what stands at its end, which takes half the room at most. When a word or a number would have to break in the middle, the end goes below, at the start.
- * `inside`: the room a button has around its words, so that below they begin where the others do.
+ * `isRoomy`: the end may also take what the words don't need. `inside`: the room a button has around its words, so that below they begin where the others do.
  */
 @Composable
-fun WordsAndEnd(gap: Dp, modifier: Modifier = Modifier, inside: Dp = 0.dp, words: @Composable () -> Unit, end: @Composable () -> Unit) = Layout({ Box { words() }; Box { end() } }, modifier) { (first, second), room ->
+fun WordsAndEnd(gap: Dp, modifier: Modifier = Modifier, inside: Dp = 0.dp, isRoomy: Boolean = false, words: @Composable () -> Unit, end: @Composable () -> Unit) = Layout({ Box { words() }; Box { end() } }, modifier) { (first, second), room ->
     val all = room.maxWidth
-    val atEnd = minOf(second.maxIntrinsicWidth(Constraints.Infinity), maxOf(second.minIntrinsicWidth(Constraints.Infinity), all / 2))
+    val most = if (isRoomy) maxOf(all / 2, all - gap.roundToPx() - first.maxIntrinsicWidth(Constraints.Infinity)) else all / 2
+    val atEnd = minOf(second.maxIntrinsicWidth(Constraints.Infinity), maxOf(second.minIntrinsicWidth(Constraints.Infinity), most))
     val between = if (atEnd == 0) 0 else gap.roundToPx()
     val isBeside = first.minIntrinsicWidth(Constraints.Infinity) + between + atEnd <= all
     val said = first.measure(Constraints.fixedWidth(if (isBeside) all - between - atEnd else all))

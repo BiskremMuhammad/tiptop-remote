@@ -40,7 +40,7 @@ import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.screen.OwnKey
 
 @Composable
-fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
+fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, lastReport: () -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     val settings = model.settings
     var asking by remember { mutableStateOf<AccountQuestion?>(null) }
     val signIns = remember(model.account) { model.account?.let(::WaysToSignIn) }
@@ -59,6 +59,7 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
                         Line()
                         Wide("Close when I stop using it", "Also when you leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
                     }
+                    model.report?.let { Panel("Make Tiptop better") { ReportRows(it, lastReport) } }
                     Panel("Experience") {
                         ThemePicker(settings)
                         Line()
@@ -87,10 +88,10 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
     if (account != null && signIns != null && question != null) AccountConfirmation(account, signIns, question, model.scope) { asking = null }
 }
 
-/** A page with "Done" in the top row. What is on it scrolls below that row, never under it, and fades out there. `scrolled`: how far it has. */
+/** A page with "Done" in the top row, or another `way` out. What is on it scrolls below that row, never under it, and fades out there. `scrolled`: how far it has. */
 @Composable
-internal fun DonePage(done: () -> Unit, scrolled: () -> Float, content: @Composable () -> Unit) = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-    Box(Modifier.align(Alignment.End).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(end = 6.dp)) { QuietButton("Done", action = done) }
+internal fun DonePage(done: () -> Unit, scrolled: () -> Float, way: String = "Done", content: @Composable () -> Unit) = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+    Box(Modifier.align(Alignment.End).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(end = 6.dp)) { QuietButton(way, action = done) }
     // As high as a line, so that the last one is always half gone, also with large text.
     val fade = with(LocalDensity.current) { HomeList.FADE.sp.toPx() }
     Box(Modifier.weight(1f).fadesAtTop(fade, scrolled)) { ClearOfFades(fade, content = content) }
@@ -98,9 +99,9 @@ internal fun DonePage(done: () -> Unit, scrolled: () -> Float, content: @Composa
 
 /** The same for a page that is made at once. `above`: from the top row to what is on it. */
 @Composable
-internal fun ScrollingPage(done: () -> Unit, above: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun ScrollingPage(done: () -> Unit, above: Dp, modifier: Modifier = Modifier, way: String = "Done", content: @Composable () -> Unit) {
     val scroll = rememberScrollState()
-    DonePage(done, { scroll.value.toFloat() }) {
+    DonePage(done, { scroll.value.toFloat() }, way) {
         Column(modifier.fillMaxSize().verticalScroll(scroll).safeDrawingPadding().padding(top = above, bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) { content() }
     }
 }

@@ -37,6 +37,8 @@ mod keys;
 mod line;
 pub mod message;
 mod newest;
+#[cfg(feature = "uniffi")]
+mod note;
 mod peers;
 mod pin;
 mod previews;

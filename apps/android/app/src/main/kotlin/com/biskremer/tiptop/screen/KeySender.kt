@@ -7,6 +7,9 @@ class KeySender(private val computer: Computer, val altIsCommand: () -> Boolean)
     /** Ctrl, alt or command tapped on screen. They stay down for the next key or click. */
     val held = mutableStateListOf<Int>()
 
+    /** A key goes over as another one. */
+    var swapped: () -> Unit = {}
+
     /** What is down on a connected keyboard. */
     private val down = mutableListOf<Int>()
     private var capsLock = false
@@ -25,6 +28,7 @@ class KeySender(private val computer: Computer, val altIsCommand: () -> Boolean)
         // Its beginning was for something else, such as closing what was in front.
         if (isRepeat && usage !in down) return
         if (usage in down) { if (isRepeat && Usages.modifier(usage) == 0) send(usage, true, isRepeat = true); return }
+        if (usage != key) swapped()
         if (withoutShift) aroundShift { down += usage; send(usage, true) } else { down += usage; send(usage, true) }
     }
 

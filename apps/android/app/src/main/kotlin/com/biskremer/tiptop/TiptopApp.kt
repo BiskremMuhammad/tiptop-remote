@@ -46,6 +46,8 @@ class TiptopApp : Application() {
 
     /** Somebody has the app in front of them, unlocked. Also asked on Google's thread, when a notification comes. */
     val isInUse get() = model != null && lock.isInUse
+    /** There is only one, because what it keeps is the same whoever holds the keys. */
+    val report by lazy { WeeklyReport.real(this, scope) { if (model?.updates?.isNewest == true) WeeklyNote.Version.Newest else WeeklyNote.Version.Unknown } }
     /** Shows Android's question about notifications on the page in front. */
     var askForNotices: () -> Boolean = { false }
     /** A tap on the notification, until there is something that can show what waits. */

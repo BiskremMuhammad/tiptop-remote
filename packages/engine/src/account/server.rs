@@ -74,7 +74,7 @@ pub(super) fn is_local(host: &str) -> bool {
 }
 
 /// The host in a server's address, if the address is one we may use: plain HTTP is only for development.
-pub(super) fn safe_host(url: &str) -> Option<String> {
+pub(crate) fn safe_host(url: &str) -> Option<String> {
     let uri: Uri = url.parse().ok()?;
     if uri.authority()?.as_str().contains('@') || uri.query().is_some() {
         return None;

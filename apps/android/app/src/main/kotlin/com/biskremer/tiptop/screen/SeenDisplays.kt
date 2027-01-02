@@ -18,6 +18,8 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
         data object ClickFirst : Note
     }
 
+    /** The person chose another one. */
+    var chose: () -> Unit = {}
     private var all by mutableStateOf(emptyList<Display>())
     /** What one can choose from: two or more, or none. */
     val list get() = all.takeIf { it.size > 1 }.orEmpty()
@@ -41,6 +43,7 @@ class SeenDisplays(private val scope: CoroutineScope, private val letGo: () -> U
         if (id == going) return
         letGo()
         if (!show(id)) return
+        chose()
         waiting?.cancel()
         slowNumber = null
         if (note !is Note.Gone) say(null)

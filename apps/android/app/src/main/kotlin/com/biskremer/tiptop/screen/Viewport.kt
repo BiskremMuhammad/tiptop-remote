@@ -86,6 +86,8 @@ class Viewport {
 
     companion object {
         const val FURTHEST = 5f
+        /** All of the picture is there. The same rule as `ZoomSteps.swift`. */
+        fun isFit(zoom: Float) = zoom < 1.005f
         val STEPS = listOf(1f, 1.25f, 1.5f, 2f, 3f, 4f, FURTHEST)
     }
 }

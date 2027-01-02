@@ -25,6 +25,7 @@ Apple asks in the person's own browser. Its answer goes to our server, whose pag
 | Path | What |
 |---|---|
 | `ViewerService.kt` | Which computers there are, and opening one |
+| `WeeklyReport.kt` | The weekly report: the question, counting, and when it goes, by `packages/protocol/NOTE.md`. What is in it is in `WeeklyNote.kt`, and the engine sends it |
 | `RealWallpapers.kt` | What is on the screens of the computers in their pictures, and the switches for it. The engine fetches the wallpapers, keeps them and draws them |
 | `security/` | The two Keystore keys, the system's prompt, sealed storage, and the app's lock: its rules in `AppLock.kt`, carried out by `LockKeeper.kt` |
 | `screen/` | The open computer: decoder, touch, keyboard, clipboard, files |
@@ -36,6 +37,7 @@ Apple asks in the person's own browser. Its answer goes to our server, whose pag
 
 - `ViewerKey` asks for every signature, with no time window. On Android 9 and 10 the chip can't take the device PIN for this, so there it is the fingerprint or the app's PIN.
 - Any app can send the link that ends Apple's sign-in. `AppleInBrowser` ignores every one without the random value of the sign-in that waits, also a no, and goes on waiting.
+- `WeeklyReport` only hears about an opening. Nothing waits for it, and a fault in it ends in it, without a line in the log. There is one for the whole app, it sends nothing while the app is away, and debug copies never send.
 - `PinField` is not a text field, so nothing can pre-fill it.
 - When the app leaves the screen, the open computer closes. Android's list of files is another app, so picking files closes it too: coming back asks for the fingerprint again, and then sends them.
 - `EngineComputer` takes a picture only when the decoder has room. Don't add a queue.

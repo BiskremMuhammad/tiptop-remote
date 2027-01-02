@@ -84,5 +84,7 @@ pub async fn reach(
         }
     }
     let (account, id) = relay.ok_or(Error::Away)?;
-    Met::known(account.relay(id).await?, key).await
+    let met = Met::known(account.relay(id).await?, key).await?;
+    met.channel.sender.set_relayed();
+    Ok(met)
 }

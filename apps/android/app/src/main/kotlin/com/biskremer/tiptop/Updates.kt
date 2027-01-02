@@ -39,6 +39,8 @@ class Updates(private val build: Int, private val memory: Memory, private val sc
     /** Known until a later look says otherwise. */
     var newer by mutableStateOf<String?>(null); private set
     var note by mutableStateOf(Note.None); private set
+    /** The last look found nothing newer. Until one did, and when there is something, nobody knows. */
+    var isNewest = false; private set
     /** Nothing can be pressed yet, although it doesn't say so in the first second. */
     var isLooking by mutableStateOf(false); private set
     private var storeFailed = false
@@ -94,6 +96,7 @@ class Updates(private val build: Int, private val memory: Memory, private val sc
                         val mine = mine(answer)
                         newer = mine?.takeIf { it.build > build }?.name
                         isBehind = mine == null
+                        isNewest = mine != null && newer == null
                         if (newer == null && (mine != null || wasPressed)) Note.UpToDate else Note.None
                     }
                     Answer.NoNetwork -> if (wasPressed) Note.NoInternet else Note.None
