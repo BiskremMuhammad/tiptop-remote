@@ -33,19 +33,21 @@ const JOIN_LIFETIME: i64 = 10 * 60 * 1000;
 
 type Server = State<Arc<App>>;
 
+pub async fn body<S: Send + Sync>(request: Request, state: &S) -> Result<Bytes> {
+    let body = Bytes::from_request(request, state).await;
+    body.map_err(|error| match error.into_response().status() {
+        StatusCode::PAYLOAD_TOO_LARGE => Fail(StatusCode::PAYLOAD_TOO_LARGE, "tooLong"),
+        _ => Fail::MALFORMED,
+    })
+}
+
 /// JSON both ways.
 pub struct Json<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Json<T> {
     type Rejection = Fail;
     async fn from_request(request: Request, state: &S) -> Result<Self> {
-        let body = Bytes::from_request(request, state).await.map_err(|error| {
-            match error.into_response().status() {
-                StatusCode::PAYLOAD_TOO_LARGE => Fail(StatusCode::PAYLOAD_TOO_LARGE, "tooLong"),
-                _ => Fail::MALFORMED,
-            }
-        })?;
-        serde_json::from_slice(&body)
+        serde_json::from_slice(&body(request, state).await?)
             .map(Json)
             .map_err(|_| Fail::MALFORMED)
     }

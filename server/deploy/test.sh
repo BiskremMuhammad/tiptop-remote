@@ -55,6 +55,7 @@ machine() {
     stand_in curl '[ ! -e "$WORLD/stopped" ] && ! grep -qxf "$WORLD/running" "$WORLD/broken" 2> /dev/null'
     stand_in sleep ''
 }
+notes() { for file in note note-weeks; do install -m 600 -o 65532 -g 65532 <(echo sums) "$WORLD/data/tiptop.$file.json"; done; }
 stand_in() { printf '#!/bin/bash\n%s\n' "$2" > "$M/bin/$1"; chmod 755 "$M/bin/$1"; }
 makes() { echo "$1" > "$WORLD/backup"; } # What the container that makes the copy does. $1 there is the file.
 # What cosign prints: one line for each statement that is right. Here for a digest and any number of runs.
@@ -182,6 +183,7 @@ isnt 'nor stopped for it' asked compose
 is 'the count of runs stays' [ "$(cat "$M/run")" = 5 ]
 
 machine 'A server that keeps crashing and a database that cannot be copied'
+notes
 echo "$A" > "$WORLD/broken"
 makes 'exit 1'
 run tiptop-update
@@ -189,6 +191,8 @@ is 'the new version gets in' works
 is 'and runs' runs "$B"
 is 'the files are kept as they were' [ "$(ls "$M/backups/before-update-as-is")" = $'tiptop.db\ntiptop.db-wal' ]
 is 'taken while the server was stopped' asked '^stop tiptop-server$'
+is 'without the sums of the weekly notes' [ "$(find "$M/backups" -name '*note*')" = '' ]
+is 'which go on' [ "$(cat "$WORLD/data/tiptop.note.json")" = sums ]
 run tiptop-restore before-update-as-is
 is 'and they can be put back' works
 is 'with what they held' holds "$WORLD/data/tiptop.db" 'from the server'
@@ -266,9 +270,12 @@ for what in 'echo rubbish >' ': >' 'mkdir' 'f() { sqlite3 "$1" "CREATE TABLE oth
 done
 
 machine 'Two restores right after each other'
+notes
 for name in one two; do sqlite3 "$M/backups/$name.db" "CREATE TABLE accounts (name TEXT); INSERT INTO accounts VALUES ('$name')"; done
 run tiptop-restore one && run tiptop-restore two
 is 'each keeps what was there' [ "$(for set in "$M"/backups/set-aside-*; do sqlite3 "$set/tiptop.db" 'SELECT name FROM accounts'; done)" = $'from the server\none' ]
+is 'without the sums of the weekly notes' [ "$(find "$M/backups" -name '*note*')" = '' ]
+is 'which go on' [ "$(cat "$WORLD/data/tiptop.note.json" "$WORLD/data/tiptop.note-weeks.json")" = $'sums\nsums' ]
 
 machine 'A copy the server does not work with'
 sqlite3 "$M/backups/newer.db" 'CREATE TABLE accounts (name TEXT)'

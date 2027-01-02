@@ -43,7 +43,9 @@ echo "$copy" > restoring
 sync restoring .
 docker stop tiptop-server > /dev/null
 while aside=set-aside-$(date +%F-%H%M%S); [ -e "backups/$aside" ]; do sleep 1; done
-cp -aT "$data" "backups/$aside"
+install -d -m 700 "backups/$aside"
+# Never the sums of the weekly notes: they aren't for any copy. They stay where they are.
+find "$data" -mindepth 1 -maxdepth 1 ! -name 'tiptop.note*' -exec cp -a -t "backups/$aside" {} +
 touch "backups/$aside" # It counts from today when old copies are deleted.
 rm -rf "$data/restoring"
 cp -a "$work/checked" "$data/restoring"

@@ -55,7 +55,9 @@ if [ -n "$now" ]; then
         echo "No checked copy could be made. Keeping the files as they are instead."
         docker stop tiptop-server > /dev/null
         rm -rf backups/before-update-as-is
-        if ! { data=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data) && timeout 600 cp -a "$data" backups/before-update-as-is; }; then
+        # All but the sums of the weekly notes: they aren't for any copy.
+        if ! { data=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data) && install -d -m 700 backups/before-update-as-is &&
+            timeout 600 find "$data" -mindepth 1 -maxdepth 1 ! -name 'tiptop.note*' -exec cp -a -t backups/before-update-as-is {} +; }; then
             rm -rf backups/before-update-as-is
             docker start tiptop-server > /dev/null
             echo "That didn't work either. The version that runs stays."

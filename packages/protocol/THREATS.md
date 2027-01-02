@@ -58,6 +58,8 @@ A device that may open a computer sees every display that is on, not only the ma
 | Notify you for nothing, not at all, or with false words | **Not stopped.** It can write anything in Tiptop's name, also a warning with a web address. A notification can't approve, open or read anything, and Tiptop never asks for your PIN or recovery code because of one |
 | Join a sign-in that isn't yours to your account | It can, and gains nothing by it: a new device still needs a yes from one of yours, or the recovery code |
 | Learn your device names and when you are online | **Not stopped.** It has to know who may connect to whom. Your email passes by when you sign in and isn't kept, only a fingerprint of a Gmail address, so that Apple and Google open the same account. Whoever breaks in and gets the fingerprints' key too can try addresses against it. It never gets the PIN, the recovery code, or anything they could be guessed from |
+| Learn from the weekly note how somebody uses Tiptop | It comes only after a yes, and without an account, a device or a name. **Not stopped:** in the moment it arrives, the server could see which internet address it comes from. That it only adds it up and writes nothing else down is a promise, not a lock: `NOTE.md` |
+| Send false weekly notes, which anybody can | Three for an address, then one every 8 hours, and 5,000 a day. **Not stopped.** More notes than devices are marked as doubtful, and nothing ever happens by itself because of these numbers |
 
 ### Apple and Google, which deliver the notifications
 | Attack | What stops it |

@@ -163,9 +163,10 @@ jobs:
           case "$made" in "rustc $wanted "*) ;; *) echo "rust-toolchain.toml says $wanted, but server/Dockerfile has $made. Raise both together."; exit 1;; esac
       - name: Test our machine's scripts with everything going wrong
         run: |
-          (cd server/deploy && shellcheck install.sh test.sh tiptop-update tiptop-verify tiptop-backup tiptop-restore tiptop-count test-count.sh)
+          (cd server/deploy && shellcheck install.sh test.sh tiptop-update tiptop-verify tiptop-backup tiptop-restore tiptop-count test-count.sh tiptop-notes test-notes.sh)
           sudo server/deploy/test.sh
           sudo server/deploy/test-count.sh
+          sudo server/deploy/test-notes.sh
       - name: Try the verifier on an image that GitHub itself made and signed the same way
         run: |
           image=ghcr.io/actions/actions-runner@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
@@ -209,6 +210,27 @@ jobs:
           [ "$(date +%-H)" = 0 ] || jq -e '.accounts == 1 and .new == 0' totals/now.json
           if sudo test -e backups/counting.db; then echo 'The copy for today stayed.'; exit 1; fi
 
+          # The weekly note is closed, and open with its setting. Then the night job, as systemd runs it, on a finished week that the server left.
+          note() { curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.5' -d "$1" http://127.0.0.1:8790/v1/note; }
+          [ "$(note '{}')" = 404 ]
+          echo TIPTOP_WEEKLY_NOTE=1 | sudo tee -a server.env > /dev/null
+          sudo IMAGE=tiptop-server:current docker compose up -d --pull never && sleep 3
+          [ "$(note '{}')" = 400 ]
+          monday=$(date -u -d "-$(($(date -u +%u) - 1)) days" +%F)
+          for caller in {1..20}; do
+            if [ "$caller" -gt 10 ]; then kind=ios; else kind=mac; fi
+            curl -sf -H "X-Forwarded-For: 203.0.113.$caller" http://127.0.0.1:8790/v1/note -d '{"note":1,"week":"'"$(date -u -d "$monday 7 days ago" +%F)"'","kind":"'$kind'",
+              "app":"newest","opened":9,"worked":7,"lost":1,"failed":{"noAnswer":1,"line":0,"notAllowed":0,"noPicture":0,"pin":1,"version":0,"other":0},"minutes":85,"days":4,
+              "computers":{"mac":true,"windows":false},"used":{},"firstNote":false,"firstInBlock":true}'
+          done
+          folder=$(dirname "$database")
+          sudo sed "s/$(date -u -d "$monday 7 days ago" +%F)/$(date -u -d "$monday 14 days ago" +%F)/" "$folder/tiptop.note.json" | sudo tee "$folder/tiptop.note-weeks.json" > /dev/null
+          sudo install -m 755 "$GITHUB_WORKSPACE/server/deploy/tiptop-notes" /opt/tiptop/
+          sudo install -m 644 "$GITHUB_WORKSPACE"/server/deploy/tiptop-notes.{service,timer} /etc/systemd/system/
+          sudo systemctl daemon-reload
+          sudo systemctl start tiptop-notes || { sudo journalctl -u tiptop-notes --no-pager | tail -20; exit 1; }
+          jq -e '.all.notes == 20 and .mac.opened == 90 and .ios.worked == 70 and .doubt' totals/note-*.json # No device was online, so these can't be right.
+
           printf 'FROM tiptop-server:%s\nENV TIPTOP_HOST= TIPTOP_LISTEN=nowhere\n' "$BUILD" | docker build -t broken -
           if sudo ./tiptop-update broken; then echo 'It took a broken update.'; exit 1; fi
           health | grep "$BUILD"
@@ -235,6 +257,8 @@ jobs:
           sudo ./tiptop-restore before-update newer
           health | grep newer
           [ "$(accounts "$database")" = first ]
+          sudo test -f "$folder/tiptop.note.json"
+          if sudo find backups -name '*note*' | grep .; then echo 'A copy holds the sums of the weekly notes.'; exit 1; fi
       - run: docker save "tiptop-server:${{ steps.build.outputs.build }}" | zstd -o server.tar.zst
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: server, path: server.tar.zst, retention-days: 7 }

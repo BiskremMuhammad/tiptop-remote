@@ -20,6 +20,10 @@ pub struct Config {
     pub loose_limits: bool,
     /// Whether someone who has no account here yet can start one.
     pub new_accounts: bool,
+    /// Whether the weekly note of people who said yes to it is taken.
+    pub weekly_note: bool,
+    /// How many addresses are remembered at once for its limit.
+    pub note_callers: usize,
     /// For the fingerprints of confirmed addresses, by which Apple and Google open the same account. Without it they don't.
     pub address_key: Option<AddressKey>,
     /// For notifications through Apple and Google. Without a key there are none.
@@ -170,6 +174,8 @@ impl Config {
             test_provider: false,
             loose_limits: false,
             new_accounts: true,
+            weekly_note: false,
+            note_callers: crate::limits::MOST_REMEMBERED,
             address_key: None,
             push: PushServices::default(),
             behind_proxy: false,
@@ -203,6 +209,7 @@ impl Config {
         config.loose_limits =
             test_provider && env::var("TIPTOP_LOOSE_LIMITS").is_ok_and(|value| value == "1");
         config.new_accounts = !env::var("TIPTOP_NO_NEW_ACCOUNTS").is_ok_and(|value| value == "1");
+        config.weekly_note = env::var("TIPTOP_WEEKLY_NOTE").is_ok_and(|value| value == "1");
         config.address_key = address_key(&env::var("TIPTOP_ADDRESS_KEY").unwrap_or_default());
         config.push = push_services();
         if test_provider && cfg!(debug_assertions) {

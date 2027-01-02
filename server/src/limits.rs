@@ -8,7 +8,8 @@ use std::{
 };
 use tiptop_account::Id;
 
-const MOST_REMEMBERED: usize = 200_000;
+/// Callers in one table. When it is full, whoever is new in it is refused.
+pub const MOST_REMEMBERED: usize = 200_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Rule {
@@ -32,6 +33,8 @@ pub enum Rule {
     Join,
     /// Relay calls, per device.
     Call,
+    /// Weekly notes, per address. What is remembered of it is gone after a day, so it has a table of its own: whoever fills that one locks nobody out.
+    Note,
 }
 
 impl Rule {
@@ -48,6 +51,7 @@ impl Rule {
             Rule::Push => (10, Duration::from_secs(60)),
             Rule::Join => (20, Duration::from_secs(30)),
             Rule::Call => (30, Duration::from_secs(2)),
+            Rule::Note => (3, Duration::from_secs(8 * 60 * 60)),
         }
     }
 }
@@ -71,18 +75,19 @@ impl Who {
 }
 
 /// Rate limits. For each key it keeps one moment: when everything used so far will be paid back.
-#[derive(Default)]
 pub struct Limits {
     /// For testing the apps, where many pretend devices share one address.
     loose: bool,
+    most: usize,
     paid: Mutex<HashMap<(Rule, Who), Instant>>,
 }
 
 impl Limits {
-    pub fn new(loose: bool) -> Self {
+    pub fn new(loose: bool, most: usize) -> Self {
         Limits {
             loose,
-            ..Limits::default()
+            most,
+            paid: Mutex::default(),
         }
     }
 
@@ -91,9 +96,9 @@ impl Limits {
         let most = if self.loose { most * 50 } else { most };
         let now = Instant::now();
         let mut limits = self.paid.lock().unwrap_or_else(PoisonError::into_inner);
-        if limits.len() >= MOST_REMEMBERED {
+        if limits.len() >= self.most {
             limits.retain(|_, paid| *paid > now);
-            if limits.len() >= MOST_REMEMBERED {
+            if limits.len() >= self.most {
                 return Err(Fail::BUSY);
             }
         }
@@ -145,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_limit_refuses_after_its_burst_and_only_for_that_caller() {
-        let limits = Limits::default();
+        let limits = Limits::new(false, MOST_REMEMBERED);
         let (a, b) = (Who::Device(Id([1; 16])), Who::Device(Id([2; 16])));
         for _ in 0..20 {
             assert_eq!(limits.check(Rule::Join, a), Ok(()));
