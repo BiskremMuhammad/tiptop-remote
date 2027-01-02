@@ -1,0 +1,68 @@
+#!/bin/bash
+# How many accounts there are, how many are new, and how many accounts and devices were online, as totals for the dashboard. Nothing about anybody.
+#   tiptop-count         from the night's copy, into totals/night.json: the day before the copy, and the 30 days before it
+#   tiptop-count today   from a copy of its own that is deleted at once, into totals/now.json: today so far
+# The numbers are exact, and each file replaces the one before. So that an exact number by kind of device isn't kept, the dashboard never writes it down:
+# see admin/src/totals.rs. Our privacy page says so, and it had to be online first: no copy counts that is older than this script here.
+# What can't be known is null, never 0. When anything goes wrong, the file from before stays and says itself how old it is.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+night=backups/tiptop-$(date +%F).db before=backups/tiptop-$(date -d yesterday +%F).db
+install -d -m 755 totals
+made() { stat -c %Y "$1"; }
+counts() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$1" -nt tiptop-count ]; } # A copy that may be counted.
+
+case ${1:-night} in
+    night) copy=$night to=night;;
+    today)
+        copy=backups/counting.db to=now before=$night
+        rm -f "$copy" # Left by a power cut.
+        # Yesterday's "today" goes when the day begins: the first run is at midnight, and only for that.
+        [ "$(date -d "@$(stat -c %Y totals/now.json 2> /dev/null || echo 0)" +%F)" = "$(date +%F)" ] || rm -f totals/now.json
+        [ "$(date +%-H)" -ne 0 ] || exit 0
+        trap 'rm -f "$copy"' EXIT
+        ./tiptop-backup counting;;
+    *) echo "tiptop-count, or tiptop-count today."; exit 2;;
+esac
+
+exec 8> .copying && flock 8 # Never while a copy is made or put back.
+counts "$copy" || { echo "There is no copy to count from."; exit 1; }
+work=$(mktemp -d "$PWD/copying.XXXXXX") # tiptop-backup clears these away after a power cut.
+trap 'rm -rf "$work"; [ "$to" = night ] || rm -f "$copy"' EXIT
+chmod 711 "$work"
+# Reading a broken file could be a trap, so root doesn't.
+ask() { # ask <copy> <question>
+    install -m 640 -g 65532 "$1" "$work/copy.db"
+    (cd / && HOME=/ timeout 300 setpriv --reuid 65532 --regid 65532 --clear-groups --no-new-privs sqlite3 -safe -readonly "$work/copy.db" "$2")
+}
+
+at=$(made "$copy") midnight=$(date -d 'today 00:00' +%s) new=null
+if [ $to = night ]; then since=$((at - 24 * 60 * 60)); else since=$midnight; fi
+# Only whoever has a list of devices, and only what is on it: not what waits to be added.
+ids='SELECT hex(account) FROM members GROUP BY account ORDER BY 1'
+here=$(ask "$copy" "$ids")
+if counts "$before"; then
+    hours=$(((at - $(made "$before")) / 3600))
+    # Of the night: a day, and not two. Of today: whatever came since.
+    if [ $to = now ] || { [ $hours -ge 20 ] && [ $hours -lt 28 ]; }; then
+        there=$(ask "$before" "$ids")
+        new=$(LC_ALL=C comm -13 <(echo "$there") <(echo "$here") | grep -c . || true)
+    fi
+fi
+
+online="FROM members JOIN devices ON devices.id = members.device AND devices.account = members.account WHERE seen >="
+questions() { # questions <since>
+    local kind
+    echo "(SELECT count(DISTINCT members.account) $online $1 * 1000)"
+    for kind in mac ios android windows; do echo ", (SELECT count(*) $online $1 * 1000 AND platform = '$kind')"; done
+}
+all=$(ask "$copy" "SELECT (SELECT count(DISTINCT account) FROM members), $(questions "$since"), $(questions $((at - 30 * 24 * 60 * 60)))")
+[[ $all =~ ^([0-9]{1,9}\|){10}[0-9]{1,9}$ ]] || { echo "These are not the numbers."; exit 1; }
+IFS='|' read -r -a n <<< "$all"
+kinds() { printf '{"mac":%s,"iphone":%s,"android":%s,"windows":%s}' "$@"; }
+json="\"day\":\"$(date -d "@$at" +%F)\",\"at\":$at,\"accounts\":${n[0]},\"new\":$new,\"people\":${n[1]},\"kinds\":$(kinds "${n[@]:2:4}")"
+if [ $to = night ]; then json+=",\"people30\":${n[6]},\"kinds30\":$(kinds "${n[@]:7:4}")"; else json+=",\"until\":$(date -d 'tomorrow 00:00' +%s)"; fi
+echo "{$json}" > "$work/$to.json"
+chmod 644 "$work/$to.json"
+mv -T "$work/$to.json" "totals/$to.json"

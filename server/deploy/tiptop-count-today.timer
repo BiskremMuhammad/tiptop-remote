@@ -1,0 +1,6 @@
+[Unit]
+Description=Count Tiptop's accounts four times a day. At midnight only the day before goes
+[Timer]
+OnCalendar=*-*-* 00,09,13,17,21:00
+[Install]
+WantedBy=timers.target
