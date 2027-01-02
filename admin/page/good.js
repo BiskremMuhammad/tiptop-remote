@@ -12,18 +12,28 @@ const SPANS = {
   day: ['Average time a day', ([all, , days]) => days ? Math.round(all / days) : NOT, asTime, 'on a day they used it'],
   total: ['Total time', ([all]) => Math.round(all / 60), count => many(count, 'hour'), 'of those who share'],
 }
+/** All goals, each as [this many, of so many]. The words on the page come from here too. */
+const GOALS = { worked: [97, 100], quick: [3, 4], lost: [3, 100], sharp: [85, 100], often: [1, 2] }
+/** Below so many openings nothing is judged. And a reason counts only when so many devices had it. */
+const ENOUGH = 100, COMMON = 5
+const reaches = (part, all, [some, of]) => part * of >= all * some
 let span = 'session', asWeeks = false
 
 const sum = all => all.reduce((a, b) => a + b, 0)
 function asTime(all) { return all < 60 ? `${all} min` : `${Math.floor(all / 60)} h${all % 60 ? ` ${all % 60} min` : ''}` }
-/** From 100 on "97 of 100", below that the real numbers. $round: always to the worse side, so that it never looks like a goal that wasn't reached. */
-const outOf = (part, all, round = Math.floor) => all >= 100 ? `${round(part * 100 / all)} of 100` : `${part} of ${all}`
+/** From 100 on "97 of 100", below that the real numbers. Never rounded up, so that a missed goal doesn't look reached. */
+const outOf = (part, all) => all >= 100 ? `${Math.floor(part * 100 / all)} of 100` : `${part} of ${all}`
+/** The same for what shouldn't happen: "over 3 of 100" when it would only be rounded down to the goal. */
+function lostOf(part, all) {
+  const [most] = GOALS.lost, near = Math.round(part * 100 / all)
+  return all < 100 ? `${part} of ${all}` : near === 0 && part ? 'under 1 of 100' : near === most && part * 100 > all * most ? `over ${most} of 100` : `${near} of 100`
+}
 
 const stamp = (is, size = '') => el('span', { class: `stamp ${is} ${size}`, role: 'img', 'aria-label': STAMPS[is][1] }, drawing(24, STAMPS[is][0], ''))
 function meter(part, goal) {
   const one = el('div', { class: 'meter', 'aria-hidden': 'true' }, el('i'), el('b'))
   one.style.setProperty('--part', part * 100 + '%')
-  one.style.setProperty('--goal', goal * 100 + '%')
+  one.style.setProperty('--goal', goal[0] / goal[1] * 100 + '%')
   return one
 }
 /** $rows: [name, how long its bar is, words]. */
@@ -81,18 +91,18 @@ function fromWhat({ groups, notes }) {
 function judged(last) {
   const { opened, worked, lost, picture, rougher, days, notes } = last, unsaid = opened - worked - sum(Object.values(last.failed).map(([count]) => count))
   const why = Object.entries({ ...last.failed, unsaid: [Math.max(0, unsaid), 0] }).filter(([, [count]]) => count).sort((a, b) => b[1][0] - a[1][0])
-  const told = sum(picture), quick = picture[0] + picture[1], saw = sum(rougher), always = rougher[0], often = days[2] + days[3], enough = opened >= 100
+  const told = sum(picture), quick = picture[0] + picture[1], saw = sum(rougher), always = rougher[0], often = days[2] + days[3], enough = opened >= ENOUGH
   const per = count => !enough ? count.toLocaleString('en') : count * 200 < opened ? 'under 1' : String(Math.round(count * 100 / opened))
-  const fails = worked * 100 < opened * 97, late = quick * 4 < told * 3, drops = lost[0] * 100 > worked * 3, blurs = always * 100 < saw * 85, rare = often * 2 < notes
-  const common = why.find(([, [, devices]]) => devices >= 5)
-  const first = !enough ? ['early', 'Is anything urgent?', 'Too early to say', 'It needs at least 100 openings in the week.'] : [
-    fails && (common ? [FAILED[common[0]], `${per(common[1][0])} of 100 openings fail because of it, on ${common[1][1]} devices.`] : ['Openings fail', `${per(opened - worked)} of 100. No reason is common to 5 devices.`]),
+  const fails = !reaches(worked, opened, GOALS.worked), late = !reaches(quick, told, GOALS.quick), isOver = lost[0] * GOALS.lost[1] > worked * GOALS.lost[0], drops = isOver && lost[1] >= COMMON, blurs = !reaches(always, saw, GOALS.sharp), rare = !reaches(often, notes, GOALS.often)
+  const common = why.find(([, [, devices]]) => devices >= COMMON)
+  const first = !enough ? ['early', 'Is anything urgent?', 'Too early to say', `It needs at least ${ENOUGH} openings in the week.`] : [
+    fails && (common ? [FAILED[common[0]], `${per(common[1][0])} of 100 openings fail because of it, on ${common[1][1]} devices.`] : ['Openings fail', `${per(opened - worked)} of 100. No reason is common to ${COMMON} devices.`]),
     late && ['The picture comes late', `On ${told - quick} of ${told} devices it usually takes longer than 2 seconds.`],
-    drops && lost[1] >= 5 && ['Connections get lost', `${outOf(lost[0], worked, Math.ceil)} end that way, on ${lost[1]} devices.`],
+    drops && ['Connections get lost', `${lostOf(lost[0], worked).replace(/^./, letter => letter.toUpperCase())} connections end that way, on ${lost[1]} devices.`],
     blurs && ['The picture gets less sharp', `On ${saw - always} of ${saw} devices.`],
     rare && ['Too few use it often', `${often} of ${notes} devices on 3 days or more.`],
   ].filter(Boolean).map(words => ['bad', 'Fix this first', ...words])[0] ?? ['good', 'Nothing urgent', 'It works well',
-    drops ? `But ${outOf(lost[0], worked, Math.ceil)} connections were lost, on ${many(lost[1], 'device')}.` : told && saw ? 'That week reached every goal of this part.' : 'That week reached every goal that we could measure.']
+    isOver ? `More connections got lost than the goal allows, but on fewer than ${COMMON} devices.` : told && saw ? 'That week reached every goal of this part.' : 'That week reached every goal that we could measure.']
   return { why, told, quick, saw, always, often, enough, per, fails, first, is: good => !enough ? 'early' : good ? 'good' : 'bad', late, drops, blurs, rare }
 }
 
@@ -108,17 +118,17 @@ function good({ day, weeks, month, isFalse, last }) {
   return [title(`, from ${notes.toLocaleString('en')} devices that share, ${last.first === notes ? 'all' : last.first ? last.first.toLocaleString('en') : 'none'} for the first time${last.isUnchecked ? '. We couldn’t check if some are false.' : ''}`),
     el('div', { class: 'answers' },
       el('section', { class: 'group asks fix' }, stamp(found.first[0], 'big2'), el('div', {}, el('span', { class: 'soft' }, found.first[1]), el('strong', {}, found.first[2]), el('p', { class: 'soft' }, found.first[3]))),
-      question(is(!found.fails && !found.late && !found.drops), 'Does it work?', 'halves', 'Goals: 97 of 100 worked, 3 of 4 devices within 2 seconds, 3 of 100 lost at most',
-        el('div', {}, opened ? large(outOf(worked, opened), 'openings worked') : large('None', 'Nobody opened a computer that week.'), opened > 0 && meter(worked / opened, .97),
-          worked > 0 && facts(['Picture within 2 seconds', told ? `${quick} of ${told} devices` : 'Not known'], ['Connection lost', outOf(lost[0], worked, Math.ceil)]),
+      question(is(!found.fails && !found.late && !found.drops), 'Does it work?', 'halves', `Goals: ${GOALS.worked.join(' of ')} worked, ${GOALS.quick.join(' of ')} devices within 2 seconds, ${GOALS.lost.join(' of ')} lost at most`,
+        el('div', {}, opened ? large(outOf(worked, opened), 'openings worked') : large('None', 'Nobody opened a computer that week.'), opened > 0 && meter(worked / opened, GOALS.worked),
+          worked > 0 && facts(['Picture within 2 seconds', told ? `${quick} of ${told} devices` : 'Not known'], ['Connection lost', lostOf(lost[0], worked) + (lost[0] ? `, on ${many(lost[1], 'device')}` : '')]),
           groups.length > 0 && rank('Openings that worked, by device', bySize.map(one => [KINDS_THERE[one.kind], one.opened && one.worked / one.opened, one.opened ? outOf(one.worked, one.opened) : 'None']), 1, 'wide3')),
         failed > 0 && rank(enough ? 'Why the others failed, of 100 openings' : failed === 1 ? 'Why the other one failed' : 'Why the others failed', reasons, why[0][1][0], 'long' + (enough && found.fails ? ' topmost' : ''))),
-      question(is(!found.rare), 'Is it part of their day?', '', 'Goal: half of the devices open a computer on 3 days or more', times(weeks),
+      question(is(!found.rare), 'Is it part of their day?', '', `Goal: ${GOALS.often.join() === '1,2' ? 'half of the' : GOALS.often.join(' of ')} devices open a computer on 3 days or more`, times(weeks),
         el('div', { class: 'thirds lower' },
           el('div', {}, facts(['On 3 days or more', `${found.often} of ${notes} devices`]), facts(['Opened a computer, in four weeks', month === null ? 'Not known' : many(month, 'device')])),
           rank('Days in the week', named(['None', '1 or 2', '3 to 5', '6 or 7'], days), most), rank('Usual session', named(['Under 5 min', '5 to 15 min', '15 to 60 min', 'Longer'], session), most))),
       // Not every app can tell.
-      saw > 0 && question(is(!found.blurs), 'Is the picture good?', 'halves', 'Goal: 85 of 100', el('div', {}, large(`${always} of ${saw}`, 'devices always had a sharp picture'), meter(always / saw, .85)),
+      saw > 0 && question(is(!found.blurs), 'Is the picture good?', 'halves', `Goal: ${GOALS.sharp.join(' of ')}`, el('div', {}, large(`${always} of ${saw}`, 'devices always had a sharp picture'), meter(always / saw, GOALS.sharp)),
         rank('Less sharp, for a slow line', named(['Never', 'In some sessions', 'In most'], rougher), saw, 'long')),
       question('', 'How do they use it?', '', '', fromWhat(last) && large(fromWhat(last), `of the ${notes.toLocaleString('en')} devices that share`),
         el('div', { class: 'thirds' },

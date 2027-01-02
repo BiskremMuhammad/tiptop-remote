@@ -166,7 +166,7 @@ async function isItGood(browser) {
   await see(LATER, async (tab, says) => {
     await says('.uses', /31 May to 6 June, from 84 devices that share, 9 for the first time/, 'which week, and from how many')
     await says('.fix', /Nothing urgent It works well That week reached every goal of this part\./, 'all goals reached')
-    await says('.asks', /97 of 100 openings worked.*57 of 70 devices Connection lost 3 of 100 .*iPhone and iPad 98 of 100/, 'rounded to the worse side')
+    await says('.asks', /97 of 100 openings worked.*57 of 70 devices Connection lost 2 of 100, on 7 devices .*iPhone and iPad 98 of 100/, 'the numbers of the week')
     await says('[data-span=session]', /Average session 17 min 1 min more than the week before/, 'a session')
     await says('[data-span=day]', /26 min on a day they used it As the week before/, 'a day')
     await tab.locator('[data-span=total]').click()
@@ -179,7 +179,7 @@ async function isItGood(browser) {
   await see(SMALL, async (tab, says) => {
     await says('.fix', /Too early to say It needs at least 100 openings/, 'a small week is not judged')
     must(await tab.locator('.stamp.early').count() === 4 && !await tab.locator('.stamp.good, .stamp.bad').count(), 'nowhere')
-    await says('.asks', /8 of 9 openings worked.*Why the other one failed The computer didn’t answer 1 .*The first week.*four weeks Not known/, 'and has its real numbers')
+    await says('.asks', /8 of 9 openings worked.*Connection lost 0 of 8 .*Why the other one failed The computer didn’t answer 1 .*The first week.*four weeks Not known/, 'and has its real numbers')
     must(!/by device|From|Mostly/.test((await tab.locator('.asks').allInnerTexts()).join()), 'nothing by kind of device without groups')
   })
   await see(TROUBLE, async (tab, says) => {
@@ -187,8 +187,11 @@ async function isItGood(browser) {
     await says('.rank', /Others 80 of 100/, 'a group of others')
   })
   const lost = [20, 5], fix = (more, words, what) => see(change(more), (_, says) => says('.fix', words, what))
-  await fix({ lost }, /Fix this first Connections get lost 5 of 100 end that way, on 5 devices\./, 'lost connections come first from 5 devices on')
-  await fix({ lost: [20, 4] }, /Nothing urgent It works well But 5 of 100 connections were lost, on 4 devices\./, 'and below that it says so')
+  await fix({ lost }, /Fix this first Connections get lost 5 of 100 connections end that way, on 5 devices\./, 'lost connections come first from 5 devices on')
+  await fix({ lost: [20, 4] }, /Nothing urgent It works well More connections got lost than the goal allows, but on fewer than 5 devices\./, 'and below that it says so')
+  await see(change({ lost: [14, 1] }), (_, says) => says('.facts', /Connection lost over 3 of 100, on 1 device /, 'a goal just missed doesn’t look reached'))
+  await fix({ lost: [13, 9] }, /reached every goal/, 'and one just reached is reached')
+  await fix({ worked: 438 }, /Openings fail|The computer/, 'nor is 96.9 already 97')
   await fix({ lost, picture: [10, 10, 30, 20] }, /The picture comes late On 50 of 70/, 'late comes before lost')
   await fix({ rougher: [41, 19, 10] }, /The picture gets less sharp On 29 of 70/, 'less sharp')
   await fix({ days: [40, 20, 14, 10] }, /Too few use it often 24 of 84/, 'not often')
