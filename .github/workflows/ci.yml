@@ -218,9 +218,10 @@ jobs:
           [ "$(note '{}')" = 400 ]
           monday=$(date -u -d "-$(($(date -u +%u) - 1)) days" +%F)
           for caller in {1..20}; do
-            jq -r '.taken[0].note' "$GITHUB_WORKSPACE/packages/protocol/vectors/note-v1.json" |
-              sed "s/2027-01-04/$(date -u -d "$monday 7 days ago" +%F)/; $([ "$caller" -gt 10 ] || echo 's/"ios"/"mac"/')" |
-              curl -sf -H "X-Forwarded-For: 203.0.113.$caller" -d @- http://127.0.0.1:8790/v1/note
+            if [ "$caller" -gt 10 ]; then kind=ios; else kind=mac; fi
+            curl -sf -H "X-Forwarded-For: 203.0.113.$caller" http://127.0.0.1:8790/v1/note -d '{"note":1,"week":"'"$(date -u -d "$monday 7 days ago" +%F)"'","kind":"'$kind'",
+              "app":"newest","opened":9,"worked":7,"lost":1,"failed":{"noAnswer":1,"line":0,"notAllowed":0,"noPicture":0,"pin":1,"version":0,"other":0},"minutes":85,"days":4,
+              "computers":{"mac":true,"windows":false},"used":{},"firstNote":false,"firstInBlock":true}'
           done
           folder=$(dirname "$database")
           sudo sed "s/$(date -u -d "$monday 7 days ago" +%F)/$(date -u -d "$monday 14 days ago" +%F)/" "$folder/tiptop.note.json" | sudo tee "$folder/tiptop.note-weeks.json" > /dev/null
@@ -256,6 +257,8 @@ jobs:
           sudo ./tiptop-restore before-update newer
           health | grep newer
           [ "$(accounts "$database")" = first ]
+          sudo test -f "$folder/tiptop.note.json"
+          if sudo find backups -name '*note*' | grep .; then echo 'A copy holds the sums of the weekly notes.'; exit 1; fi
       - run: docker save "tiptop-server:${{ steps.build.outputs.build }}" | zstd -o server.tar.zst
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: server, path: server.tar.zst, retention-days: 7 }
