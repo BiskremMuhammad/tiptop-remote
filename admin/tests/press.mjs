@@ -38,6 +38,13 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
       if (body) hub.state = !url.pathname.endsWith('hold') ? 'going' : hub.state === 'out' ? 'takingBack' : 'holding'
       return route.fulfill({ json: { mac: hub.state === 'off' ? hub : { canHold: ['ready', 'out'].includes(hub.state), everybody: ['out', 'takingBack'].includes(hub.state) ? fresh : old, ...hub, got: undefined }, windows: hub.windows || { state: 'off' } } })
     }
+    if (url.pathname === '/api/testers') return route.fulfill({ json: more.people })
+    if (url.pathname === '/api/passkey/name') {
+      const { id, name } = route.request().postDataJSON(), one = id ? more.passkeys.find(key => key.id === id) : more.releaseKey
+      if (name === 'no') return route.fulfill({ status: 404, json: { error: 'notHere' } })
+      one.name = name
+      return route.fulfill({ json: { name } })
+    }
     if (url.pathname === '/api/board') return route.fulfill({ json: { ...board, testers, ...seen } })
     const file = page + (url.pathname.slice(1) || 'index.html')
     if (!existsSync(file)) return route.fulfill({ status: 404 })
@@ -47,7 +54,7 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
   tab.setDefaultTimeout(8000)
   tab.on('pageerror', error => errors.push(String(error)))
   await tab.goto('https://admin.example.com/#/' + path)
-  await tab.locator('#fresh:not(:empty)').waitFor()
+  await tab.locator(['you', 'testers'].includes(path) ? '#fresh' : '#fresh:not(:empty)').waitFor({ state: 'attached' })
   return { context, tab, errors, asked }
 }
 /** A passkey in the page itself: $no is the person who presses Cancel. */
@@ -59,6 +66,48 @@ const finger = tab => tab.evaluate(() => {
     return { id: 'AQID', rawId: new Uint8Array([1, 2, 3]).buffer, type: 'public-key', response: { authenticatorData: some('a'), clientDataJSON: some('c'), signature: some('s'), userHandle: null } }
   }
 })
+async function names(browser) {
+  const more = { passkeys: [{ id: 'AQID', name: 'Mac', made: Date.now() }, { id: 'BBBB', name: 'iPhone', made: Date.now() }], releaseKey: { name: 'Mac for releases', key: 'AAAA', made: Date.now() }, sessions: [{ isThis: true, browser: 'Firefox on Mac', passkey: 'Mac', made: 1, used: 1 }],
+    log: [{ at: Date.now(), what: 'released', about: '1.2.3, with “Mac for releases”' }, { at: Date.now(), what: 'released', about: '1.2.2' }, { at: Date.now(), what: 'passkeyRenamed', about: '“Old” is now “Mac”' }, { at: Date.now(), what: 'signedIn', about: 'passkey, Firefox on Mac' }] }
+  const { tab, context, errors } = await look(browser, { testers: fresh, more, hub: { state: 'nothing' } }, 'you')
+  must(await tab.locator('.me').innerText() === 'S' && await tab.getByRole('link', { name: 'Your sign-in' }).count() === 1, 'top right is only the letter, and a screen reader hears what it is')
+  const all = await tab.locator('#main').innerText()
+  for (const words of ['You pressed “Release” for 1.2.3\n', '. With “Mac for releases”', 'for 1.2.2\n', '“Old” is now “Mac”', '. Passkey, Firefox on Mac', 'This one. With “Mac”']) must(all.includes(words), 'it says ' + words.trim())
+  await tab.getByRole('button', { name: 'Rename iPhone' }).click()
+  const field = tab.locator('.rename .field')
+  must(await field.evaluate(one => one === document.activeElement && one.selectionEnd === one.value.length && one.value === 'iPhone'), 'the name is ready to be typed over')
+  await tab.evaluate(() => look())
+  must(await field.count() === 1, 'a look meanwhile takes nothing away')
+  await field.fill(' ')
+  must(await tab.getByRole('button', { name: 'Save' }).isDisabled(), 'no name is no name')
+  await field.fill('no')
+  await field.press('Enter')
+  await tab.getByText('That isn’t there any more.').waitFor()
+  must(await field.inputValue() === 'no', 'what went wrong stands there, and nothing typed is lost')
+  await field.fill('<b>Pocket</b>')
+  await field.press('Enter')
+  await tab.getByText('<b>Pocket</b>').first().waitFor()
+  must(await tab.getByRole('button', { name: 'Rename <b>Pocket</b>' }).evaluate(one => one === document.activeElement), 'saved as text, and the keyboard is where it was')
+  await tab.getByRole('button', { name: 'Rename Mac for releases' }).click()
+  await field.press('Escape')
+  must(!await field.count(), 'Escape changes nothing')
+  await tab.getByRole('button', { name: 'Remove Mac', exact: true }).click()
+  must(await tab.locator('dialog h2').innerText() === 'Remove “Mac”?', 'it asks with the name before it removes one')
+  must(!errors.length, 'no errors ' + errors)
+  await context.close()
+
+  const on = (state, number) => ({ state, ...(number && { number }) }), people = { isListOnline: true, testers: [{ email: 'maya@example.com', made: Date.now(), on: { mac: on('done', 'a'.repeat(32)), iphone: on('wanted') } }, { email: 'li@example.com', made: Date.now(), on: { mac: on('wanted'), android: on('leaving') } }] }
+  const team = await look(browser, { testers: fresh, more: { people } }, 'testers')
+  for (const words of ['2 things are left for you.', 'Link ready', 'No test versions yet', 'Add at Apple', 'Remove at Google']) must((await team.tab.locator('#main').innerText()).includes(words), 'testers: ' + words)
+  await team.tab.getByRole('button', { name: 'Add at Apple' }).click()
+  must(await team.tab.getByRole('link', { name: 'Open App Store Connect' }).getAttribute('href') === 'https://appstoreconnect.apple.com/', 'the step leads to the store')
+  people.isListOnline = false
+  await team.tab.reload()
+  await team.tab.getByText('Not known right now').waitFor()
+  must(!await team.tab.getByText('No test versions yet').count(), 'when the website doesn’t answer, it doesn’t say none')
+  must(!/signer/i.test(await team.tab.locator('#main').innerText()) && !team.errors.length, 'no word about a signer, no errors ' + team.errors)
+  await team.context.close()
+}
 const version = { id: 'x1', name: '1.2.4', build: 2 }, more = { releaseKey: { name: 'Mac', key: 'AAAA', made: Date.now() } }
 async function oneClick(browser) {
   const hub = { state: 'ready', version }, it = await look(browser, { testers: fresh, hub, more, platform: 'iPhone' }, 'releases/mac')
@@ -154,6 +203,7 @@ for (const kind of [chromium, webkit]) {
   const browser = await kind.launch({ executablePath: process.env[kind.name().toUpperCase()] })
   try {
     await oneClick(browser)
+    await names(browser)
     // Until the setup ran there is nothing to press, and never another window.
     const off = await look(browser, { testers: fresh }, 'releases/mac')
     must(await off.tab.getByText('Releasing from here doesn’t work yet.').isVisible() && !await off.tab.locator('.act button').count(), 'without its settings the Mac has no button')

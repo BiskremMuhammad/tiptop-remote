@@ -106,8 +106,16 @@ pub struct Do {
 
 #[derive(Deserialize)]
 pub struct New {
-    name: String,
+    pub name: String,
     pub passkey: RegisterPublicKeyCredential,
+}
+
+/// Without an id it is the release passkey: nobody has more than one.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rename {
+    id: Option<String>,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -166,7 +174,7 @@ pub async fn sign_in(
             .map_err(|_| Fail::NO)?;
         remember(db, passkey, &result)?;
         let user = store::user(db, user.as_bytes())?.ok_or(Fail::NO)?;
-        begin(db, &user, "passkey", &headers, json!({}))
+        begin(db, &user, How::Passkey(id.to_vec()), &headers, json!({}))
     })
 }
 
@@ -198,14 +206,13 @@ pub async fn second(
                 let Some(Asked::Second(state)) = app.asked.take(&cookie) else {
                     return Err(Fail::NO);
                 };
-                check_passkey(&app, db, &user, &answer, &state)?;
-                "passkey"
+                How::Passkey(check_passkey(&app, db, &user, &answer, &state)?)
             }
             // A page that only looks like ours could pass a code on. A passkey it can't.
             Proof::Code(_) if user.is_super() => return Err(Fail::NO),
             Proof::Code(code) => {
                 app.guess(&user, check_code(db, &user, &code))?;
-                "code"
+                How::Code
             }
             // Not in yet: whoever needs one has lost the rest, and sets up a new second step first.
             Proof::Recovery(code) => {
@@ -222,11 +229,18 @@ pub async fn second(
     })
 }
 
+/// The second step that somebody took.
+enum How {
+    /// Its id.
+    Passkey(Vec<u8>),
+    Code,
+}
+
 /// Both steps are done. A new cookie each time, and the one before ends.
 fn begin(
     db: &Transaction,
     user: &User,
-    how: &str,
+    how: How,
     headers: &HeaderMap,
     answer: Value,
 ) -> Result<Response> {
@@ -239,6 +253,18 @@ fn begin(
         "INSERT INTO sessions (hash, user, made, used, browser) VALUES (?1, ?2, ?3, ?3, ?4)",
         params![hash(&cookie), user.id, now(), browser],
     )?;
+    let how = match how {
+        How::Passkey(id) => {
+            db.execute(
+                "INSERT INTO session_passkeys (session, passkey) VALUES (?1, ?2)",
+                params![hash(&cookie), id],
+            )?;
+            let find = "SELECT name FROM passkeys WHERE id = ?1";
+            let name: String = db.query_row(find, [id], |row| row.get(0))?;
+            format!("“{name}”")
+        }
+        How::Code => "code".into(),
+    };
     store::note(db, user, "signedIn", &format!("{how}, {browser}"))?;
     let cookies = [
         Cookie::Session.set(&cookie, store::LONGEST as u64 / 1000),
@@ -367,15 +393,61 @@ pub async fn add_passkey(
         let who = who(&app, db, &headers)?;
         let Some(Asked::NewPasskey(state)) = app.asked.take(&who.cookie) else { return Err(Fail::NO) };
         let passkey = app.passkeys.finish_passkey_registration(&new.passkey, &state).map_err(|_| Fail::NO)?;
-        let name: String = new.name.chars().filter(|sign| !sign.is_control()).take(40).collect();
-        let name = if name.trim().is_empty() { browser(&headers) } else { name.trim().into() };
+        let name = label(&new.name).unwrap_or_else(|| browser(&headers));
         let body = serde_json::to_string(&passkey).map_err(|_| Fail::BROKEN)?;
         let add = "INSERT OR IGNORE INTO passkeys (id, user, name, body, made) VALUES (?1, ?2, ?3, ?4, ?5)";
         if db.execute(add, params![passkey.cred_id(), who.user.id, name, body, now()])? == 0 {
             return Err(Fail::NO);
         }
         store::note(db, &who.user, "passkeyAdded", &name)?;
-        settled(&app, db, who, "passkey", &headers)
+        let id = passkey.cred_id().to_vec();
+        settled(&app, db, who, How::Passkey(id), &headers)
+    })
+}
+
+/// What a person may call a passkey. None when nothing is left of it.
+pub fn label(typed: &str) -> Option<String> {
+    // The second group shows nothing, or turns around what stands next to it.
+    let is_seen = |sign: &char| {
+        !sign.is_control()
+            && !matches!(sign, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    let name: String = typed.trim().chars().filter(is_seen).take(40).collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.into())
+}
+
+/// Only the label: what a passkey may do stands nowhere near it. So it needs no fresh proof, and the log keeps both names.
+pub async fn rename(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(Rename { id, name }): Json<Rename>,
+) -> Result<Json<Value>> {
+    let name = label(&name).ok_or(Fail::NO_NAME)?;
+    app.store.with(|db| {
+        let (user, _) = session(db, &headers)?;
+        let (table, id, what) = match id {
+            Some(id) => {
+                let id = BASE64_URL_SAFE_NO_PAD.decode(id);
+                let id = id.map_err(|_| Fail::NOT_HERE)?;
+                ("passkeys", Some(id), "passkeyRenamed")
+            }
+            None => ("release_keys", None, "releaseKeyRenamed"),
+        };
+        let which = "user = ?1 AND (?2 IS NULL OR id = ?2)";
+        let find = format!("SELECT name FROM {table} WHERE {which}");
+        let before: Option<String> = db
+            .query_row(&find, params![user.id, id], |row| row.get(0))
+            .optional()?;
+        let before = before.ok_or(Fail::NOT_HERE)?;
+        if before != name {
+            db.execute(
+                &format!("UPDATE {table} SET name = ?3 WHERE {which}"),
+                params![user.id, id, name],
+            )?;
+            store::note(db, &user, what, &format!("“{before}” is now “{name}”"))?;
+        }
+        Ok(Json(json!({ "name": name })))
     })
 }
 
@@ -401,7 +473,7 @@ pub async fn add_code(
             params![who.user.id, secret, step],
         )?;
         store::note(db, &who.user, "codeAdded", "")?;
-        settled(&app, db, who, "code", &headers)
+        settled(&app, db, who, How::Code, &headers)
     })
 }
 
@@ -435,7 +507,7 @@ fn settled(
     app: &App,
     db: &Transaction,
     who: Who,
-    how: &str,
+    how: How,
     headers: &HeaderMap,
 ) -> Result<Response> {
     if who.is_in {
@@ -594,7 +666,7 @@ fn prove(
     match proof {
         Proof::Passkey(answer) => match app.asked.take(cookie) {
             Some(Asked::Proof(asked, state)) if asked == *what => {
-                check_passkey(app, db, user, &answer, &state)
+                check_passkey(app, db, user, &answer, &state).map(drop)
             }
             _ => Err(Fail::NO),
         },
@@ -641,13 +713,14 @@ fn passkeys(db: &Transaction, user: &Id) -> Result<Vec<Passkey>> {
         .collect()
 }
 
+/// Gives back which one it was.
 fn check_passkey(
     app: &App,
     db: &Transaction,
     user: &User,
     answer: &PublicKeyCredential,
     state: &PasskeyAuthentication,
-) -> Result<()> {
+) -> Result<Vec<u8>> {
     let result = app
         .passkeys
         .finish_passkey_authentication(answer, state)
@@ -657,7 +730,8 @@ fn check_passkey(
         .into_iter()
         .find(|one| one.cred_id() == result.cred_id())
         .ok_or(Fail::NO)?;
-    remember(db, passkey, &result)
+    remember(db, passkey, &result)?;
+    Ok(result.cred_id().to_vec())
 }
 
 fn remember(db: &Transaction, mut passkey: Passkey, result: &AuthenticationResult) -> Result<()> {

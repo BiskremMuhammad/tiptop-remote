@@ -1,11 +1,9 @@
 'use strict'
 /* The page "Testers". It uses the parts of admin.js, which comes after it. */
 
-/** The first Mac build that knows the link from an invitation. */
-const KNOWS_LINK = 1756
 const STORES = {
-  iphone: { name: 'App Store Connect', whose: 'Apple', at: 'https://appstoreconnect.apple.com/', add: 'By hand: add them at App Store Connect, to the team and then to TestFlight’s internal group. Apple writes to them.', leave: 'By hand: take them out of the team at App Store Connect.' },
-  android: { name: 'Google Play', whose: 'Google', at: 'https://play.google.com/console/', add: 'By hand: add the address to the internal test at Google Play. Then send them the link from there.', leave: 'By hand: take the address out of the internal test at Google Play.' },
+  iphone: { whose: 'Apple', name: 'App Store Connect', at: 'https://appstoreconnect.apple.com/', add: 'Add them to your team there, then to TestFlight.', then: 'Apple sends them an email.' },
+  android: { whose: 'Google', name: 'Google Play', at: 'https://play.google.com/console/', add: 'Add the address to the internal test.', then: 'Then send them the link from there.' },
 }
 const TESTED = ['mac', 'iphone', 'android']
 const isGone = one => Object.values(one.on).every(({ state }) => state === 'leaving')
@@ -15,21 +13,24 @@ function drawTesters() {
   const add = el('button', { type: 'button', class: 'main' }, 'Add tester')
   add.onclick = askTester
   const cell = (one, id) => {
-    const state = one.on[id]?.state
-    const says = !state ? el('span', { class: 'soft', role: 'img', 'aria-label': 'No' }, '–') : id === 'mac' && state !== 'done' ? el('span', { class: 'dot away' }, 'Waits', el('span', { class: 'wide' }, 'for the signer'))
-      : state === 'done' ? (id === 'mac' ? dot('Invited', 'away') : dot('Added')) : dot(state === 'wanted' ? 'To do' : 'Take off', 'bad')
-    return el('td', { 'data-of': id === 'iphone' ? 'iPhone' : PLATFORMS[id].name }, says)
+    const { state, number } = one.on[id] || {}, store = STORES[id], has = words => el('span', { class: 'has' }, words)
+    const inside = store ? [state === 'done' ? has('Added') : button(`${state === 'wanted' ? 'Add' : 'Remove'} at ${store.whose}`, () => byHand(one, id))]
+      : state === 'done' ? [has('Link ready'), copying(linkOf(number), 'link')] : [el('span', {}, !own.isListOnline ? 'Not known right now' : state === 'wanted' ? 'No test versions yet' : 'Not removed yet')]
+    return el('td', { class: state ? '' : 'no', 'data-of': id === 'iphone' ? 'iPhone' : PLATFORMS[id].name }, state ? el('div', { class: 'cell' }, ...inside) : el('span', { class: 'soft', role: 'img', 'aria-label': 'Not a tester here' }, '–'))
   }
-  const all = own.testers
-  return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Testers'), el('p', {}, 'They get each new version first.')), add),
+  const all = own.testers, left = all.reduce((sum, one) => sum + Object.keys(STORES).filter(id => one.on[id] && one.on[id].state !== 'done').length, 0)
+  const note = 'They get each new version first.' + (left ? ` ${left === 1 ? 'One thing is' : left + ' things are'} left for you.` : '')
+  return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Testers'), el('p', {}, note)), add),
     el('div', { class: 'group' }, all.length ? el('table', { class: 'testers' }, el('thead', {}, el('tr', {}, el('th', {}, all.length === 1 ? '1 person' : all.length + ' people'), ...TESTED.map(id => el('th', { scope: 'col' }, picture(id), PLATFORMS[id].name)))),
       el('tbody', {}, ...all.map(one => {
-        const who = el('button', { type: 'button', class: 'who' }, face(one.email), el('span', {}, el('b', {}, one.email), el('small', {}, isGone(one) ? 'Removed, not off everywhere yet' : 'Since ' + when(one.made))))
-        who.onclick = () => testerCard(one)
-        return el('tr', {}, el('td', {}, who), ...TESTED.map(id => cell(one, id)))
+        const person = el('button', { type: 'button', class: 'who' }, face(one.email), el('span', {}, el('b', {}, one.email), el('small', {}, isGone(one) ? 'Removed, something is left' : 'Since ' + when(one.made))))
+        person.onclick = () => testerCard(one)
+        return el('tr', {}, el('td', {}, person), ...TESTED.map(id => cell(one, id)))
       }))) : row(el('span', { class: 'soft' }, 'Nobody yet'))),
-    el('p', { class: 'soft small under' }, 'Whoever was added at Apple or Google without this page isn’t in the list. Windows has no test version yet.')]
+    el('p', { class: 'soft small under' }, 'Windows has no test version yet. People you added at Apple or Google yourself aren’t shown.')]
 }
+/** Only whoever has it gets test versions, so it goes to one person. */
+const linkOf = number => 'https://tiptop.biskremer.com/test#' + number
 const picture = id => el('img', { src: `/img/${id}.webp`, alt: '', width: SIZES[id][0], height: SIZES[id][1] })
 
 /** Gives back the choice, and a way to ask what is pressed. */
@@ -67,26 +68,28 @@ function askTester() {
   asking(el('h2', {}, 'Add a tester'), el('label', {}, 'Email', field), choice, el('div', { class: 'end' }, said(), send, closer('Cancel')))
 }
 
-async function testerCard(one) {
-  // Whether the link works depends on the version that is on the website.
-  if (!board?.at) await look()
+/** What only a person can do at a store, step by step. */
+function byHand(one, id) {
+  const store = STORES[id], isNew = one.on[id].state === 'wanted'
+  const step = (at, words, more) => el('li', {}, el('span', { 'aria-hidden': 'true' }, at), el('div', {}, words), more)
+  const big = picture(id)
+  big.className = 'big'
+  asking(big, el('h2', {}, `${isNew ? 'Add' : 'Remove'} them at ${store.whose}`), el('p', {}, 'We can’t do this for you. ' + (isNew ? store.then : 'Until then they get new versions.')),
+    el('ol', { class: 'steps' }, step(1, one.email, copying(one.email, 'link', 'Copy')), step(2, isNew ? store.add : 'Take the address out there.', el('a', { class: 'link', href: store.at, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open ' + store.name }, 'Open'))),
+    el('div', { class: 'end' }, said(), doing(isNew ? 'I’ve added them' : 'I’ve removed them', act({ what: 'testerDone', email: one.email, on: id }, done)), closer('Later')))
+}
+function testerCard(one) {
   const step = (id, { state, number }) => {
     const store = STORES[id]
-    const open = store && el('a', { class: 'link', href: store.at, target: '_blank', rel: 'noopener noreferrer' }, 'Open ' + store.name)
-    const done = act({ what: 'testerDone', email: one.email, on: id }, thenTester(one.email))
-    // A wrong press would take them off our list while the store still has them.
-    const isDone = store && (state === 'leaving' ? button('It’s done', () => asking(el('h2', {}, `Off at ${store.whose}?`), el('p', {}, one.email), el('div', { class: 'end' }, said(), doing('Yes, they’re off', done), closer('Cancel')))) : doing('It’s done', done, 'link'))
-    const [note, ...more] = store ? state === 'done' ? ['Added by hand. New versions come by themselves.'] : [state === 'wanted' ? store.add : store.leave, open, isDone]
-      : state === 'leaving' ? ['Waits for the signer. It takes them off the website’s list. Then they get no more test versions.']
-        : state === 'wanted' ? ['Waits for the signer. It puts them on the website’s list. Then their link is here.']
-          : !board?.everybody ? ['We can’t see which version is on the website, so there is no link right now.']
-            : board.everybody.build < KNOWS_LINK ? [`Waits for a release. ${board.everybody.name}, the version on the website, doesn’t know the link yet.`]
-              : ['Send them their own link. New versions come by themselves.', copying(`https://tiptop.biskremer.com/test#${number}`, 'link')]
-    return el('div', { class: 'row todo' }, el('div', {}, el('b', {}, PLATFORMS[id].name), el('small', {}, note)), ...more)
+    if (store) return state === 'done' ? row(PLATFORMS[id].name, `Added at ${store.whose}.`)
+      : row(PLATFORMS[id].name, state === 'wanted' ? `Doesn’t have it yet. Add them at ${store.whose}.` : `Still gets new versions. Remove them at ${store.whose}.`, button(state === 'wanted' ? 'Add' : 'Remove', () => byHand(one, id)))
+    // The owner's Mac carries the list to our website every five minutes.
+    return state === 'done' ? row('Mac', 'Send them their link. We can’t see whether they used it.', copying(linkOf(number), 'link'))
+      : row('Mac', !own.isListOnline ? 'Our website doesn’t answer, so we don’t know right now.' : state === 'wanted' ? 'Their link comes in about ten minutes, while your Mac is on.' : 'They’re off in about ten minutes, while your Mac is on. Until then they get test versions.')
   }
   const on = TESTED.filter(id => one.on[id]), isGoing = isGone(one)
   asking(face(one.email), el('h2', {}, one.email), isGoing && el('p', {}, 'Removed. This is left:'), el('div', { class: 'group' }, ...on.map(id => step(id, one.on[id]))),
-    el('div', { class: 'end' }, said(), closer('Close', 'main'), button(isGoing ? 'Add again' : 'Change platforms', () => changeTester(one)),
+    el('div', { class: 'end' }, said(), closer('Done', 'main'), button(isGoing ? 'Add again' : 'Change devices', () => changeTester(one)),
       !isGoing && button('Remove tester', () => asking(el('h2', {}, `Remove ${one.email}?`), el('p', {}, 'Then they get no more test versions.'), el('div', { class: 'end' }, said(),
         doing('Remove', act({ what: 'setTester', email: one.email, on: [] }, thenTester(one.email))), closer('Cancel'))))))
 }

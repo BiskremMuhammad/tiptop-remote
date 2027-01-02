@@ -61,6 +61,15 @@ async fn the_release_passkey_is_apart_from_the_one_for_signing_in() {
     let signature: Signature = release.sign_bytes(b"x");
     public.verify(b"x", &signature).unwrap();
 
+    // Its name is only a label: the key stays, and what it may do.
+    let rename = json!({ "name": "For releasing" });
+    assert_eq!(sam.post("/api/passkey/name", rename).await.0, 200);
+    let me = sam.me().await;
+    assert_eq!(me["releaseKey"]["name"], "For releasing");
+    assert_eq!(BASE64_STANDARD.encode(&der), me["releaseKey"]["key"]);
+    assert_eq!(me["passkeys"][0]["name"], "Mac");
+    assert_eq!(me["log"][0]["what"], "releaseKeyRenamed");
+
     // It is for somebody else than the one for signing in: else Apple would replace that one.
     assert_ne!(release.user(), key.user());
     // It signs nobody in, whatever name it says, and proves nothing.
@@ -420,7 +429,7 @@ async fn one_press_hands_the_locked_yes_to_the_job() {
     assert_eq!(again["error"], "another", "it goes out already");
     assert_eq!(
         site.ask::<String>("SELECT about FROM log WHERE what = 'released'"),
-        "1.2.3"
+        "1.2.3, with “A browser on a device”"
     );
 }
 
@@ -661,7 +670,7 @@ async fn windows_has_its_own_files_and_its_own_line() {
     );
     assert_eq!(
         site.ask::<String>("SELECT about FROM log WHERE what = 'released'"),
-        "1.2.3 for Windows"
+        "1.2.3 for Windows, with “A browser on a device”"
     );
 
     // Without its list nobody can release for it.
