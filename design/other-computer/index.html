@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Another computer</title>
+<style>
+:root{--base:#efeae4;--glow:#f8f5f1;--text:#241d19;--button:#2a211c;--on:#fbf7f2}
+[data-theme=dark]{--base:#171210;--glow:#241c18;--text:#f5eee7;--button:#f3e9df;--on:#231a15}
+body{margin:0;height:100vh;overflow:hidden;color:var(--text);background:radial-gradient(ellipse 640px 440px at 50% 38%,var(--glow),transparent) var(--base);font:15px/1.4 system-ui,sans-serif}
+canvas{position:absolute;inset:0;width:100%;height:100%}nav{position:absolute;inset:auto 0 32px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button{font:inherit;min-height:44px;padding:0 20px;border:0;border-radius:22px;background:var(--button);color:var(--on)}
+</style>
+<canvas id="c" aria-hidden="true"></canvas>
+<nav><button data-do="rest">It floats</button><button data-do="type">A digit more</button><button data-do="wait">It waits</button><button data-do="enter">They allow it</button><button data-do="picture">Their picture is there</button><button data-do="theme">Light or dark</button></nav>
+<script src="place.js"></script><script src="globe.js"></script>
+<script>
+// Try it: everything that globe.js can do. Nothing connects.
+const c = document.getElementById('c'), g = c.getContext('2d'), globe = new Globe.Motion(matchMedia('(prefers-reduced-motion: reduce)').matches), root = document.documentElement
+let digits = 0, last = 0
+const DO = { rest() { globe.back(); digits = 0 }, type() { globe.pace = Globe.PACE.typing(digits = Math.min(9, digits + 1)) }, wait() { globe.pace = Globe.PACE.waiting }, enter() { globe.enter() }, picture() { globe.picture() }, theme() { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark' } }
+document.querySelector('nav').onclick = event => DO[event.target.dataset.do]?.()
+function frame(now) {
+  const d = devicePixelRatio, w = innerWidth, h = innerHeight, size = Math.min(590, w * .9, (h - 150) / .8); if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d) }
+  const at = globe.step((now - last) / 1000), [x, y, s] = Globe.dive((w - size) / 2, 24, size, w, h, at.dive); last = now
+  g.clearRect(0, 0, c.width, c.height); Globe.draw(g, x * d, y * d, s * d, { ...at, dark: root.dataset.theme === 'dark' }); requestAnimationFrame(frame)
+}
+DO.theme(); Globe.ready.then(() => { c.width = innerWidth; c.height = innerHeight; Globe.warm(g); requestAnimationFrame(frame) })
+</script></html>

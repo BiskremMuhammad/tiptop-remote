@@ -78,7 +78,9 @@ With reduced motion, all of it is one crossfade of 0.2 s.
 
 **Link button.** `accent`, `small`, no ground, 8 above and below its words, so that two long ones never read as one. At most two under a main button: the other way, then the way out.
 
-**Quiet button.** `soft`, `small`. Only in the top row: Change look, Help, Settings, Done, Leave. Help is the system's question mark in a circle, and screen readers and the mouse say "Help".
+**Quiet button.** `soft`, `small`. Only in the top row, one word for the one way on or back: Done, Cancel, Not now, Leave.
+
+**Top icon.** `soft`, one of the system's icons, 44 x 44 to press, no gap between two of them. Only in the top row of the home page: List, Help, Settings. Help is a question mark in a circle, Settings a gear. The mouse and screen readers say the name. Words and icons never stand side by side there.
 
 On phones and tablets a page scrolls below its top bar, never under it, and fades out there.
 
@@ -97,6 +99,34 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 **Help.** The app's icon, 72, its name in `heading`, "Your desktops at your fingertips" in `small`, `soft`. Then a group with the version, and one with Contact support, Privacy, Licences (where there are any) and Developer, "biskremer", always lowercase. Nothing is added to the links: no version, no device, no account. Not on the first pages, never in an open session.
 
 **Group.** Rows on `panel`, corner 20, 16 inside at each side, a `line` between them and around them. Its name above in `small`, medium, `soft`.
+
+**"…" of a device.** Everything that belongs to one of your own devices, also Change look and renaming. In the middle of the row it stands after the name, and the name stays centred. In the list it stands at the end of the line. The same menu in both, in the same order. Screen readers say "Change" and the name of the device.
+
+**Another computer.** The last place in the row, after your own devices, with a wider gap before it. Same light and shadow. Its name is "Another computer", below it "With the number it shows", the main button "Connect". On computers that somebody may connect to, the link button "Let someone connect" stands below. It has no "…". On phones its dot stands 10 further away and is a ring until it is in the middle. In the list it is the last line, 32 further down. Its picture is the globe.
+
+**Globe.** The picture of another computer, and only of that: a dark PC, and a glass globe that floats above the right end of its keyboard. The land is small copper points, the far side shines through, and the screen reflects it. Your own computer never has one, also not while you let someone connect. Everything is in `design/other-computer`: the pictures, the land and all numbers in `place.json`, and `globe.js`, the original that every app follows. Open `index.html` to try it.
+
+- **Size.** The picture is 5 : 4. In the middle of the home page 570 wide, on phones 350; on the other pages 400, on phones 330, and 200 above a keyboard. Large text makes it smaller. From one page to the next it glides to its new place with `glide`.
+- **Only the one in the middle moves.** Beside the middle, in the list and on the first page it is the still picture, `still.webp`. It stops while the window is hidden or covered, and while the app is in the background.
+- **Movement.** It rises and sinks once in 6.4 s and turns to the east: 8 degrees a second at rest; while the number is typed 26, and 16 more for each digit; 190 while we wait for them. It changes speed softly, never at once. What it does is also said in words: it is decoration, and screen readers pass over it.
+- **Light.** One point of light, and a warm light on the keys below. **The point never stands for a place**, and nothing may say or hint so: we don't know where the other computer is. It is always at the same spot of the globe, for everybody. The only thing it says: when they let you in, it stops in front.
+- **Ready first.** All pictures are unpacked, and drawn once unseen, before the globe appears. Otherwise the way in stops for 0.2 s. Until then the still picture stands there.
+- **From right to left** it stays as it is.
+
+**The way in.** Starts when they allow it. The page says "Another computer", "Opening…", with "Cancel", until the last step.
+
+| From | To | What |
+|---|---|---|
+| | 0 | It slows down until the light is in front, 1.1 to 2 s |
+| 0 | 1.3 s | It moves before the screen and goes in. Its light leaves the keys |
+| 0.8 | 1.65 s | Where it went in, the screen lights up and spreads |
+| 1.35 | 2.25 s | The PC turns to face you |
+| 1.8 | 2.6 s | `dive`: into the screen, the words fade. Then their picture |
+
+- **Nobody waits for it.** As soon as the first picture of their screen is there, what is left before the dive goes 3 times as fast: about 2 s in all. Nothing is skipped.
+- **Their picture isn't there yet:** the PC stays and faces you, and the spinner stands before "Opening…". The dive comes only with the picture.
+- **Cancelled, refused or lost on the way:** it stops at once, and the next page shows the globe at rest.
+- **Reduced motion:** the globe stands still, the light in front. The way in is one crossfade of 0.2 s, to the PC that faces you and then to their picture.
 
 **Row of the home list.** No ground and no lines. The device, its name, its state, "…". Pressed or under the mouse: `fill`, corner 20.
 
@@ -168,7 +198,7 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 | Settings | pages side by side | one long page | one long page | pages side by side |
 | Menu | the system's | the system's | the system's | ours, corner 14 |
 
-The top row is the same everywhere, from start to end: Change look, list or carousel, light or dark, Help, Settings. On Windows it ends before the window's buttons. Without room for all of them, light or dark leaves the row first; Settings has it too.
+The top row of the home page is the same everywhere, from start to end: List, Help, Settings. In the list, the first one leads back to the row of devices. On Windows it ends before the window's buttons. Light or dark is in Settings only, Change look is in the "…" of a device.
 
 ## What it is called in the code
 
@@ -180,6 +210,7 @@ The top row is the same everywhere, from start to end: Change look, list or caro
 | Buttons | `MainButton`, `LinkButton`, `QuietButton` | the same | `Ui.Primary`, `Ui.Link`, `Ui.Quiet` |
 | Controls, tile, round button, tips | `Controls`, `Tile`, `RoundSign`, `Tips` | the same | `SessionControls`, tips in `SessionTips` |
 | Displays, next display, shortcuts | `Displays`, `NextDisplay`, `Shortcuts` | the same | in `SessionControls` |
+| The globe | `Globe` | the same | the same |
 | Card, group, row, choice | `Card`, `Panel`, `Row`, `Choice` | `Card`, `Panel`, `SettingRow`, `Choice` | `Ui.Card`, `Ui.Panel`, `Ui.Row`, `Ui.Choice` |
 
 Corners are called `inner` 10, `field` 14, `group` 20, `card` 26. Space is `s4` to `s48`. A bare number for a text size, corner or shadow in a screen is a mistake. The measures of the stage, the list and the pictures of the devices belong to those views.
