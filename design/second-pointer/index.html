@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>The second pointer</title>
+<style>
+:root{--base:#efeae4;--glow:#f8f5f1;--text:#241d19;--button:#2a211c;--on:#fbf7f2}
+[data-theme=dark]{--base:#171210;--glow:#241c18;--text:#f5eee7;--button:#f3e9df;--on:#231a15}
+body{margin:0;height:100vh;overflow:hidden;color:var(--text);background:radial-gradient(ellipse 640px 440px at 50% 38%,var(--glow),transparent) var(--base);font:15px/1.4 system-ui,sans-serif}
+canvas{position:absolute;inset:0;width:100%;height:100%}nav{position:absolute;inset:auto 0 32px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button,select{font:inherit;min-height:44px;padding:0 20px;border:0;border-radius:22px;background:var(--button);color:var(--on)}
+</style>
+<canvas id="c" aria-hidden="true"></canvas>
+<nav><select id="style" aria-label="Computer"></select><button data-do="wait">It waits</button><button data-do="ask">The question</button><button data-do="in">They are in</button><button data-do="left">It leaves</button><button data-do="theme">Light or dark</button></nav>
+<script src="place.js"></script><script src="pointer.js"></script>
+<script>
+// Try it: everything that pointer.js can do, in front of every computer. Nothing connects.
+const c = document.getElementById('c'), g = c.getContext('2d'), pointer = new Pointer.Motion(matchMedia('(prefers-reduced-motion: reduce)').matches), root = document.documentElement, pick = document.getElementById('style'), FINISH = ['graphite', 'bronze', 'ceramic', 'sand', 'olive']
+let computer, last = 0
+pick.innerHTML = Object.keys(POINTER.styles).map(one => `<option>${one}</option>`).join(''); pick.value = 'laptop-pro'
+const load = async () => { const one = new Image(); one.src = `../../apps/mac/Resources/Devices/${pick.value}-${FINISH[pick.selectedIndex % 5]}-00.webp`; await one.decode(); computer = one; computer.style_ = pick.value }; pick.onchange = load
+document.querySelector('nav').onclick = ({ target: { dataset } }) => { if (dataset.do === 'theme') root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; else if (dataset.do) pointer.to(dataset.do) }
+function frame(now) {
+  const d = devicePixelRatio, w = innerWidth, h = innerHeight, size = Math.min(590, w * .7, (h - 150) / .8), x = (w - size) / 2; if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d) }
+  const at = pointer.step((now - last) / 1000); last = now; g.clearRect(0, 0, c.width, c.height)
+  g.drawImage(computer, x * d, 24 * d, size * d, size * .8 * d); Pointer.draw(g, x * d, 24 * d, size * d, computer.style_, { ...at, dark: root.dataset.theme === 'dark' }); requestAnimationFrame(frame)
+}
+root.dataset.theme = 'light'; Promise.all([Pointer.ready, load()]).then(() => { pointer.to('wait'); requestAnimationFrame(frame) })
+</script></html>

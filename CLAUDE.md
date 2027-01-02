@@ -47,6 +47,7 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 | `server` | Rust: the account server and the relay. It is not trusted: it can't add a device or read what passes. |
 | `design/devices` | `render.py` (Blender) makes the 75 device styles, `pack.py` turns them into `apps/mac/Resources/Devices`, `bars.py` draws the docks and taskbars on their screens. |
 | `design/other-computer` | The globe in front of a PC, for "Another computer": `render.py` and `pack.py` make the pictures, `still.mjs` the one that stands still, `globe.js` shows how it moves. All apps use these files. |
+| `design/second-pointer` | The pointer that comes to your own computer, for "Let someone connect": `render.py` and `pack.py` make the pictures, `pointer.js` shows how it moves, `index.html` tries it in front of every computer. All apps use these files. |
 | `design/icon` | The app icon. `icon-small.svg` is for 64 px and below. |
 | `apps/apple` | Swift the Mac and iPhone apps share: looks, theme, account screens, settings rows, finding and opening devices, the open session. |
 | `apps/mac` | One app that opens other devices and can be opened. |

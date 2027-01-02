@@ -74,7 +74,7 @@ With reduced motion, all of it is one crossfade of 0.2 s.
 
 ## Parts
 
-**Main button.** Capsule, `button`, height 44 (phones and tablets 50), at least 132 wide, 32 inside at each side. One on a screen. Off: 35 %. While it works, it stays in place and can't be pressed again.
+**Main button.** Capsule, `button`, height 44 (phones and tablets 50), at least 132 wide, 32 inside at each side. One on a screen; the only exception is the home page with Another computer. Off: 35 %. While it works, it stays in place and can't be pressed again.
 
 **Link button.** `accent`, `small`, no ground, 8 above and below its words, so that two long ones never read as one. At most two under a main button: the other way, then the way out.
 
@@ -102,7 +102,21 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **"…" of a device.** Everything that belongs to one of your own devices, also Change look and renaming. In the middle of the row it stands after the name, and the name stays centred. In the list it stands at the end of the line. The same menu in both, in the same order. Screen readers say "Change" and the name of the device.
 
-**Another computer.** The last place in the row, after your own devices, with a wider gap before it. Same light and shadow. Its name is "Another computer", below it "With the number it shows", the main button "Connect". On computers that somebody may connect to, the link button "Let someone connect" stands below. It has no "…". On phones its dot stands 10 further away and is a ring until it is in the middle. In the list it is the last line, 32 further down. Its picture is the globe.
+**Another computer.** The last place in the row, after your own devices, with a wider gap before it. Same light and shadow. Its name is "Another computer". It has no "…". On phones and tablets "With the number it shows" stands below the name, then the main button "Connect". On computers there is no note, but the two buttons below. On phones its dot stands 10 further away and is a ring until it is in the middle. In the list it is the last line, 32 further down. Its picture is the globe.
+
+**Two ways.** On computers that somebody may connect to, "Connect" and "Let someone connect" are two main buttons of the same weight. **Only here**, nowhere else in the app.
+
+- **Side by side**, "Connect" first, 12 between them, 24 inside at each side, both as wide as the wider one. When they don't fit side by side with 24 left at both edges of the window, because it is narrow, the text is large or the language long, they stand one above the other, still equally wide, 12 between them. Words are never made smaller or cut.
+- **The sign** before the words says which way it goes: a screen with an arrow out of it for "Connect", into it for "Let someone connect". 20 in the button, 10 before the words, line 1.7, in the colour of the words. It is our own drawing and the same everywhere. It grows with the text. Phones have "Connect" with the same sign.
+- **On the next page** the same sign, 19, stands with the same words in the middle of the top row, `small`, `soft`, not to be pressed: while typing the number and waiting for them, and on "Allow these first" and "Your number". If there is no room beside "Cancel", the words go and the sign stays; a screen reader still says them.
+- **From right to left** the order of the buttons changes, the sign stands at the right of its words, and the whole sign turns round, arrow and screen.
+
+```svg
+<!-- 24 x 24, no fill, round ends and corners. The screen, in both -->
+<path d="M14 4.5H4.5a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2H14M6 20h7M9.5 16v4"/>
+<!-- Connect -->             <path d="M9 10.25h13M18.2 6.5l3.8 3.75-3.8 3.75"/>
+<!-- Let someone connect --> <path d="M22 10.25H8.5M12.3 6.5l-3.8 3.75 3.8 3.75"/>
+```
 
 **Globe.** The picture of another computer, and only of that: a dark PC, and a glass globe that floats above the right end of its keyboard. The land is small copper points, the far side shines through, and the screen reflects it. Your own computer never has one, also not while you let someone connect. Everything is in `design/other-computer`: the pictures, the land and all numbers in `place.json`, and `globe.js`, the original that every app follows. Open `index.html` to try it.
 
@@ -127,6 +141,26 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 - **Their picture isn't there yet:** the PC stays and faces you, and the spinner stands before "Opening…". The dive comes only with the picture.
 - **Cancelled, refused or lost on the way:** it stops at once, and the next page shows the globe at rest.
 - **Reduced motion:** the globe stands still, the light in front. The way in is one crossfade of 0.2 s, to the PC that faces you and then to their picture.
+
+**Second pointer.** The picture of "Let someone connect": your own computer, as you chose it, with your own small pointer on its screen, and a second one that comes from outside. The globe is only ever the other computer, the second pointer only ever somebody else on yours; never both. Everything is in `design/second-pointer`: the pictures, the screen of each of the 36 computers in `place.json`, and `pointer.js`, the original that every app follows. Open `index.html` to try it in front of each of them.
+
+- **Its shape is ours**, dark with a copper rim, a notch and no tail. Never the pointer of the Mac or of Windows, so that nobody takes it for the real one.
+- **Size.** The computer is 270 wide, 200 on the card with the question. The pointer is 0.24 of that, less on small screens. Large text makes the picture smaller; under 90 it goes, the words never do.
+
+| When | Where | How |
+|---|---|---|
+| "Your number" | Floats outside, at the right. Rises and sinks once in 6.4 s | Comes with `glide` |
+| "Let them in?" | Touches the edge of the screen, a little light | `glide` |
+| Allowed | On the screen, it lights up, and the light falls on the screen only | 0.6 s, the curve of `glide` |
+| Ended, lost, 30 minutes, locked | Its light goes out and it leaves | `glide` |
+| Not allowed, three tries, run out | Backs away and fades | `glide` |
+| Wrong digits or no answer, the number still works | Back outside, it goes on waiting | `glide` |
+| No number could be made, "Allow these first" | It never came: only your computer | |
+
+- **Nobody waits for it.** The question can be answered at once. When it is allowed, **the bar with "Disconnect" is there from the first moment, above everything**, and the session begins in the same moment. Of the card only the picture stays, where it was, for 1.4 s, then it fades in 0.35 s. Presses go through it to what lies below.
+- **It says nothing that isn't also in words**, and nothing about who or where they are. Screen readers pass over it.
+- **Reduced motion:** it stands still, and each change is one crossfade of 0.2 s.
+- **Ready first**, and it stops while it is hidden, as the globe. From right to left it stays as it is, like every device.
 
 **Row of the home list.** No ground and no lines. The device, its name, its state, "…". Pressed or under the mouse: `fill`, corner 20.
 
@@ -182,6 +216,31 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 - The question names the computer: "Touch ID to open Studio Mac", "PIN to open Studio Mac".
 - Apostrophes and quotes are curly: ’ “ ”.
 
+### Connecting without a login
+
+The same words in every app. Nothing here ever says "help" or "support". "this Mac" is "this PC" on Windows. The name they gave stands between “ and ”.
+
+| Where | Words |
+|---|---|
+| First page | "Connect to another computer", "With the number it shows". "Let someone connect", "To this Mac, once". "Or sign in for your own devices" |
+| Home | "Another computer", "Connect", "Let someone connect"; on phones and tablets "With the number it shows" |
+| Type the number | "Connect to another computer", "Type the number shown there.", "They see: Anna’s iPhone", "Change", "Connect" |
+| It doesn't work | "That number doesn’t work. Ask them to say it again." "Too many tries. Try again in an hour." "Not possible right now. Try again later." "No internet" |
+| Waiting for them | "Tell them these digits", "Waiting for them…" |
+| On the way in | "Another computer", "Opening…" |
+| While connected | "Waiting for the connection…", "They’re answering a question", "Leave" |
+| Over, for the one who connected | "You weren’t let in", "Ask them for the number." "Disconnected", "It was ended on the other computer." "The connection was lost" or "30 minutes are over", "To go on, ask for a new number." Button "Done", link "Type a number", not after "Disconnected" |
+| Allow, only on the Mac | "Allow these first", "They stay on afterwards, until you turn them off." "See this Mac", "Use mouse and keyboard", "Allow…", "Allowed", "Go on" |
+| The number | "Your number", "Give it only to someone you know.", "Waiting for 10 minutes", "Copy", "Copied". After a wrong answer "Those digits were wrong. Nobody was let in." |
+| No number | "No internet", "Connect this Mac to the internet first." "Too many numbers", "Try again in an hour." "Not possible right now", "Try again later." "One of your devices has this Mac open", "Leave it there first." Button "Try again" |
+| The question | "Let them in?" "Somebody who calls themselves “Anna’s iPhone” wants to see and control this Mac." "Did a stranger call you? Then don’t allow it, also if they say they are your bank or Microsoft." "Type the six digits they tell you", "Allow", "Don’t allow" |
+| The bar | "Somebody sees and controls this Mac: “Anna’s iPhone”", the time, "Disconnect". While the line is gone "Waiting for the connection…" |
+| Over, on your computer | "Disconnected", "The connection was lost" or "30 minutes are over", "Nobody sees this Mac any more." "Disconnected", "This Mac was locked." Button "Done", link "Was something wrong?" for 10 minutes |
+| Nobody came in | "Nobody was let in", "The number doesn’t work any more." "The number has run out", "Nobody connected within 10 minutes." "The number is off", "Three tries, and nobody was let in." Button "Done", link "New number" |
+| Report | "Was something wrong?" "If you typed a password or saw your bank, call your bank." "Report tells us which app connected, its internet address, when and for how long. Not who you are." "Report", then "Thank you. We’ll look at it." |
+
+"Allow" works only with all six digits. Enter never presses it. The bar can't be closed, covered or moved away.
+
 ## For everyone
 
 - Large text: words wrap and the device gets smaller. The main button and the way out always stay visible.
@@ -211,6 +270,7 @@ The top row of the home page is the same everywhere, from start to end: List, He
 | Controls, tile, round button, tips | `Controls`, `Tile`, `RoundSign`, `Tips` | the same | `SessionControls`, tips in `SessionTips` |
 | Displays, next display, shortcuts | `Displays`, `NextDisplay`, `Shortcuts` | the same | in `SessionControls` |
 | The globe | `Globe` | the same | the same |
+| The second pointer, the sign of the way | `SecondPointer`, `WaySign` | the same | the same |
 | Card, group, row, choice | `Card`, `Panel`, `Row`, `Choice` | `Card`, `Panel`, `SettingRow`, `Choice` | `Ui.Card`, `Ui.Panel`, `Ui.Row`, `Ui.Choice` |
 
 Corners are called `inner` 10, `field` 14, `group` 20, `card` 26. Space is `s4` to `s48`. A bare number for a text size, corner or shadow in a screen is a mistake. The measures of the stage, the list and the pictures of the devices belong to those views.
