@@ -1,0 +1,14 @@
+[Unit]
+Description=Count Tiptop's accounts for the night, as totals only
+After=tiptop-backup.service
+[Service]
+Type=oneshot
+ExecStart=/opt/tiptop/tiptop-count
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/tiptop
+MemoryMax=512M
+MemorySwapMax=0
+TimeoutStartSec=15min

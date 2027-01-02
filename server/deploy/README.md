@@ -28,6 +28,20 @@ Going back changes the program, not the database: apps may have written to it si
 | Put a copy back | `/opt/tiptop/tiptop-restore tiptop-2026-12-24`, a name from `backups`. See below |
 | Change a setting | edit `server.env`, then `cd /opt/tiptop && IMAGE=tiptop-server:current docker compose up -d --pull never`. Right after, `curl https://api.tiptop.biskremer.com/v1/health`. No answer: `docker logs tiptop-server` says why. Unlike an update, this doesn't go back by itself, so take the line out and apply again |
 
+## Count for the dashboard
+
+`tiptop-count` writes three small files, and each run replaces the one before. Nothing about anybody is in them. Only accounts with a list of devices count, and only devices on it.
+
+- **`totals/night.json`,** at 04:10 from the night's copy: all accounts, the new ones since the night before, and the accounts and devices (by kind) that were online in the 24 hours and in the 30 days before the copy.
+- **`totals/now.json`,** at 09, 13, 17 and 21 o'clock, from a copy of its own that is deleted at once: all accounts, the new ones since the night, and what was online since midnight. A run at midnight clears it away.
+- **`totals/week.json`,** once a week, in the run at 04:10. Two groups: who joined 7 to 13 days ago, and who joined 30 to 36 days ago, by the first entry of their device list. For each: how many have a computer and a second device, how many had a device online in the last 7 days, and how many a phone or tablet. A group has at least five people, else up to four weeks are taken together, else it is `null`. 1 to 4 who got there are "a few", 1 to 4 who didn't "all but a few", both at once "some". People who deleted their account are missing.
+
+The numbers of the night and of today are exact. While few people use Tiptop, a number by kind of device can be about one person, so those aren't kept: the dashboard reads them from the file each time and writes down only "under 5" for anything below five. There is no sum of all devices. What can't be known is `null`, never 0. When a count fails, the file from before stays and says itself how old it is.
+
+**The privacy page comes first.** It says all this. No copy counts that was made before the script was put here, so put it here only when the page is online.
+
+`install.sh` doesn't install it. By hand, after the owner's yes: `install -m 755 tiptop-count /opt/tiptop/ && install -m 644 tiptop-count{,-today}.{service,timer} /etc/systemd/system/ && systemctl daemon-reload`, then `systemctl enable --now tiptop-count.timer tiptop-count-today.timer`. To see it at once: `/opt/tiptop/tiptop-backup && systemctl start tiptop-count` and look at `/opt/tiptop/totals/night.json`. To take it off: `systemctl disable --now tiptop-count.timer tiptop-count-today.timer` and delete these five files and `totals`.
+
 ## Turn on Apple's sign-in in a browser
 
 The machine updates only the server, never nginx or `server.env`, so this is done by hand once, in this order:
