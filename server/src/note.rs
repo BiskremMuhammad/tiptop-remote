@@ -140,6 +140,7 @@ impl Note {
         for (why, many) in fields["failed"].as_object()? {
             adds.push((format!("failedDevices_{why}"), u32::from(*many != 0)));
         }
+        adds.push(("lostDevices".into(), u32::from(form.lost != 0)));
         adds.push((format!("days_{}", form.days_group()), 1));
         if let Some(session) = form.session_group() {
             adds.push((format!("session_{session}"), 1));
@@ -251,13 +252,13 @@ pub async fn take(
     if note.week != date(wanted(now())) {
         return Err(Fail::MALFORMED);
     }
-    app.limits.check(Rule::Note, who)?;
+    app.note_limits.check(Rule::Note, who)?;
     app.notes.add(note, now())?;
     Ok(Json(Nothing {}))
 }
 
 /// Every sum there is, in the order of the files. `tiptop-notes` has the same list, and takes nothing else.
-const SUMS: [&str; 62] = [
+const SUMS: [&str; 63] = [
     "notes",
     "opened",
     "worked",
@@ -276,6 +277,7 @@ const SUMS: [&str; 62] = [
     "failedDevices_version",
     "failedDevices_other",
     "lost",
+    "lostDevices",
     "picture_under1",
     "picture_1to2",
     "picture_2to5",
@@ -322,7 +324,7 @@ const SUMS: [&str; 62] = [
     "firstInBlock_no",
 ];
 /// The first ones are also added up for each kind of device. Nothing else is ever put together with anything.
-const BY_KIND: usize = 17;
+const BY_KIND: usize = 3;
 /// The kinds, and when a week is finished those that are too few for a group of their own.
 const GROUPS: [&str; 5] = ["mac", "windows", "ios", "android", "others"];
 const OTHERS: usize = 4;
@@ -857,6 +859,8 @@ mod tests {
             ("failedDevices_pin", 1),
             ("failed_line", 0),
             ("failedDevices_line", 0),
+            ("lost", 1),
+            ("lostDevices", 1),
         ] {
             assert_eq!(
                 note.adds

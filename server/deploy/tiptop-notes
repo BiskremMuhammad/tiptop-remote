@@ -12,11 +12,11 @@ last=$(date -u -d '400 days ago' +%F)
 for file in totals/note-*.json; do
     if [[ $file =~ ^totals/note-([0-9-]{10})\.json$ ]] && [[ ${BASH_REMATCH[1]} < $last ]]; then rm -f "$file"; fi
 done
-# All the sums, in this order. The first 17 are also there for each group of kinds of device. The same list is in server/src/note.rs.
+# All the sums, in this order. The first 3 are also there for each group of kinds of device. The same list is in server/src/note.rs.
 sums='
     notes opened worked failed_noAnswer failed_line failed_notAllowed failed_noPicture failed_pin failed_version failed_other
     failedDevices_noAnswer failedDevices_line failedDevices_notAllowed failedDevices_noPicture failedDevices_pin failedDevices_version
-    failedDevices_other lost picture_under1 picture_1to2 picture_2to5 picture_over5 minutes session_under5 session_5to15
+    failedDevices_other lost lostDevices picture_under1 picture_1to2 picture_2to5 picture_over5 minutes session_under5 session_5to15
     session_15to60 session_longer days days_0 days_1to2 days_3to5 days_6to7 line_home line_internet line_both rougher_never
     rougher_some rougher_most computers_mac_yes computers_mac_no computers_windows_yes computers_windows_no app_newest app_before
     app_older app_unknown used_clipboard_yes used_clipboard_no used_files_yes used_files_no used_secondDisplay_yes
@@ -42,9 +42,9 @@ form() { # form <how many of the sums>
     done
     echo "\\{${text#,}\\}"
 }
-of_all=$(form 999) of_a_group=$(form 17)
-# The first 17 sums of a part, one after the other.
-numbers() { grep -oE ':[0-9]+' <<< "$1" | head -17 | tr -d ':'; }
+of_all=$(form 999) of_a_group=$(form 3)
+# The first 3 sums of a part, one after the other.
+numbers() { grep -oE ':[0-9]+' <<< "$1" | head -3 | tr -d ':'; }
 refuse() { echo "This is not the form of a week: $1."; exit 1; }
 # When a kind of device sent more notes than it has devices that were online, somebody sent false ones. Only as good as tonight's count.
 night=''

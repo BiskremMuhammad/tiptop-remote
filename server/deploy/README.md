@@ -58,7 +58,7 @@ People who said yes to it send one note a week: [`NOTE.md`](../../packages/proto
 4. `install -m 755 tiptop-notes /opt/tiptop/ && install -m 644 tiptop-notes.{service,timer} /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now tiptop-notes.timer`.
 5. `TIPTOP_WEEKLY_NOTE=1` into `server.env`, then "Change a setting". `curl -s -d '{}' https://api.tiptop.biskremer.com/v1/note` says `malformed` and no longer `notFound`.
 
-**Turn it off:** take the line out and apply. The apps don't notice, and the sums of the running week are deleted. To take the night job off too: `systemctl disable --now tiptop-notes.timer`, and delete its three files and `totals/note-*.json`.
+**Turn it off:** take the line out and apply. The apps don't notice, and the sums of the running week are deleted. To take the night job off too: `systemctl disable --now tiptop-notes.timer`, and delete its three files and `totals/note-*.json`. If it stays off for good, also delete `tiptop.note*` in the volume: the finished weeks there would stay longer than the 400 days that we promise.
 
 ## Turn on Apple's sign-in in a browser
 

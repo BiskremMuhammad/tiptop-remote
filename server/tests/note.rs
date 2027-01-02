@@ -171,3 +171,34 @@ async fn is_added_up_beside_the_database_and_in_no_copy_of_it() {
     fs::remove_dir_all(&copies).unwrap();
     clear(&database);
 }
+
+/// What is remembered of a note stays for hours. Whoever sends from very many addresses may only keep notes away by it, never people.
+#[tokio::test]
+async fn whoever_fills_the_notes_table_locks_nobody_out() {
+    let server = Server::start_with(|config| {
+        config.weekly_note = true;
+        config.behind_proxy = true;
+        config.note_callers = 3;
+    })
+    .await;
+    for caller in 1..=3 {
+        assert_eq!(
+            send(&server, &format!("2001:db8:0:{caller}::1"), note())
+                .await
+                .0,
+            OK
+        );
+    }
+    assert_eq!(send(&server, "2001:db8:0:4::1", note()).await.0, 429);
+    for new in ["2001:db8:0:4::1", "192.0.2.9"] {
+        let from = [("x-forwarded-for", new)];
+        assert_eq!(
+            server
+                .send_raw("POST", "challenge", &from, String::new())
+                .await
+                .0,
+            OK
+        );
+    }
+    clear(&server.stop().await);
+}

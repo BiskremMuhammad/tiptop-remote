@@ -22,6 +22,8 @@ pub struct Config {
     pub new_accounts: bool,
     /// Whether the weekly note of people who said yes to it is taken.
     pub weekly_note: bool,
+    /// How many addresses are remembered at once for its limit.
+    pub note_callers: usize,
     /// For the fingerprints of confirmed addresses, by which Apple and Google open the same account. Without it they don't.
     pub address_key: Option<AddressKey>,
     /// For notifications through Apple and Google. Without a key there are none.
@@ -173,6 +175,7 @@ impl Config {
             loose_limits: false,
             new_accounts: true,
             weekly_note: false,
+            note_callers: crate::limits::MOST_REMEMBERED,
             address_key: None,
             push: PushServices::default(),
             behind_proxy: false,

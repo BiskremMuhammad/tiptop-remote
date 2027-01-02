@@ -19,7 +19,7 @@ monday() { date -u -d "$(date -u -d "-$(($(date -u +%u) - 1)) days" +%F) -$1 wee
 names=$(sed -n "/^sums='/,/^'/p" "$M/tiptop-notes" | grep -v "'")
 one=1 # What each note adds to every sum.
 group() { # group <name> <notes>
-    local sum text='' left=17
+    local sum text='' left=3
     [ "$1" != all ] || left=999
     for sum in $names; do [ $((left--)) -gt 0 ] || break; text+=",\"$sum\":$(($2 * one))"; done
     printf ',"%s":{%s}' "$1" "${text#,}"
@@ -103,7 +103,8 @@ a group with nine|week "$two" all 19 mac 10 ios 9
 one group alone|week "$two" all 12 ios 12
 four that can be told from the rest|week "$two" all 26 mac 10 ios 12
 more in the groups than in all|week "$two" all 21 mac 10 ios 12
-a reason that doesn't add up|echo "${good/\"failed_pin\":22/\"failed_pin\":21}"
+openings that don't add up|echo "${good/\"opened\":22/\"opened\":21}"
+a reason by kind|echo "${good%\}\}},\"failed_pin\":5}}"
 minutes by kind|echo "${good%\}\}},\"minutes\":5}}"
 a week that still takes notes|week "$(monday 1)" all 12
 the week that runs|week "$(monday 0)" all 12

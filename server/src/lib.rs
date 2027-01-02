@@ -69,6 +69,8 @@ struct App {
     apple: Option<apple::InBrowser>,
     challenges: challenge::Challenges,
     limits: limits::Limits,
+    /// Only for the weekly note, which is remembered much longer than everything else.
+    note_limits: limits::Limits,
     hub: hub::Hub,
     /// Only with a key from Apple in the settings.
     bell: Option<push::Bell>,
@@ -143,7 +145,8 @@ pub async fn serve(
             .map(idtoken::Provider::new)
             .collect(),
         apple: config.apple_web.clone().map(apple::InBrowser::new),
-        limits: limits::Limits::new(config.loose_limits),
+        limits: limits::Limits::new(config.loose_limits, limits::MOST_REMEMBERED),
+        note_limits: limits::Limits::new(config.loose_limits, config.note_callers),
         traffic: traffic::Traffic::new(
             config.relay_per_account,
             config.relay_in_all,
@@ -390,6 +393,7 @@ async fn clean(app: Arc<App>) {
             apple.clean();
         }
         app.limits.clean();
+        app.note_limits.clean();
         app.traffic.clean();
         app.notes.tidy(store::now());
         let connected = app.hub.connected();

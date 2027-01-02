@@ -11,11 +11,12 @@ Somebody who said yes lets this device tell us once a week how well Tiptop works
 - **The week** is a whole one in UTC, Monday to Sunday. The server takes it only in the week after it. The first one is 2027-01-04.
 - **When:** once, at a random moment in the first two days after the week. If the app wasn't open then, 1 to 10 minutes after it next opens. After the following week it is thrown away.
 - **Mark it as sent first, then send it, and never try again.** The answer doesn't matter: 200, 400, 404 while the entrance is closed, 413, 429, or none. The app says nothing about it.
+- **A week without an opening is sent too,** with zeros, as long as the person had said yes before it ended.
 - Debug copies and tests never send.
 
 ## What counts
 
-Only openings of the owner's own computers, by the device in the hand. Not pairing, not helping somebody, and not an opening that the person called off. An opening and its session belong to the week in which the opening began. After 100 openings in a week the app stops counting, also their time.
+Only openings of the owner's own computers, by the device in the hand. Not pairing, not helping somebody, and not an opening that the person called off. An opening and its session belong to the week in which the opening began. A session that still runs when the note is sent counts up to then, and the rest is lost. After 100 openings in a week the app stops counting, also their time.
 
 ## The fields
 
@@ -36,7 +37,7 @@ One object, in any order. Everything is required unless it says "may be missing"
 | `days` | on how many days in UTC a session began, 0 to 7. Never which. Also for a first week that wasn't whole |
 | `line` | `"home"` (mostly the same network), `"internet"`, `"both"`. May be missing |
 | `rougher` | the picture was less sharp because the line was slow: `"never"`, `"some"` (in some sessions), `"most"`. May be missing |
-| `computers` | which kinds were opened: `{"mac": true, "windows": false}` |
+| `computers` | which kinds were opened and worked: `{"mac": true, "windows": false}` |
 | `used` | `clipboard`, `files`, `secondDisplay`, `keyMapping`, `dictation`, `zoom`, each `true` or `false`. Each may be missing, the object not |
 | `firstNote` | this device never sent one before |
 | `firstInBlock` | the first week in this block with an opening. Blocks are four weeks, counted from Monday 2027-01-04 |
@@ -68,7 +69,7 @@ Each case of `OpeningProblem` has one place. Every app has a test that fails whe
 ## What the server does with it
 
 - From one address (IPv6: a /64) it takes 3, then one more every 8 hours. From everybody together 5,000 a day. It remembers addresses for this only in memory, for a day at most, and writes none down.
-- Each field goes to its own sum, and no two fields are put together. Of each reason in `failed` there are two sums: how many openings, and how many devices had it. The usual length of a session is worked out from `minutes` and `worked` before the note is dropped.
-- The one exception: `opened`, `worked` and `failed` are also added up for each `kind`. When the week is over, a kind with fewer than 10 notes joins "others". While those are fewer than 10, the smallest other group joins them. If only one group is left, there is nothing by kind for that week. The sums of the single kinds are then deleted.
+- Each field goes to its own sum, and no two fields are put together. Of each reason in `failed`, and of `lost`, there are two sums: how many openings, and how many devices had it. The usual length of a session is worked out from `minutes` and `worked` before the note is dropped.
+- The one exception: the number of notes, `opened` and `worked` are also added up for each `kind`. When the week is over, a kind with fewer than 10 notes joins "others". While those are fewer than 10, the smallest other group joins them. If only one group is left, there is nothing by kind for that week. The sums of the single kinds are then deleted.
 - The sums go to a file after every fifth note, in no copy of the database. When the week takes no more notes and had fewer than 5, they are deleted.
 - Whoever runs a server turns it on with `TIPTOP_WEEKLY_NOTE=1`.
