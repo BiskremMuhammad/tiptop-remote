@@ -20,6 +20,8 @@ final class SessionDisplays {
 
     /// Everything that is held down over there, before another display is asked for.
     @ObservationIgnored var letGo: (() -> Void)?
+    /// The person wants to see another one.
+    @ObservationIgnored var chose: (() -> Void)?
     @ObservationIgnored private var seen = SeenDisplays()
     @ObservationIgnored private let channel: SecureChannel
     @ObservationIgnored private var clock: Task<Void, Never>?
@@ -50,6 +52,7 @@ final class SessionDisplays {
         guard seen.number(id) != nil, id != seen.target else { return }
         // First, because what was said here is still typed here.
         letGo?()
+        chose?()
         _ = change { $0.ask(id, at: Self.seconds()) }
         ask(id)
         clock?.cancel()

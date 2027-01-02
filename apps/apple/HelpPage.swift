@@ -4,6 +4,8 @@ import SwiftUI
 enum Web {
     static let support = URL(string: "https://wa.me/201550799688")!
     static let privacy = URL(string: "https://tiptop.biskremer.com/privacy")!
+    /// What the weekly report has in it, and why.
+    static let report = URL(string: "https://tiptop-remote.com/privacy#better")!
     static let developer = URL(string: "https://biskremer.com")!
 }
 
@@ -40,15 +42,15 @@ struct HelpPage<Version: View>: View {
                 .multilineTextAlignment(.center)
                 Panel { version }
                 Panel {
-                    WayRow("Contact support", "WhatsApp", says: "Opens WhatsApp") { open(Web.support) }
+                    LeadingRow("Contact support", "WhatsApp", says: "Opens WhatsApp") { open(Web.support) }
                     Line()
-                    WayRow("Privacy", says: "Opens in your browser") { open(Web.privacy) }
+                    LeadingRow("Privacy", says: "Opens in your browser") { open(Web.privacy) }
                     Line()
                     if licences != nil {
-                        WayRow("Licences", staysHere: true) { showsLicences = true }
+                        LeadingRow("Licences", staysHere: true) { showsLicences = true }
                         Line()
                     }
-                    WayRow("Developer", "biskremer", says: "Opens in your browser") { open(Web.developer) }
+                    LeadingRow("Developer", "biskremer", says: "Opens in your browser") { open(Web.developer) }
                 }
             }
             .frame(maxWidth: 560).padding(.horizontal, edge)
@@ -61,6 +63,8 @@ struct HelpPage<Version: View>: View {
 struct ScrollingPage<Content: View>: View {
     /// From the top of the page to what is on it.
     var above: CGFloat = 56
+    /// "Back" on a page of a page.
+    var way = "Done"
     let done: () -> Void
     @ViewBuilder let content: Content
     #if os(iOS)
@@ -69,10 +73,10 @@ struct ScrollingPage<Content: View>: View {
 
     var body: some View {
         #if os(macOS)
-        scroll(above).background(Backdrop()).overlay(alignment: .topTrailing) { DoneButton(action: done) }
+        scroll(above).background(Backdrop()).overlay(alignment: .topTrailing) { DoneButton(words: way, action: done) }
         #else
         VStack(spacing: 0) {
-            DoneButton(action: done).frame(maxWidth: .infinity, alignment: .trailing)
+            DoneButton(words: way, action: done).frame(maxWidth: .infinity, alignment: .trailing)
             // The row is higher with larger text, and then the page begins lower.
             scroll(above - Theme.tap).coordinateSpace(.named("page"))
                 // Not at the lower edge, where it goes on to the end of the screen.
@@ -105,12 +109,13 @@ struct ScrollingPage<Content: View>: View {
 
 /// The way back from a page, at the end of the top row.
 private struct DoneButton: View {
+    let words: String
     let action: () -> Void
     var body: some View {
         #if os(macOS)
-        Button("Done", action: action).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
+        Button(words, action: action).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
         #else
-        Button("Done", action: action).buttonStyle(QuietButton(inBar: true)).keyboardShortcut(.cancelAction).padding(.trailing, 6)
+        Button(words, action: action).buttonStyle(QuietButton(inBar: true)).keyboardShortcut(.cancelAction).padding(.trailing, 6)
         #endif
     }
 }
@@ -130,16 +135,16 @@ struct VersionRow: View {
 }
 
 /// A row that leads somewhere. All of it can be pressed.
-private struct WayRow: View {
-    let title: String, end: String, says: String, staysHere: Bool, action: () -> Void
-    init(_ title: String, _ end: String = "", says: String = "", staysHere: Bool = false, action: @escaping () -> Void) { self.title = title; self.end = end; self.says = says; self.staysHere = staysHere; self.action = action }
+struct LeadingRow: View {
+    let title: String, note: String, end: String, says: String, staysHere: Bool, action: () -> Void
+    init(_ title: String, _ end: String = "", note: String = "", says: String = "", staysHere: Bool = false, action: @escaping () -> Void) { self.title = title; self.note = note; self.end = end; self.says = says; self.staysHere = staysHere; self.action = action }
     #if os(macOS)
     @FocusState private var focused: Bool
     #endif
 
     var body: some View {
         let button = Button(action: action) { words.contentShape(.rect) }
-            .buttonStyle(RowButton()).accessibilityLabel(title).accessibilityValue(end).accessibilityHint(says)
+            .buttonStyle(RowButton()).accessibilityLabel(title).accessibilityValue(end.isEmpty ? note : end).accessibilityHint(says)
         #if os(macOS)
         // Inside the row, so that the group doesn't cut it off.
         button.focused($focused).focusEffectDisabled()
@@ -151,7 +156,7 @@ private struct WayRow: View {
 
     /// With the largest text the arrow goes below the words. Alone it stays beside them if there is room.
     @ViewBuilder private var words: some View {
-        if Theme.isHuge, end.isEmpty {
+        if Theme.isHuge, end.isEmpty, note.isEmpty {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { Text(title).fontWeight(.medium).lineLimit(1); arrow }.padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                 row
@@ -159,7 +164,7 @@ private struct WayRow: View {
         } else { row }
     }
     private var row: some View {
-        Row(title) { HStack(spacing: 8) { if !end.isEmpty { Text(end).font(.system(size: Theme.small)).foregroundStyle(Theme.soft) }; arrow } }
+        Row(title, note) { HStack(spacing: 8) { if !end.isEmpty { Text(end).font(.system(size: Theme.small)).foregroundStyle(Theme.soft) }; arrow } }
     }
     /// Out of the app, or to a page in it. Both turn round from right to left.
     private var arrow: some View { Image(systemName: staysHere ? "chevron.forward" : "arrow.up.forward").font(.system(size: Theme.small)).foregroundStyle(Theme.soft) }

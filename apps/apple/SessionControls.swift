@@ -25,7 +25,9 @@ final class SessionControls {
     /// What our letters do now. The session's view says so. It holds the session, so the end of that empties it.
     @ObservationIgnored var shortcuts: (() -> [Shortcut])?
     /// 1 shows all of the picture. The screen says so whenever it changes.
-    var zoom: Double = 1
+    var zoom: Double = 1 { didSet { if !ZoomSteps.isFit(zoom) { used?(.zoom) } } }
+    /// Which parts of Tiptop the person uses, for the weekly report. Never with what.
+    @ObservationIgnored var used: ((WeeklyNote.Use) -> Void)?
     /// Nothing of the picture is hidden above. Only then the pointer pushes the bar and not the picture.
     var isAtTop = true
     /// In full screen, while the bar lies over the picture.

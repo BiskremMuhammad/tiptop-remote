@@ -10,6 +10,8 @@ final class AppModel {
     /// Nil when this copy was built without a server.
     let account: AccountService?
     let firstStart: FirstStartMemory
+    /// Nil without a server that could take one.
+    let report: WeeklyReport?
     /// Nil without an account server.
     private(set) var notices: Notices?
     /// Something was removed or turned off, and a restart now could undo it. It is tried again until it holds.
@@ -30,6 +32,7 @@ final class AppModel {
         if let demo = try Demo.ifAsked() {
             (host, viewer, pin, account, firstStart) = (demo.host, demo.viewer, demo.pin, demo.account, FirstStartMemory(demo: FirstStartMemory.scene))
             notices = SystemNotices.demo(demo.account)
+            report = Demo.report
             askForWallpapersInFront()
             return
         }
@@ -68,6 +71,20 @@ final class AppModel {
             try AccountService(server: $0, lists: lists, viewerKey: own.viewer, deviceKey: own.device, name: name, platform: .mac, look: DeviceLook.thisMac.hint)
         }
         firstStart = FirstStartMemory()
+        report = AccountSetup.server.flatMap(ReportSender.init).map { sender in
+            #if DEBUG
+            let send: (@Sendable (Data) async -> Void)? = nil
+            #else
+            let send: (@Sendable (Data) async -> Void)? = { await sender.send($0) }
+            #endif
+            // Dictation is the Mac's own, and the app never hears of it.
+            return WeeklyReport(folder: folder.appending(path: "WeeklyReport"), kind: .mac, tells: [.clipboard, .files, .secondDisplay, .keyMapping, .zoom],
+                                version: { Updates.current?.isNewest == true ? .newest : .unknown }, send: send)
+        }
+        viewer.report = report
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak report] _ in
+            MainActor.assumeIsolated { report?.ends(nil) }
+        }
         #if !DEBUG
         // Before the account, which can bring a removal at once.
         lists.keepTrying { [weak self] _ in Task { @MainActor in self?.isUnsaved = lists.isUnsaved } }

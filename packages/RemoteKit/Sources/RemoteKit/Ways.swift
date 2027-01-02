@@ -5,6 +5,8 @@ import Network
 /// they answer counts for this connection only.
 public struct ProvedHost: Sendable {
     let stream: any ByteStream, channel: SecureChannel, host: HostAuth, picked: Picked
+    /// Over this network, and not through our server.
+    public var isDirect: Bool { !(stream is RelayStream) }
 
     /// Asks nobody. Closes the stream if it fails. `limit` is for the handshake and the proof together.
     static func hear(_ stream: any ByteStream, _ picked: Picked, hosts: PeerStore?, limit: Duration) async throws -> ProvedHost {

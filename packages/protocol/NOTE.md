@@ -18,6 +18,19 @@ Somebody who said yes lets this device tell us once a week how well Tiptop works
 
 Only openings of the owner's own computers, by the device in the hand. Not pairing, not helping somebody, and not an opening that the person called off. An opening and its session belong to the week in which the opening began. A session that still runs when the note is sent counts up to then, and the rest is lost. After 100 openings in a week the app stops counting, also their time.
 
+So that all four apps count alike:
+
+- **`worked`:** its first picture was on the screen. An opening whose session ended before that failed: if the line ended (ended, stoppedAnswering) it is `line`, and if the person left it isn't counted at all.
+- **`lost`:** after the first picture the connection ended without the person here: the line, or Tiptop was quit on the other computer. Closing it here never counts, in whatever way.
+- **`picture`:** the time begins when the person's fingerprint, face or PIN is done, the last time if there were several, and ends with the first picture. 1 second is already `1to2`, 2 are `2to5`, 5 are `over5`.
+- **`line`:** straight over this network is `home`, through our server is `internet`. The one with more openings that worked counts, and the same number of each is `both`.
+- **`app`:** `newest` only if the app's own last look for updates found nothing newer, otherwise `unknown`. Never ask the server or anybody else just for this.
+- **`rougher`:** no app can tell this today, because only the other computer knows. So it is missing everywhere.
+- **`clipboard`:** a text that was copied during the session went over, in either direction. Only yes or no, never how much or what. What was copied before the session and comes along at its start doesn't count.
+- **`files`:** one began to go over, in either direction. **`secondDisplay`:** the person chose another display. **`keyMapping`:** a key went over as another one, because "Alt works as Command" is on. **`zoom`:** the picture was closer than all of it.
+- **`dictation`:** the Mac can't tell, because the system does that itself. So it is missing there.
+- **The question** comes once, after the third opening that worked and its session are over. That number is the only thing kept before an answer.
+
 ## The fields
 
 One object, in any order. Everything is required unless it says "may be missing". **Leave a field out when the app can't tell. Never send `null`.** Any other field, a field twice, another type or another word, and the whole note is refused.

@@ -20,6 +20,8 @@ final class SharedFiles {
     var isDropping = false
     /// The phone's app is locked: nothing new begins, and nothing is said aloud.
     @ObservationIgnored var isBehindLock = false { didSet { transfers.hold(isBehindLock) } }
+    /// Something goes over, either way.
+    @ObservationIgnored var moved: (() -> Void)?
     let computer: String
     let transfers: FileTransfers
     @ObservationIgnored private var lastMoved = ContinuousClock.now
@@ -78,6 +80,7 @@ final class SharedFiles {
 
     private func update(_ progress: FileProgress) {
         lastMoved = .now
+        if case .stopped = progress.state {} else { moved?() }
         moving.removeAll { $0.id == progress.id }
         switch progress.state {
         case .moving: moving.append(progress); moving.sort { $0.id < $1.id }

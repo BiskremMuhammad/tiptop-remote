@@ -68,6 +68,39 @@ var failed = false
     try await Task.sleep(for: .seconds(3))
     check("closed while the answer is checked: it doesn't open behind the closed window", asked && viewer.session == nil && viewer.pressed == nil)
 
+    // What the weekly report hears of all this. With a folder and settings of its own, and nothing is sent.
+    now = window()
+    let name = "tiptop-closing-report", folder = URL.temporaryDirectory.appending(path: name), defaults = UserDefaults(suiteName: name)!
+    defaults.removePersistentDomain(forName: name)
+    let report = WeeklyReport(folder: folder, defaults: defaults, kind: .mac, tells: [.clipboard, .zoom], version: { .unknown }, send: nil, now: { Date(timeIntervalSince1970: 1_799_100_000) })
+    viewer.report = report
+    func counted() -> [String: Any] {
+        let file = (try? Data(contentsOf: folder.appending(path: "week.json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return (file?["weeks"] as? [Any])?.last as? [String: Any] ?? (file?["weeks"] as? [String: Any])?["0"] as? [String: Any] ?? [:]
+    }
+    for _ in 0..<2 {
+        guard await open(), await answer(), await until({ viewer.session?.hasPicture == true }) else { check("it opens for the report", false); break }
+        viewer.session?.leave()
+    }
+    check("without a yes nothing is kept of two openings", !report.isDue && !FileManager.default.fileExists(atPath: folder.path))
+    _ = await open()
+    viewer.cancel()
+    _ = await until { viewer.pressed == nil }
+    check("called off, it isn't the third", !report.isDue)
+    if await open(), await answer(), await until({ viewer.session?.hasPicture == true }) { viewer.session?.leave() }
+    check("after the third the question may come", report.isDue)
+    report.ask(); report.answer(true)
+    if await open(), await answer(), await until({ viewer.session?.hasPicture == true }) { viewer.session?.screen.setZoom(2); viewer.session?.leave() }
+    _ = await open()
+    viewer.cancel()
+    _ = await until { viewer.pressed == nil }
+    let week = counted()
+    check("after a yes it counts the one that worked, its zoom, and not the one called off: \(week)", week["opened"] as? Int == 1 && week["worked"] as? Int == 1 && week["lost"] as? Int == 0
+        && week["home"] as? Int == 1 && week["used"] as? [String] == ["zoom"] && (week["pictures"] as? [String: Int])?.values.reduce(0, +) == 1)
+    report.set(false)
+    defaults.removePersistentDomain(forName: name)
+    viewer.report = nil
+
     // With a window that is really shown: only at GitHub, never on somebody's screen.
     guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else { return }
     NSApp.setActivationPolicy(.regular)
