@@ -23,7 +23,7 @@ copy() {
     at=$(($(date +%s) - ago * 3600))
     rm -f "$file"
     sql="CREATE TABLE accounts (id BLOB PRIMARY KEY, subject TEXT NOT NULL) STRICT; CREATE TABLE members (account BLOB NOT NULL, device BLOB NOT NULL, PRIMARY KEY (account, device)) STRICT;
-        CREATE TABLE devices (id BLOB PRIMARY KEY, account BLOB NOT NULL, platform TEXT NOT NULL, seen INTEGER NOT NULL) STRICT;
+        CREATE TABLE devices (id BLOB PRIMARY KEY, account BLOB NOT NULL, platform TEXT NOT NULL, seen INTEGER NOT NULL) STRICT; CREATE TABLE entries (account BLOB NOT NULL, sequence INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (account, sequence)) STRICT;
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $many) INSERT INTO accounts SELECT CAST('secret' || i AS BLOB), 'secret' || i FROM n;
         INSERT INTO members SELECT id, x'ff' || rowid FROM accounts;"
     sql=${sql//x\'ff\' || rowid/CAST(\'device\' || rowid AS BLOB)}
@@ -47,7 +47,7 @@ is 'online in 30 days' "$(part people30) $(part kinds30)" '8 {"mac":5,"iphone":2
 is 'has the day and nothing else' "$(says | grep -oP '"\w+"(?=:)' | sort -u | tr -d '\n')" '"accounts""android""at""day""iphone""kinds""kinds30""mac""new""people""people30""windows"'
 is 'can be read by the page, and not changed' "$(stat -c '%U %a' "$M/totals/night.json")" 'root 644'
 is 'the copy stays root'\''s alone' "$(stat -c '%U:%G %a' "$today")" 'root:root 600'
-is 'leaves nothing else' "$(clean)$(ls "$M/totals")" 0night.json
+is 'leaves nothing else' "$(clean) $(cd "$M/totals" && echo *)" '0 night.json week.json'
 is 'no id anywhere' "$(grep -rl secret "$M/totals" "$M/said")" ''
 
 echo 'New'
@@ -74,6 +74,52 @@ for what in 'rm "$today"' 'echo rubbish > "$today"' ': > "$today"' 'rm "$today";
     is 'and the numbers from before stay' "$(says)" "$before"
     is 'and nothing is left' "$(clean)" 0
 done
+
+echo 'Once a week'
+rm "$yesterday"
+week() { cat "$M/totals/week.json" 2> /dev/null; }
+# joined <how many> <days ago they joined> <kind:days ago online> ...: each of them has all these devices.
+people=0
+joined() {
+    local many=$1 days=$2 i n one sql=''
+    shift 2
+    for ((i = 0; i < many; i++)); do
+        people=$((people + 1)) n=0
+        sql+="INSERT INTO accounts VALUES (CAST('secret-w$people' AS BLOB), 'secret-w$people');
+            INSERT INTO entries VALUES (CAST('secret-w$people' AS BLOB), 0, CAST('{\"version\":1,\"time\":' || (($now - $days * 86400 - 3600) * 1000) || ',\"action\":\"start\"}' AS BLOB));
+            INSERT INTO entries VALUES (CAST('secret-w$people' AS BLOB), 1, CAST('{\"time\":$((now * 1000))}' AS BLOB));"
+        for one; do n=$((n + 1)) sql+="INSERT INTO members VALUES (CAST('secret-w$people' AS BLOB), CAST('w$people-$n' AS BLOB));
+            INSERT INTO devices VALUES (CAST('w$people-$n' AS BLOB), CAST('secret-w$people' AS BLOB), '${one%:*}', ($now - ${one#*:} * 86400) * 1000);"; done
+    done
+    sqlite3 "$today" "$sql"
+}
+fresh() { copy "$today" 0 0; now=$(stat -c %Y "$today"); rm -f "$M/totals/week.json"; }
+counted() { touch -d "@$now" "$today"; run; week | grep -oP '"week".*(?=})'; }
+fresh; joined 4 8 mac:1 ios:1
+is 'four people are too few' "$(counted)" '"week":null,"month":null'
+fresh; joined 6 7 mac:1 ios:1; joined 5 13 windows:1; joined 9 6 mac:1 ios:1; joined 9 14 mac:1 ios:1
+is 'who joined 7 to 13 days ago, and nobody else' "$(counted)" '"week":{"weeks":1,"people":11,"two":6,"online":11,"phone":6},"month":null'
+fresh; joined 5 30 mac:1 ios:9; joined 6 36 ios:1 android:9; joined 9 29 mac:1; joined 9 37 mac:1
+is 'and 30 to 36 days ago; two phones are no computer' "$(counted | grep -o '"month.*')" '"month":{"weeks":1,"people":11,"two":5,"online":11,"phone":6}'
+fresh; joined 2 8 mac:1; joined 2 15 mac:9; joined 1 22 ios:1; joined 9 29 mac:1
+is 'too few in one week: up to four together, and no more than it needs' "$(counted | grep -o '.*"month')" '"week":{"weeks":3,"people":5,"two":0,"online":"some","phone":"some"},"month'
+fresh; joined 1 8 mac:1; joined 8 9 mac:9 ios:9
+is '1 who was online is a few, 1 who doesn'\''t have two is all but a few' "$(counted)" '"week":{"weeks":1,"people":9,"two":"all but a few","online":"a few","phone":0},"month":null'
+fresh; joined 4 8 mac:9; joined 5 9 mac:1
+is 'from five on it is exact, if it isn'\''t nearly all' "$(counted | grep -oP '"online":\K[^,]*')" '"all but a few"'
+fresh; joined 5 8 mac:9; joined 5 9 mac:1
+is 'five of ten' "$(counted | grep -oP '"online":\K[^,]*')" 5
+fresh; joined 5 8 mac:1; sqlite3 "$today" "UPDATE entries SET body = x'ff00' WHERE sequence = 0 AND account = (SELECT min(account) FROM entries); INSERT INTO devices VALUES (x'dd', (SELECT min(account) FROM entries), 'ios', 99999999999999)"
+is 'a start that can'\''t be read isn'\''t counted' "$(counted)" '"week":null,"month":null'
+is 'it has sums and nothing else' "$(week | grep -oP '"\w+"(?=:)' | sort -u | tr -d '\n')$(grep -rl secret "$M/totals" "$M/said")" '"at""day""month""week"'
+is 'can be read by the page, and not changed' "$(stat -c '%U %a' "$M/totals/week.json")" 'root 644'
+fresh; joined 5 8 mac:1; counted > "$M/first"; before=$(week); joined 5 9 mac:1; touch -d '6 days ago' "$M/totals/week.json"; counted > /dev/null
+is 'six days later nothing is counted again' "$(week)" "$before"
+touch -d '7 days ago' "$M/totals/week.json"
+is 'after seven it is' "$(counted | grep -oP '"people":\K\d+')" 10
+touch -d '8 days ago' "$M/totals/week.json"; before=$(week); sqlite3 "$today" 'DROP TABLE entries'; counted > /dev/null
+is 'when it goes wrong, it fails for all to see, and the ones from before stay' "$([ $status -ne 0 ] && week)$(clean)" "${before}0"
+rm -f "$M/totals/week.json"
 
 echo 'Today so far'
 # A day has to have begun for this, whatever the time is now.
