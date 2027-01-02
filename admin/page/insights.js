@@ -105,7 +105,7 @@ function line(days) {
   return all
 }
 
-/* ---------- Who uses it ---------- */
+/* ---------- People and devices ---------- */
 /* People online, new people and all people are exact, with their history. Each kind of device is exact only for today and the last 30 days:
    what is kept of it says "under 5" below five. Today isn't over, and a day that wasn't counted is not known, never 0. */
 const UNDER = 'under 5', NOT = null
@@ -173,12 +173,12 @@ function whoUses(use) {
   const title = name + (thing === 'all' ? '' : by === 'day' || isKind ? ', each day' : ', in 30 days')
   const swap = button(asTable ? 'Chart' : 'Table', () => { asTable = !asTable; again('.plot .link') })
   const key = (look, words) => el('span', {}, el('i', { class: look, 'aria-hidden': 'true' }), words), has = count => all.some(one => one.count === count), hasToday = thing !== 'all' && all.at(-1)?.isToday
-  return [el('div', { class: 'label uses' }, el('h2', {}, 'Who uses it'), choice), figures,
+  return [el('div', { class: 'label uses' }, el('h2', {}, 'People and devices'), choice), figures,
     el('section', { class: 'group plot' }, el('div', { class: 'above' }, el('h2', {}, title), all.length > 1 && swap),
       all.length < 2 ? el('div', { class: 'empty' }, el('b', {}, `${name}: ${say(all[0]?.count ?? NOT)}`), el('p', {}, 'Tomorrow you can compare.'))
         : asTable ? el('div', { class: 'sheet', tabIndex: 0 }, el('table', { class: 'num' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, name))),
           el('tbody', {}, ...all.map(one => el('tr', {}, el('th', { scope: 'row' }, one.isToday ? 'Today so far' : dayName(one.day)), el('td', {}, Say(one.count)))).reverse()))) : bars(all, name),
-      all.length > 1 && !asTable && (hasToday || has(UNDER) || has(NOT)) && el('p', { class: 'small soft marks' }, has(UNDER) && key('', 'Under 5. We don’t count closer, so nobody can be recognised.'), hasToday && key('', 'Today so far'), has(NOT) && key('no', 'Not known'))),
+      all.length > 1 && !asTable && (hasToday || has(UNDER) || has(NOT)) && el('p', { class: 'small soft marks' }, has(UNDER) && key('', 'Under 5. We don’t keep it closer, so nobody can be recognised.'), hasToday && key('', 'Today so far'), has(NOT) && key('no', 'Not known'))),
     el('ul', { class: 'group kinds' }, ...Object.entries(DEVICES).map(([id, words]) => {
       const count = kinds ? kinds[id] : NOT, bar = el('i', { 'aria-hidden': 'true' })
       bar.style.setProperty('--part', (count || 0) / most * 100 + '%')
@@ -239,9 +239,9 @@ function drawInsights() {
   const { use } = numbers
   if (!use) return only('Nothing counted yet', 'How many people use Tiptop isn’t counted yet.')
   if (!use.nights.length && !use.today) return only('No answer', 'The server doesn’t tell us its numbers right now.', button('Try again', show, 'main'))
-  return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Insights'), !use.nights.length && el('p', {}, 'Counting began today.'))),
+  return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Insights'), el('p', {}, use.nights.length ? 'People with an account, you and your testers too.' : 'Counting began today.'))),
     ...whoUses(use),
-    el('p', { class: 'soft small count' }, 'Counted about four times a day. Everybody with an account counts, you and your testers too.')]
+    el('p', { class: 'soft small count' }, 'Counted about four times a day.')]
 }
 /** The line at the very bottom. */
 function lookedInsights() {

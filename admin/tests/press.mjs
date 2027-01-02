@@ -131,7 +131,7 @@ async function insights(browser) {
   must((await figure('people')).join() === 'People online,12,The day before: not known' || (await figure('people')).join() === 'People online,12,As many as the day before', '30 days end with the last night')
   must((await figure('fresh'))[1] === 'Not known' && (await figure('windows'))[0] === '2', 'a sum with a missing night isn’t known, and a kind has its 30 days')
   await tab.locator('[data-is=iphone]').click()
-  must((await text('.plot h2')) === 'iPhone and iPad, each day' && (await text('.marks')).includes('Under 5. We don’t count closer') && !(await text('.plot')).includes('Today'), 'the history of a kind says under 5, and nothing of today')
+  must((await text('.plot h2')) === 'iPhone and iPad, each day' && (await text('.marks')).includes('Under 5. We don’t keep it closer, so nobody can be recognised.') && !(await text('.plot')).includes('Today'), 'the history of a kind says under 5, and nothing of today')
   must(await tab.locator('[data-is=iphone]').evaluate(one => one === document.activeElement), 'the keyboard stays where it was')
   must(!/Mac app|GitHub|up\?/.test(await text('#main')) && (await text('#fresh')).startsWith('Counted today') && !few.errors.length, 'no downloads and no server here, no errors ' + few.errors)
   await few.context.close()
