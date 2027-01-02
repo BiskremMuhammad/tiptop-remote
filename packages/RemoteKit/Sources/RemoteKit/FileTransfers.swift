@@ -625,9 +625,14 @@ public final class FileTransfers: @unchecked Sendable {
     // MARK: The disk
 
     private static func freeSpace(_ folder: URL) -> UInt64 {
-        let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        return room(withCleared: values?.volumeAvailableCapacityForImportantUsage, plain: values?.volumeAvailableCapacity)
+    }
+
+    /// `withCleared` also counts what the system would clear away for it. It is 0 when the service that knows this doesn't answer, so the plain free space counts when that is more.
+    static func room(withCleared: Int64?, plain: Int?) -> UInt64 {
         // Leave the computer some room to work.
-        return UInt64(max(0, (free ?? 0) - 500_000_000))
+        UInt64(max(0, max(withCleared ?? 0, Int64(plain ?? 0)) - 500_000_000))
     }
 
     /// Characters that turn text around, or can't be seen, can make a name look like something it isn't.
