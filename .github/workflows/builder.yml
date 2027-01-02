@@ -18,3 +18,17 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
       # The apps that it builds are main's.
       - run: signer/builder/test.sh origin/main
+  # What the setup does for the builder. On a machine of its own, because it moves Xcode away.
+  setup:
+    runs-on: xcode-27
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: .github/xcode.sh
+      - run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+      # The commit for the trial, and one that can't be built.
+      - run: signer/builder/setup-test.sh 40286ffffb2dfe946777004365e315d905c9d7e0 0d29488fb06192bef6e14413ac57babcd1835cfb
