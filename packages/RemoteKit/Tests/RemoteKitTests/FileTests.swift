@@ -213,6 +213,13 @@ private final class HeldStream: ByteStream, @unchecked Sendable {
         #expect(host.saved.isEmpty)
     }
 
+    /// The system answers 0 for the larger number when its own service doesn't answer. 500 MB always stay free.
+    @Test(arguments: [(0, 35_000_000_000, 34_500_000_000), (40_000_000_000, 35_000_000_000, 39_500_000_000), (nil, 35_000_000_000, 34_500_000_000), (35_000_000_000, nil, 34_500_000_000),
+                      (0, 400_000_000, 0), (500_000_000, 500_000_000, 0), (0, 0, 0), (nil, nil, 0)] as [(Int64?, Int?, UInt64)])
+    func freeSpaceIsTheLargerOfWhatTheSystemSays(withCleared: Int64?, plain: Int?, room: UInt64) {
+        #expect(FileTransfers.room(withCleared: withCleared, plain: plain) == room)
+    }
+
     @Test func aFullDiskAndAnOlderAppAreSaidPlainly() async throws {
         let file = try temporaryFolder().appending(path: "a.bin")
         try noise(1000).write(to: file)
