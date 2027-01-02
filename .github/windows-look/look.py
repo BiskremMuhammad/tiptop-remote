@@ -10,7 +10,7 @@ from pathlib import Path
 
 GITHUB = "https://api.github.com"
 REPO, OWNER = os.environ.get("GITHUB_REPOSITORY", "BiskremMuhammad/tiptop-remote"), os.environ.get("GITHUB_REPOSITORY_OWNER", "BiskremMuhammad")
-FILES, SITE, LIST = "BiskremMuhammad/tiptop-updates", "https://tiptop.biskremer.com", "https://updates.tiptop.biskremer.com/windows.txt"
+FILES, SITE, LIST = "BiskremMuhammad/tiptop-updates", "https://tiptop-remote.com", "https://updates.tiptop.biskremer.com/windows.txt"
 TITLE, BOT = "The download for Windows isn't the expected one", "github-actions[bot]"
 
 

@@ -56,7 +56,7 @@ def pages(path):
 
 at = lambda text: datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 name = lambda login: urllib.parse.quote(login, safe="")
-SITE = os.environ.get("SITE", "https://tiptop.biskremer.com")
+SITE = os.environ.get("SITE", "https://tiptop-remote.com")
 # The repo, the release's tag and the file. The signer writes the slash in a tag as it is, others as %2F.
 FROM_US = r"https://github\.com/({})/releases/download/([^?#\"]+)/([^/?#\"]+)"
 wrong = {}   # what is wrong now: the title, and what to do
