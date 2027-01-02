@@ -154,6 +154,15 @@ static class Ui
         return button;
     }
 
+    /// Two answers that weigh the same, side by side. Neither is the one we would like.
+    public static Button Even(string text, Action pressed)
+    {
+        var button = Bare(text, pressed, 22);
+        (button.Background, button.FontSize, button.FontWeight, button.Padding, button.Height, button.HorizontalAlignment) = (Theme.Fill, Theme.Body, FontWeights.SemiBold, new Thickness(12, 0, 12, 2), 44, HorizontalAlignment.Stretch);
+        Sinks(button);
+        return button;
+    }
+
     /// Gives way a little under the mouse.
     public static void Sinks(Button button)
     {
@@ -504,7 +513,13 @@ static class Ui
     /// and a small arrow says so. What is below them always shows.
     public static Grid TallCard(string title, string note, params UIElement?[] content)
     {
-        var words = Column(14, Text(title, 20, null, FontWeights.SemiBold), note == "" ? null : Text(note, 15, Theme.Soft));
+        // It ends before the window does.
+        return Card(title, Scrolls(14, Column(14, Text(title, 20, null, FontWeights.SemiBold), note == "" ? null : Text(note, 15, Theme.Soft)), content), around: 24);
+    }
+
+    /// `words` scroll when there is no room for all of them, and what is below always shows.
+    public static Grid Scrolls(double spacing, StackPanel words, params UIElement?[] content)
+    {
         // Also inside a word that is longer than the line.
         foreach (var text in words.Children.OfType<TextBlock>()) text.TextWrapping = TextWrapping.Wrap;
         var scroll = new ScrollViewer { Content = words, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, UseSystemFocusVisuals = false, IsTabStop = false };
@@ -524,13 +539,12 @@ static class Ui
         scroll.ViewChanged += (_, _) => Follow();
         scroll.SizeChanged += (_, _) => Follow();
         words.SizeChanged += (_, _) => Follow();
-        var rest = Column(14, content);
+        var rest = Column(spacing, content);
         Grid.SetRow(rest, 1);
-        var inside = new Grid { RowSpacing = 14, Children = { scroll, more, rest } };
+        var inside = new Grid { RowSpacing = spacing, Children = { scroll, more, rest } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        // It ends before the window does.
-        return Card(title, inside, around: 24);
+        return inside;
     }
 
     /// Where the last line ends that fits into this height completely.
@@ -571,12 +585,17 @@ static class Ui
         };
         var lifted = Lift(panel);
         (lifted.Width, lifted.Margin, lifted.HorizontalAlignment, lifted.VerticalAlignment) = (400, new Thickness(around), HorizontalAlignment.Center, VerticalAlignment.Center);
-        // The keyboard stays in the card, and no button is ready to be pressed by a key that was meant for something else.
-        var card = new Grid { Background = Theme.Veil, TabFocusNavigation = KeyboardNavigationMode.Cycle, IsTabStop = true, UseSystemFocusVisuals = false, Children = { lifted } };
-        card.Loaded += (_, _) => { if (!IsInside(FocusManager.GetFocusedElement(card.XamlRoot) as DependencyObject, card)) card.Focus(FocusState.Programmatic); };
-        card.Tapped += (_, e) => e.Handled = true;
         AutomationProperties.SetName(panel, title);
         AutomationProperties.SetLiveSetting(panel, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Assertive);
+        return InFrontOfAll(lifted, Theme.Veil);
+    }
+
+    /// The keyboard stays in it, and no button is ready to be pressed by a key that was meant for something else.
+    public static Grid InFrontOfAll(Grid lifted, Brush veil)
+    {
+        var card = new Grid { Background = veil, TabFocusNavigation = KeyboardNavigationMode.Cycle, IsTabStop = true, UseSystemFocusVisuals = false, Children = { lifted } };
+        card.Loaded += (_, _) => { if (!IsInside(FocusManager.GetFocusedElement(card.XamlRoot) as DependencyObject, card)) card.Focus(FocusState.Programmatic); };
+        card.Tapped += (_, e) => e.Handled = true;
         return card;
     }
 

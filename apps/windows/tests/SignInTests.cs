@@ -239,6 +239,7 @@ await Test("one that was called off or taken back doesn't go in", async () =>
 {
     var pc = new PretendPc { Idle = TimeSpan.FromHours(1), Holds = new() };
     var updates = pc.Make();
+    Same(false, updates.IsNewest);
     var loading = updates.Tick();
     Same(("Downloading 1.27.0130, 40%", "Cancel"), (updates.Words, updates.Button));
     await updates.Press();
@@ -255,9 +256,16 @@ await Test("one that was called off or taken back doesn't go in", async () =>
     (pc.Build, pc.Idle) = (0, TimeSpan.FromMinutes(1));
     await pc.After(60 * 60);
     Same((false, true, "Up to date"), (updates.HasNewer, pc.IsThrownAway, updates.Words));
+    Same(true, updates.IsNewest);
+    // A look that failed says nothing about it.
+    pc.LooksWith = UpdateTrouble.Offline;
+    await pc.After(60 * 60);
+    Same(true, updates.IsNewest);
+    pc.LooksWith = null;
     // A newer one takes the place of one that is ready.
     pc.Build = 1901;
     await pc.After(60 * 60);
+    Same(false, updates.IsNewest);
     pc.Build = 1902;
     pc.IsThrownAway = false;
     await pc.After(60 * 60);
@@ -626,9 +634,28 @@ await Test("Wallpapers: other computers are asked only while the app is in front
     }
     Started(null).Hear(session, 8);
     Now(true, "unlocked is an answer too");
+    // Open is less: another window may be the active one. But it has to be seen, and nobody may have left.
+    var opened = 0;
+    front.Opened += () => opened++;
+    Same(true, front.IsOpen);
+    front.Activated(false);
+    Same((false, true, 0), (front.Is, front.IsOpen, opened));
+    front.Shown(false);
+    Same((false, 1), (front.IsOpen, opened));
+    front.Shown(true);
+    foreach (var (message, gone, here) in ((uint, nint, nint)[])[(session, 7, 8), (power, 4, 18), (session, 2, 1)])
+    {
+        front.Hear(message, gone);
+        Same(false, front.IsOpen);
+        front.Hear(message, here);
+        Same(true, front.IsOpen);
+    }
+    Same(8, opened);
+    Same(false, Started(null).IsOpen);
     Same(true, told.Count % 2 == 1 && told.Select((now, i) => now == (i % 2 == 0)).All(isRight => isRight));
     return Task.CompletedTask;
 });
+foreach (var (name, work) in WeeklyReportTests.All) await Test($"Weekly report: {name}", () => { work(); return Task.CompletedTask; });
 await Test("Opening: the computer that was pressed stays in front", () =>
 {
     // The first letter is the id, the rest the name.
@@ -967,15 +994,19 @@ await Test("Displays: what is shown, waited for and said", () =>
     var (seen, clock, asked) = Begun();
     var switched = new List<int?>();
     seen.Switched += switched.Add;
+    var chosen = 0;
+    seen.Chose += () => chosen++;
     Same("5", $"{seen.Shown}");
     Same(0, switched.Count);
     seen.ChooseNumber(1);
     seen.ChooseNumber(4);
     seen.ChooseNumber(0);
     Same("", string.Join(' ', asked));
+    Same(0, chosen);
     // First everything is let go, then it asks.
     seen.ChooseNumber(2);
     Same("let go 6", string.Join(' ', asked));
+    Same(1, chosen);
     clock.Pass(0.9);
     Same(null, seen.SlowNumber);
     clock.Pass(0.2);

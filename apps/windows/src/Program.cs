@@ -49,6 +49,8 @@ sealed partial class App : Application, IXamlMetadataProvider
     SystemNotices? notices;
     Updates? updates;
     NewVersions? versions;
+    /// It outlives an `AppModel`: what was answered and counted belongs to this PC.
+    WeeklyReport? report;
 
     public App(AppInstance instance)
     {
@@ -82,6 +84,7 @@ sealed partial class App : Application, IXamlMetadataProvider
         tray.Heard += window.Front.Hear;
         window.Front.Changed += () => { this.model!.Wallpapers.InFront(window.Front.Is); this.model.Notices?.Look(); };
         window.Front.Started(Native.IsLocked());
+        report = window.Report = OwnReport.Make(window, model, () => versions);
         Run(model);
         var isQuiet = Updates.IsBackQuietly() || Environment.GetCommandLineArgs().Contains(LoginItem.Quietly);
         if (!isQuiet) window.Activate();
@@ -120,6 +123,7 @@ sealed partial class App : Application, IXamlMetadataProvider
 
     void Run(AppModel model)
     {
+        model.Viewer.Report = report;
         window!.Show(model);
         model.Wallpapers.InFront(window.Front.Is);
         model.Host.Changed += tray!.Update;

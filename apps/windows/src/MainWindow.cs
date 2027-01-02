@@ -10,7 +10,7 @@ using Windows.System;
 
 namespace Tiptop;
 
-enum Page { Home, Look, Settings, Help, Licences }
+enum Page { Home, Look, Settings, Help, Licences, Report }
 
 sealed partial class MainWindow : Window
 {
@@ -26,6 +26,15 @@ sealed partial class MainWindow : Window
         get;
         set { field = value; if (value != null) value.Changed += ShowDot; }
     }
+    /// Null in a copy without a server.
+    public WeeklyReport? Report
+    {
+        get;
+        set { field = value; if (value != null) value.Changed += () => DispatcherQueue.TryEnqueue(Layout); }
+    }
+    readonly Microsoft.UI.Dispatching.DispatcherQueueTimer asks;
+    /// Somebody has the window in front of them since then.
+    long cameBack;
     /// On the icon of Help: a newer version waits. Each bar has its own, because the last one is still there while the next comes.
     Ellipse? dot;
     Button? helps;
@@ -34,7 +43,7 @@ sealed partial class MainWindow : Window
 
     readonly Grid root = new(), bar = new() { Height = 48, VerticalAlignment = VerticalAlignment.Top };
     readonly Border handle = new() { Background = Theme.Clear };
-    readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), help = new(), licences = new(), cards = new();
+    readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), help = new(), licences = new(), last = new(), cards = new();
     readonly ColumnDefinition captions = new() { Width = new GridLength(146) };
     /// What moves the window: a page that covers everything, or else what is below it.
     UIElement? pageDrag, drag;
@@ -50,6 +59,10 @@ sealed partial class MainWindow : Window
     public MainWindow()
     {
         Title = "Tiptop Remote";
+        asks = DispatcherQueue.CreateTimer();
+        asks.IsRepeating = false;
+        asks.Tick += (_, _) => AskForReports();
+        Front.Changed += () => { cameBack = Environment.TickCount64; OfferReports(); };
         Handle = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         ShowOnceDrawn();
         AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Tiptop.ico"));
@@ -66,6 +79,7 @@ sealed partial class MainWindow : Window
             // Closing the window must not cut off a device that is connected to this PC.
             e.Cancel = true;
             home?.Leave();
+            Report?.Answer(false);
             AppWindow.Hide();
         };
         Activated += (_, e) => { Front.Activated(e.WindowActivationState != WindowActivationState.Deactivated); Seen(); };
@@ -105,13 +119,13 @@ sealed partial class MainWindow : Window
     /// Another one takes the place of the last, and begins at home.
     public void Show(AppModel model)
     {
-        var last = behind;
+        var before = behind;
         (this.model, Page, question) = (model, Page.Home, null);
         (isSigningIn, isRecovering, codeCanWait) = (false, false, false);
-        foreach (var part in (FrameworkElement[])[settings, help, licences, bar]) (part.Parent as Panel)?.Children.Remove(part);
+        foreach (var part in (FrameworkElement[])[settings, help, licences, last, bar]) (part.Parent as Panel)?.Children.Remove(part);
         home = new(model, this);
-        behind = new(new Grid { Children = { home, settings, help, licences, bar } }) { IsCovered = Ui.InFront != null };
-        if (last == null)
+        behind = new(new Grid { Children = { home, settings, help, licences, last, bar } }) { IsCovered = Ui.InFront != null };
+        if (before == null)
         {
             root.Children.Add(behind);
             root.Children.Add(cards);
@@ -120,7 +134,7 @@ sealed partial class MainWindow : Window
             // Also when somebody makes all text in Windows larger.
             buttons.SizeChanged += (_, _) => FitBar();
         }
-        else root.Children[root.Children.IndexOf(last)] = behind;
+        else root.Children[root.Children.IndexOf(before)] = behind;
         void Follow()
         {
             if (model.Account?.IsActive == true) isSigningIn = false;
@@ -193,27 +207,29 @@ sealed partial class MainWindow : Window
         if (model == null || home == null) return;
         var (isHome, isInside) = (Page is Page.Home or Page.Look, home.IsInside);
         if (home.IsHitTestVisible != isHome || home.Opacity != (isHome ? 1 : 0)) Motion.Fade(home, isHome);
-        settings.Show(Page == Page.Settings ? Page : null, () => new SettingsView(model, this), from: 0);
+        settings.Show(Page is Page.Settings or Page.Report ? Page.Settings : null, () => new SettingsView(model, this), from: 0);
         help.Show(Page is Page.Help or Page.Licences ? Page.Help : null, () => new HelpView(() => Go(Page.Licences), Versions, model.Settings), from: 0);
         licences.Show(Page == Page.Licences ? Page : null, () => new LicencesView(), from: 0);
-        // Help stays as it was behind the licences, at the same place.
-        var isSeen = Page == Page.Licences ? Visibility.Collapsed : Visibility.Visible;
-        if (help.Visibility != isSeen)
+        this.last.Show(Page == Page.Report ? Page : null, () => Report?.Newest is { } sent ? new LastReportView(sent) : null, from: 0);
+        // Help stays as it was behind the licences, at the same place, and Settings behind the last report.
+        void Behind(Slot page, bool isCovered, bool isBack, Action returns)
         {
-            help.Visibility = isSeen;
-            if (isSeen == Visibility.Visible)
-            {
-                Motion.Arrive(help, from: 0);
-                // Once what had the keyboard is gone.
-                if (Page == Page.Help) DispatcherQueue.TryEnqueue(() => help.Children.OfType<HelpView>().FirstOrDefault()?.Return());
-            }
+            var isSeen = isCovered ? Visibility.Collapsed : Visibility.Visible;
+            if (page.Visibility == isSeen) return;
+            page.Visibility = isSeen;
+            if (isCovered) return;
+            Motion.Arrive(page, from: 0);
+            // Once what had the keyboard is gone.
+            if (isBack) DispatcherQueue.TryEnqueue(() => returns());
         }
+        Behind(help, Page == Page.Licences, Page == Page.Help, () => help.Children.OfType<HelpView>().FirstOrDefault()?.Return());
+        Behind(settings, Page == Page.Report, Page == Page.Settings, () => settings.Children.OfType<SettingsView>().FirstOrDefault()?.Return());
 
         captions.Width = new GridLength(CaptionWidth);
         bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
         // While somebody picks a look, there is only the "Done" of that.
         buttons.Show(home.IsBusy || Page == Page.Look ? null : (model, Page, model.First, home.Device != null, home.HasChoice, Theme.IsDark), () => !isHome
-            ? Ui.Quiet("Done", () => Go(Page == Page.Licences ? Page.Help : Page.Home)).On(VirtualKey.Escape)
+            ? (Page == Page.Report ? Ui.Quiet("Back", () => Go(Page.Settings)) : Ui.Quiet("Done", () => Go(Page == Page.Licences ? Page.Help : Page.Home))).On(VirtualKey.Escape)
             // The first pages have one way on, and one that leaves them for later.
             : model.First is { } first ? Ui.Across(4, ThemeSwitch(model), first == FirstPage.Welcome ? Ui.Quiet("Not now", () => { model.SkipWelcome(); home.Update(); }).On(VirtualKey.Escape) : null)
             : Ui.Across(4, home.Device == null ? null : (changeLook = Ui.Quiet("Change look", () => Go(Page.Look))), home.HasChoice ? (style = new(home.SwitchStyle)).Button : null, theme = ThemeSwitch(model), HelpButton(), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
@@ -233,6 +249,8 @@ sealed partial class MainWindow : Window
                 // From one page to the next, what is behind must not shine through.
                 isStill: cards.Children.FirstOrDefault() is StepPage);
         else if (model.Notices is { Card: { } after } notices) cards.Show(after, () => AccountCards.Clicked(after, notices.EndClick), from: 0);
+        // Last of all, and never over an open computer.
+        else if (Report is { IsAsking: true } report && !home.IsBusy) cards.Show(report, () => ReportCard.Make(report), from: 0);
         else
         {
             // While the last one goes away, the keyboard may go back to what was behind it.
@@ -247,12 +265,31 @@ sealed partial class MainWindow : Window
         if (Ui.InFront != null && behind is { IsCovered: false } && root.XamlRoot is { } shown)
             foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(shown)) popup.IsOpen = false;
         if (behind != null) behind.IsCovered = Ui.InFront != null;
+        OfferReports();
         var page = cards.Children.FirstOrDefault() as StepPage;
         page?.Refresh();
         var part = page is { IsLoaded: true } ? page.Drag : null;
         if (part == pageDrag) return;
         pageDrag = part;
         if (!IsFull) Drag();
+    }
+
+    /// Whether nothing else is going on.
+    bool MayAskForReports => Report is { IsDue: true } && Front.Is && Page == Page.Home && Ui.InFront == null && model is { First: null, IsBusy: false } && home is { IsBusy: false };
+
+    /// Whoever just came back wants something else first, and the way out of a computer has to be over. It comes only once, so somebody has to see it.
+    void OfferReports()
+    {
+        if (!MayAskForReports) { asks.Stop(); return; }
+        if (asks.IsRunning) return;
+        asks.Interval = TimeSpan.FromMilliseconds(Math.Max(1000, 10_000 - (Environment.TickCount64 - cameBack)));
+        asks.Start();
+    }
+
+    void AskForReports()
+    {
+        var isInMiddle = NameField.IsOpen || root.XamlRoot is not { } shown || VisualTreeHelper.GetOpenPopupsForXamlRoot(shown).Count > 0;
+        if (MayAskForReports && !isInMiddle) Report!.Ask(); else OfferReports();
     }
 
     /// From light to dark and back in one click.

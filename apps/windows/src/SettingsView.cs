@@ -106,10 +106,16 @@ sealed partial class SettingsView : UserControl
     {
         const string idle = "Close when I stop using it";
         var settings = model.Settings;
-        return Ui.Panel("", PinRows(hasPin), model.Account is { IsActive: true } account ? RecoveryRow(account) : null,
+        var mine = Ui.Panel("", PinRows(hasPin), model.Account is { IsActive: true } account ? RecoveryRow(account) : null,
             model.Account?.IsActive == true && model.Notices is { } notices ? NoticesRow(notices) : null,
             Ui.Row(idle, Note(idle, "Also when this PC locks"), Ui.Choice(idle, [(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], settings.IdleMinutes, minutes => Keep(idle, settings.TryIdleMinutes(minutes)))));
+        reports = model.Viewer.Report is { } report ? new ReportRows(report, () => { LeavePin(); window.Go(Page.Report); }) : null;
+        return Ui.Column(24, mine, reports);
     }
+
+    ReportRows? reports;
+    /// Back from the last report the keyboard is where it was.
+    public void Return() { Fill(); DispatcherQueue.TryEnqueue(() => reports?.Return()); }
 
     static FrameworkElement RecoveryRow(AccountModel account)
     {

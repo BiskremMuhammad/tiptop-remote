@@ -14,6 +14,7 @@ sealed class ClipboardSync
     readonly Func<bool?>? isLocked;
     readonly DispatcherQueueTimer timer;
     uint seen;
+    readonly uint first;
     bool stopped, wasOn, wasLocked;
 
     /// `sendsCurrent`: the person opening a computer expects what they just copied to be there; the other side only sends what is
@@ -23,13 +24,17 @@ sealed class ClipboardSync
     {
         (this.isOn, this.send, this.copied, this.isLocked) = (isOn, send, copied, isLocked);
         wasOn = isOn();
-        seen = Native.GetClipboardSequenceNumber() - (sendsCurrent ? 1u : 0);
+        first = Native.GetClipboardSequenceNumber();
+        seen = first - (sendsCurrent ? 1u : 0);
         timer = queue.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(400);
         timer.Tick += (_, _) => Check();
         timer.Start();
         Check();
     }
+
+    /// What went out last was copied after this began, and not before.
+    public bool IsFresh => seen != first;
 
     public void Stop() { stopped = true; timer.Stop(); }
 
@@ -55,13 +60,15 @@ sealed class ClipboardSync
         if (!string.IsNullOrEmpty(text) && System.Text.Encoding.UTF8.GetByteCount(text) <= Limit) send(text);
     }
 
-    public void Receive(string text)
+    /// Whether it is on the clipboard now.
+    public bool Receive(string text)
     {
-        if (stopped || !isOn()) return;
-        if (!ClipboardText.Write(text, isSecret: false)) return;
+        if (stopped || !isOn()) return false;
+        if (!ClipboardText.Write(text, isSecret: false)) return false;
         seen = Native.GetClipboardSequenceNumber();
         // It took the place of files that were copied here.
         copied?.Invoke([]);
+        return true;
     }
 }
 

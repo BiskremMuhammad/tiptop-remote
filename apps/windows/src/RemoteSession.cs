@@ -13,6 +13,9 @@ sealed class RemoteSession : Observable, ScreenEvents
     public bool IsSlow { get; private set; }
     /// With the reason, if there is something to explain.
     public event Action<OpeningProblem?>? Ended;
+    /// The first picture is on the screen, and something was used. Only for the weekly report: never what was copied, typed or sent.
+    public event Action? Pictured;
+    public event Action<WeeklyNote.Use>? Used;
 
     public readonly SharedFiles Files;
     public readonly SeenDisplays Displays;
@@ -37,9 +40,11 @@ sealed class RemoteSession : Observable, ScreenEvents
     public RemoteSession(DispatcherQueue queue, Session session, string name, Settings settings, Viewer.Listener events) : base(queue)
     {
         (this.session, this.settings, Name) = (session, settings, name);
-        clipboard = new(queue, sendsCurrent: true, () => settings.ShareClipboard, text => session.SendClipboard(text));
+        clipboard = new(queue, sendsCurrent: true, () => settings.ShareClipboard, text => { if (session.SendClipboard(text) && clipboard?.IsFresh == true) Used?.Invoke(WeeklyNote.Use.Clipboard); });
         Files = new(queue, session, name);
+        Files.Goes += () => Used?.Invoke(WeeklyNote.Use.Files);
         Displays = new(LetGo, session.ShowDisplay, Later, session.SecondsSincePiece);
+        Displays.Chose += () => Used?.Invoke(WeeklyNote.Use.SecondDisplay);
         Pictures = new(Displays, session.ShowPreviews, () => screen is { } now ? Task.Run(() => now.Still()) : Task.FromResult<StillPicture?>(null));
         ticker = queue.CreateTimer();
         ticker.Interval = TimeSpan.FromSeconds(1);
@@ -70,7 +75,9 @@ sealed class RemoteSession : Observable, ScreenEvents
         var display = session.ShownDisplay();
         // First one wants to see where one is.
         if (Displays.IsOther(display)) ZoomTo(1, 0, 0);
+        var isFirst = !HasPicture;
         HasPicture = true;
+        if (isFirst) Pictured?.Invoke();
         AskZoom();
         Displays.Sees(display);
         Notify();
@@ -89,6 +96,7 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     void Tick()
     {
+        LookAtKeys();
         // A big file may take longer than the person stays. Nobody is using it: any key, click or movement on this PC counts.
         var quiet = Math.Min(Native.Idle().TotalSeconds, screen?.QuietSeconds() ?? double.MaxValue);
         if (settings.IdleMinutes > 0 && quiet > settings.IdleMinutes * 60 && !Files.IsBusy) { End(OpeningProblem.Unused); return; }
@@ -120,7 +128,9 @@ sealed class RemoteSession : Observable, ScreenEvents
         timer.Start();
         return timer.Stop;
     }
-    public void Received(string text) => clipboard.Receive(text);
+    public void Received(string text) { if (clipboard.Receive(text)) Used?.Invoke(WeeklyNote.Use.Clipboard); }
+    /// Whether Alt went over as Command, or the other way round. The engine says no more than that.
+    void LookAtKeys() { if (screen?.HasSwappedKeys() == true) Used?.Invoke(WeeklyNote.Use.KeyMapping); }
     /// They can open it again from where they read this.
     public void Lost() => End(Words.WhyEnded(session.Problem()));
     public void Leave() => End(null);
@@ -129,6 +139,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     {
         if (isOver) return;
         isOver = true;
+        LookAtKeys();
         ticker.Stop();
         clipboard.Stop();
         Displays.End();
@@ -141,7 +152,7 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     /// 1 shows all of the picture. What is at `x`, `y` in the panel stays there.
     public double Zoom { get; private set; } = 1;
-    public void ZoomTo(double to, double x, double y) { if (screen != null && !isOver) Zoom = screen.Zoom(to, x, y); }
+    public void ZoomTo(double to, double x, double y) { if (screen == null || isOver) return; Zoom = screen.Zoom(to, x, y); if (!ZoomSteps.IsFit(Zoom)) Used?.Invoke(WeeklyNote.Use.Zoom); }
     /// In a very large window the most is a little less, and the engine doesn't tell. Where nothing had to change, this changes nothing.
     void AskZoom() { if (Zoom > 1) ZoomTo(Zoom, 0, 0); }
     /// Moves a zoomed picture right and down. How far it really went: exactly nothing where its edge is there already.

@@ -89,16 +89,17 @@ sealed partial class HelpView : UserControl
         return Ui.Row("Update automatically", note, toggle);
     }
 
-    /// All of the row can be pressed. The arrow leads out of the app, the chevron to a page in it.
-    static Button Link(string title, bool isInBrowser, Action pressed, string note = "")
+    /// All of the row can be pressed. The arrow leads out of the app, the chevron to a page in it. `note` stands at the end, `below` under the title.
+    internal static Button Link(string title, bool isInBrowser, Action pressed, string note = "", string below = "")
     {
         var icon = Ui.Glyph(isInBrowser ? "\uE72A" : "\uE76C", 12).With(down: VerticalAlignment.Center);
         icon.MirroredWhenRightToLeft = true;
         // Windows has no arrow that points up and out.
         if (isInBrowser) (icon.RenderTransformOrigin, icon.RenderTransform) = (new Windows.Foundation.Point(0.5, 0.5), new RotateTransform { Angle = -45 });
         AutomationProperties.SetAccessibilityView(icon, AccessibilityView.Raw);
-        var row = Ui.Bare(Ui.Row(title, "", note == "" ? icon : Ui.Across(8, Ui.Line(note, Theme.Small, Theme.Soft), icon)), pressed, Theme.Corner.Inner).Named(title);
+        var row = Ui.Bare(Ui.Row(title, below, note == "" ? icon : Ui.Across(8, Ui.Line(note, Theme.Small, Theme.Soft), icon)), pressed, Theme.Corner.Inner).Named(title);
         if (isInBrowser) AutomationProperties.SetHelpText(row, note == "" ? "Opens in your browser" : $"{note}. Opens in your browser");
+        else if (below != "") AutomationProperties.SetHelpText(row, below);
         (row.HorizontalAlignment, row.HorizontalContentAlignment, row.VerticalContentAlignment) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
         // Between the lines above and below. Outside of them the group would cut it off.
         row.FocusVisualMargin = new Thickness(-8, 4, -8, 4);

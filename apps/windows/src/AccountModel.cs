@@ -58,7 +58,7 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount, INoticeAcco
     /// Only the way they came by would free this sign-in, so it has to be known. When new keys are due they may have gone back, and the page is still there for them.
     public bool CanStartOwn => (State.CanStartOwn || State.NeedsNewKeys != null) && SignedInWith != null;
 
-    static string? Built(string key) => Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(one => one.Key == key)?.Value is { Length: > 0 } value ? value : null;
+    public static string? Built(string key) => Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(one => one.Key == key)?.Value is { Length: > 0 } value ? value : null;
 
     /// The server's address is part of the build: `-p:TiptopServer=…`. Without one there are no accounts, and pairing still works.
     public static AccountModel? Make(DispatcherQueue queue, AppModel app, AsNew? asNew)

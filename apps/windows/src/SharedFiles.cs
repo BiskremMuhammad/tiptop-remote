@@ -91,8 +91,12 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
         Notify();
     }
 
+    /// One goes over, in either direction.
+    public event Action? Goes;
+
     public void Moved(FileProgress now)
     {
+        if (now.State is not FileState.Stopped) Goes?.Invoke();
         lastMoved = Environment.TickCount64;
         moving.RemoveAll(one => one.Id == now.Id);
         // From now on the same files are news again.
