@@ -176,6 +176,7 @@ async function isItGood(browser) {
     await says('.times table', /31 May 125 hours .*10 May Not known 3 May 31 hours/, 'the table says the same')
     const starts = await tab.locator('.times table tr').evaluateAll(all => all.map(one => { const last = document.createRange(); last.selectNodeContents(one.lastChild); return Math.round(last.getBoundingClientRect().x) }))
     must(new Set(starts).size === 1, 'the heading begins right above its values')
+    await says('.rank', /Where Same network 34 Another network 22 Both 14/, 'only what an app can know of where')
     await says('.asks', /Mostly from a phone or tablet/, 'from what')
   })
   await see(SMALL, async (tab, says) => {
@@ -195,6 +196,10 @@ async function isItGood(browser) {
   await fix({ lost: [13, 9] }, /reached every goal/, 'and one just reached is reached')
   await fix({ worked: 438 }, /Openings fail|The computer/, 'nor is 96.9 already 97')
   await fix({ lost, picture: [10, 10, 30, 20] }, /The picture comes late On 50 of 70/, 'late comes before lost')
+  await see(change({ rougher: [0, 0, 0] }), async (tab, says) => {
+    must(!/Is the picture good|sharp/.test(await tab.locator('#main').innerText()), 'as long as no app tells how sharp it was, the page doesn’t speak of it')
+    await says('.fix', /reached every goal of this part/, 'nor is it a goal')
+  })
   await fix({ rougher: [41, 19, 10] }, /The picture gets less sharp On 29 of 70/, 'less sharp')
   await fix({ days: [40, 20, 14, 10] }, /Too few use it often 24 of 84/, 'not often')
   await fix({ worked: 430, failed: { ...SMALL.last.failed, line: [9, 4] } }, /Openings fail 5 of 100\. No reason is common/, 'no common reason')

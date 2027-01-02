@@ -102,7 +102,7 @@ function judged(last) {
     blurs && ['The picture gets less sharp', `On ${saw - always} of ${saw} devices.`],
     rare && ['Too few use it often', `${often} of ${notes} devices on 3 days or more.`],
   ].filter(Boolean).map(words => ['bad', 'Fix this first', ...words])[0] ?? ['good', 'Nothing urgent', 'It works well',
-    isOver ? `More connections got lost than the goal allows, but on fewer than ${COMMON} devices.` : told && saw ? 'That week reached every goal of this part.' : 'That week reached every goal that we could measure.']
+    isOver ? `More connections got lost than the goal allows, but on fewer than ${COMMON} devices.` : told ? 'That week reached every goal of this part.' : 'That week reached every goal that we could measure.']
   return { why, told, quick, saw, always, often, enough, per, fails, first, is: good => !enough ? 'early' : good ? 'good' : 'bad', late, drops, blurs, rare }
 }
 
@@ -132,7 +132,7 @@ function good({ day, weeks, month, isFalse, last }) {
         rank('Less sharp, for a slow line', named(['Never', 'In some sessions', 'In most'], rougher), saw, 'long')),
       question('', 'How do they use it?', '', '', fromWhat(last) && large(fromWhat(last), `of the ${notes.toLocaleString('en')} devices that share`),
         el('div', { class: 'thirds' },
-          el('div', {}, groups.length > 0 && rank('From', bySize.map(one => [KINDS_THERE[one.kind], one.notes]), notes), rank('Where', named(['At home', 'Elsewhere', 'Both'], line), notes)),
+          el('div', {}, groups.length > 0 && rank('From', bySize.map(one => [KINDS_THERE[one.kind], one.notes]), notes), rank('Where', named(['Same network', 'Another network', 'Both'], line), notes)),
           el('div', {}, rank('To', named(['Mac', 'Windows'], computers), notes), rank('Version', named(['Newest', 'One before', 'Older', 'Not known'], app), notes)),
           rank('What they used', Object.entries(last.used).map(([id, count]) => [USES[id], count]).sort((a, b) => b[1] - a[1]), notes))))]
 }
