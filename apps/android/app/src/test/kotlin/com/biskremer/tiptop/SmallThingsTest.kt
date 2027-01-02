@@ -46,7 +46,7 @@ class SmallThingsTest {
         assertEquals(Page.Home, Page.Look.with(hasComputer = false))
         for (page in Page.entries) assertEquals(page, page.with(hasComputer = true))
         assertEquals(Page.Settings, Page.Settings.with(hasComputer = false))
-        for (page in Page.entries) assertEquals(if (page == Page.Licences) Page.Help else Page.Home, page.back)
+        for (page in Page.entries) assertEquals(when (page) { Page.Licences -> Page.Help; Page.Report -> Page.Settings; else -> Page.Home }, page.back)
     }
 
     @Test fun `light or dark leaves the top row first, and only when there is no room`() {

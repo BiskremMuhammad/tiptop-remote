@@ -133,6 +133,11 @@ impl ViewerSession {
         session
     }
 
+    /// Over this network, and not through the account server's relay.
+    pub fn is_direct(&self) -> bool {
+        !self.sender.is_relayed()
+    }
+
     /// Why it ended, or `None` while it is open. Usually `Closed`.
     pub fn problem(&self) -> Option<Error> {
         self.problem.get().cloned()

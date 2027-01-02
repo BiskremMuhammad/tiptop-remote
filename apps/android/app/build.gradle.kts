@@ -73,6 +73,7 @@ dependencies {
     implementation(libs.play.base)
     implementation(libs.play.tasks)
     testImplementation(libs.junit)
+    testImplementation(libs.json)
     testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)

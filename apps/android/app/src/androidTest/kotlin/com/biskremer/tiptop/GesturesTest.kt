@@ -44,7 +44,7 @@ class GesturesTest {
         override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) { heard += "key ${usage.toString(16)} ${if (down) "down" else "up"}" }
         override fun text(typed: String) { heard += "text $typed" }
         override fun releaseAll() {}
-        override fun sendClipboard(text: String) {}
+        override fun sendClipboard(text: String) = true
         override fun send(files: List<com.biskremer.tiptop.engine.PickedFile>) {}
         override fun fetchFiles(id: UInt) {}
         override fun stopFiles(id: UInt) {}

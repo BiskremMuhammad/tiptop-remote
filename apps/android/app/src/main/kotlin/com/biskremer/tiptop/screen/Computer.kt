@@ -4,6 +4,7 @@ import android.view.Surface
 import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProgress
+import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.PickedFile
 import com.biskremer.tiptop.engine.SmallPicture
 
@@ -13,6 +14,10 @@ interface Computer {
     val key: ByteArray
     val name: String
     val listener: Listener
+    /** For the weekly report. */
+    val way get() = Way(null, true)
+    /** `system`: what it says it runs. `isDirect`: over this network, and not through our server. */
+    class Way(val system: HostSystem?, val isDirect: Boolean)
 
     interface Listener {
         /** All of these may come from any thread. */
@@ -58,7 +63,8 @@ interface Computer {
     /** What the on-screen keyboard typed, in any language. */
     fun text(typed: String)
     fun releaseAll()
-    fun sendClipboard(text: String)
+    /** False when it didn't go: it is empty or too long. */
+    fun sendClipboard(text: String): Boolean
     /** To the Downloads folder over there. */
     fun send(files: List<PickedFile>)
     /** Gets what was copied over there. It goes to Downloads. */

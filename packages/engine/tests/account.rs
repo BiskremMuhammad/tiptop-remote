@@ -824,10 +824,12 @@ async fn the_nearest_way_with_the_stored_key_is_taken() {
         let met = reach(&key, address, relay()).await.unwrap();
         assert!(begun.elapsed() < Duration::from_secs(6), "{address:?}");
         assert_eq!(phone.viewer_key.used(), asked, "nobody is asked before");
-        assert!(me.open(met, &picked).await.is_ok(), "{address:?}");
+        let opened = me.open(met, &picked).await.unwrap();
         assert_eq!(phone.viewer_key.used(), asked + 1, "and then once");
-        let through_relay = usize::from(address != to(near));
-        assert_eq!(calls(), before + through_relay, "{address:?}");
+        let through_relay = address != to(near);
+        assert_eq!(calls(), before + usize::from(through_relay), "{address:?}");
+        let knows = opened.into_channel().sender.is_relayed();
+        assert_eq!(knows, through_relay, "{address:?}");
     }
 
     // A no is a no.

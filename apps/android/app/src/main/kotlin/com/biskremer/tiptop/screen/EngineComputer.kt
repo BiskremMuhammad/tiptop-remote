@@ -42,6 +42,7 @@ class EngineComputer(
 ) : Computer {
     override val key = session.host().key
     override val name = session.host().name
+    override val way get() = Computer.Way(session.host().system, session.isDirect())
 
     /** Guards what follows: the screen may go away while a picture is on its way to it. */
     private val lock = ReentrantLock()
@@ -177,7 +178,7 @@ class EngineComputer(
     override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) { if (down && Usages.modifier(usage) == 0) inVain(); session.key(usage.toUShort(), down, isRepeat, modifiers.toUByte()) }
     override fun text(typed: String) { inVain(); session.typeText(typed) }
     override fun releaseAll() = session.releaseAll()
-    override fun sendClipboard(text: String) { session.sendClipboard(text) }
+    override fun sendClipboard(text: String) = session.sendClipboard(text)
     override fun send(files: List<PickedFile>) = session.sendFiles(files)
     override fun fetchFiles(id: UInt) = session.fetchFiles(id)
     override fun stopFiles(id: UInt) = session.stopFiles(id)

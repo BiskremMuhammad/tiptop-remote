@@ -35,6 +35,8 @@ use tokio::{
 use profile::{Introduction, Profile};
 pub use relay::RelayStream;
 use server::Server;
+#[cfg(feature = "uniffi")]
+pub(crate) use server::safe_host;
 pub use service::*;
 use wire::*;
 

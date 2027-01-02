@@ -43,13 +43,13 @@ import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
 import kotlinx.coroutines.delay
 
-enum class Page { Home, Look, Settings, Help, Licences }
+enum class Page { Home, Look, Settings, Help, Licences, Report }
 
 /** Over the page with the computers, which rests behind it. */
-internal val Page.isInFront get() = this == Page.Settings || this == Page.Help || this == Page.Licences
+internal val Page.isInFront get() = this == Page.Settings || this == Page.Help || this == Page.Licences || this == Page.Report
 
 /** Where "Done" and the back gesture lead. */
-internal val Page.back get() = if (this == Page.Licences) Page.Help else Page.Home
+internal val Page.back get() = when (this) { Page.Licences -> Page.Help; Page.Report -> Page.Settings; else -> Page.Home }
 
 /** Without a computer there is no look to pick, and no "Done" to leave that page. */
 internal fun Page.with(hasComputer: Boolean) = if (this == Page.Look && !hasComputer) Page.Home else this
@@ -78,9 +78,12 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
     /** A page or card of the account is in front of everything, also of the other cards. */
     val accountAsks = account != null && (notices?.card != null || account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting || account.own.isOpen ||
         if (account.phase == Account.Phase.Active) account.needsNewRecoveryCode && !codeCanWait else signingIn)
-    /** Last of all, and never over something that is being opened. */
-    val offers = notices?.offersNow == true && page == Page.Home && !isWelcome && viewer.opening == null && session == null && viewer.codeCheck == null && removing == null
-    val asks = accountAsks || offers || viewer.codeCheck != null || removing != null
+    val report = model.report
+    /** For what comes last of all, and never over something that is being opened. */
+    val isFree = page == Page.Home && !isWelcome && viewer.opening == null && session == null && viewer.codeCheck == null && removing == null && report?.isAsking != true
+    val offers = notices?.offersNow == true && isFree
+    val asks = accountAsks || offers || viewer.codeCheck != null || removing != null || report?.isAsking == true
+    if (report != null) AsksForReports(report, model.isInUse, session != null, isFree && !asks)
     LaunchedEffect(isSecret) { secret(isSecret) }
     LaunchedEffect(uncovered) { full(uncovered) }
     val focus = LocalFocusManager.current
@@ -113,14 +116,18 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
                 CompositionLocalProvider(LocalReachable provides !asks) { LinkButton("Leave") { waiting.leave() } }
             }
         }
-        AnimatedVisibility(page == Page.Settings, Modifier.zIndex(2f).behind(asks), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
-            CompositionLocalProvider(LocalReachable provides !asks) { SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }) { page = Page.Home; typesPin = false } }
+        AnimatedVisibility(page == Page.Settings || page == Page.Report, Modifier.zIndex(2f).behind(asks || page == Page.Report), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
+            CompositionLocalProvider(LocalReachable provides (!asks && page != Page.Report)) { SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }, { page = Page.Report }) { page = Page.Home; typesPin = false } }
         }
         // It stays behind the licences, at the same place.
         AnimatedVisibility(page == Page.Help || page == Page.Licences, Modifier.zIndex(2f).behind(asks || page == Page.Licences), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
             CompositionLocalProvider(LocalReachable provides (!asks && page != Page.Licences)) { HelpView(model.updates, { page = Page.Licences }) { page = Page.Home } }
         }
         AnimatedVisibility(page == Page.Licences, Modifier.zIndex(2.5f).behind(asks), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { CompositionLocalProvider(LocalReachable provides !asks) { LicencesView { page = page.back } } }
+        AnimatedVisibility(page == Page.Report, Modifier.zIndex(2.5f).behind(asks), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { CompositionLocalProvider(LocalReachable provides !asks) { LastReportPage(report?.last) { page = page.back } } }
+        AnimatedVisibility(report?.isAsking == true, Modifier.zIndex(3f).behind(accountAsks), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
+            if (report != null) CompositionLocalProvider(LocalReachable provides !accountAsks) { BackHandler(!accountAsks) { report.answer(false) }; ReportCard(report::answer) }
+        }
         AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f).behind(accountAsks), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             // Kept while the card fades away.
             val check = remember { viewer.codeCheck } ?: return@AnimatedVisibility

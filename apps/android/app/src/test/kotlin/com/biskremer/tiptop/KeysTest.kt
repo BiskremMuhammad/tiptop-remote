@@ -34,7 +34,7 @@ class KeysTest {
         override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) { sent += "${usage.toString(16)}${if (isRepeat) "*" else if (down) "+" else "-"}$modifiers" }
         override fun text(typed: String) { sent += "“$typed”" }
         override fun releaseAll() { sent += "all" }
-        override fun sendClipboard(text: String) {}
+        override fun sendClipboard(text: String) = true
         override fun send(files: List<com.biskremer.tiptop.engine.PickedFile>) {}
         override fun fetchFiles(id: UInt) {}
         override fun stopFiles(id: UInt) {}

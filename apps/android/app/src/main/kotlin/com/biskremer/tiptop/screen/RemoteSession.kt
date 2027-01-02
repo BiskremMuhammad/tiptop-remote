@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.Settings
+import com.biskremer.tiptop.WeeklyNote
 import com.biskremer.tiptop.engine.Display
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.SmallPicture
@@ -38,6 +39,11 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     /** Covers the picture and then says so. */
     var covering: ((done: () -> Unit) -> Unit)? = null
 
+    /** The first picture is on the screen. */
+    var onPicture: (() -> Unit)? = null
+    /** Which parts of Tiptop the person uses, for the weekly report. Never with what. */
+    var used: ((WeeklyNote.Use) -> Unit)? = null
+
     private val slowness = Slowness()
     /** Of the newest answer, and when that came. */
     @Volatile private var roundTrip: Double? = null
@@ -53,6 +59,8 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
         this.computer = computer
         if (isOver) return computer.leave()   // it ended before it began
         keys = KeySender(computer) { settings.altIsCommand }
+        keys.swapped = { used?.invoke(WeeklyNote.Use.KeyMapping) }
+        displays.chose = { used?.invoke(WeeklyNote.Use.SecondDisplay) }
         touch()
         answered = SystemClock.elapsedRealtime()
         clock = scope.launch {
@@ -86,7 +94,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     private fun main(work: () -> Unit) { scope.launch(Dispatchers.Main.immediate) { if (!isOver) work() } }
 
     override fun size(width: Int, height: Int) = main { size = width to height }
-    override fun shown() { if (!hasPicture) main { hasPicture = true } }
+    override fun shown() { if (!hasPicture) main { if (!hasPicture) { hasPicture = true; onPicture?.invoke() } } }
     override fun displays(now: List<Display>) = main { displays.listed(now); pictures.look() }
     override fun cover() {
         val done = CountDownLatch(1)

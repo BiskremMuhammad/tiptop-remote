@@ -19,6 +19,8 @@ object TiptopLink {
     /** WhatsApp. Opened as it stands here, as are the next ones: nothing about this copy, the device or the account goes along, and no message is written. */
     const val SUPPORT = "https://wa.me/201550799688"
     const val PRIVACY = "$ADDRESS/privacy"
+    /** What the weekly report has in it, and why. */
+    const val REPORT = "https://tiptop-remote.com/privacy#better"
     /** Who makes Tiptop. */
     const val DEVELOPER = "https://biskremer.com"
 }

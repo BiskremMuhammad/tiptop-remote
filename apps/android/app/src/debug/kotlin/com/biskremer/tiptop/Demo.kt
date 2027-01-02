@@ -34,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * Shows every screen without another computer. Debug builds only: the release build has an empty one in its place.
@@ -66,6 +67,7 @@ import kotlinx.coroutines.launch
  * | `own` | how "Start your own" and "Take off" end: `made`, `closed`, `failed`, `offline`, `unsure`, `once`, `pairs`. Without it they work |
  * | `slow` | `1`: the connection to an open computer is slow |
  * | `update` | as a copy from Google Play: `here`, `none`, `offline` or `broken` is what a look for a newer version finds. With `nostore` one is here, and Google Play doesn't open |
+ * | `report` | the weekly report, which never goes out from here. `ask`: the question, `off` or `on`: the switch, `sent`: one went out, `third`: two computers were opened, so after the next one the question comes |
  * | `name` | what the first computer is called instead of "MacBook Air" |
  */
 object Demo {
@@ -103,8 +105,32 @@ object Demo {
         return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null).also { model ->
             made = WeakReference(model)
             intent.getStringExtra("update")?.let { model.updates = pretendUpdates(it, settings, scope, context) }
+            intent.getStringExtra("report")?.let { model.report = pretendReport(it, scope, context) }
             intent.getStringExtra("notices")?.let { model.notices = PretendNotices.make(it, account!!, context.applicationContext as TiptopApp, scope) }
         }
+    }
+
+    private fun pretendReport(scene: String, scope: CoroutineScope, context: Context): WeeklyReport {
+        require(scene in setOf("ask", "off", "on", "sent", "third")) { "No such report: $scene" }
+        val folder = context.noBackupFilesDir.resolve("report-demo").apply { deleteRecursively() }
+        val memory = object : WeeklyReport.Memory {
+            override var wasAsked = scene != "ask" && scene != "third"
+            override var opened = when (scene) { "ask" -> 3; "third" -> 2; else -> 0 }
+            override var isOn = scene == "on" || scene == "sent"
+        }
+        if (memory.isOn) {
+            val week = JSONObject().put("since", 0).put("weeks", JSONObject())
+            if (scene == "sent") {
+                val count = NoteCount(
+                    12, 9, 0, mapOf(WeeklyNote.Reason.NoAnswer to 2, WeeklyNote.Reason.Line to 1), mapOf(WeeklyNote.Picture.To2 to 9), 85 * 60.0, setOf(0, 1, 3, 4), 8, 1,
+                    setOf(WeeklyNote.System.Mac), setOf(WeeklyNote.Use.Clipboard, WeeklyNote.Use.Zoom),
+                )
+                week.put("last", count.note(0, WeeklyNote.Version.Newest, firstNote = false, firstInBlock = false).json()).put("lastOn", NoteWeek.start(1)).put("sent", 0)
+            }
+            folder.mkdirs()
+            folder.resolve("week.json").writeText(week.toString())
+        }
+        return WeeklyReport(folder, memory, scope, { WeeklyNote.Version.Newest }, null).also { if (scene == "ask") it.ask() }
     }
 
     private fun pretendUpdates(what: String, settings: Settings, scope: CoroutineScope, context: Context): Updates {

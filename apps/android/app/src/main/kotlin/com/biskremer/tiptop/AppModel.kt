@@ -35,6 +35,11 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
     var notices: Notices? = null
     /** Null for a copy that Google Play can't bring a newer one for. */
     var updates: Updates? = null
+    /** Null without an account server. The app's, and the same one when another model takes this one's place. */
+    var report: WeeklyReport? = null
+        set(value) { field = value; viewer.report = value }
+    /** Somebody has the app in front, unlocked. */
+    var isInUse by mutableStateOf(false); private set
     /** Off in a test with one fixed computer, so that it can't open a real one nearby. */
     var looksAround = true
 
@@ -42,13 +47,14 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
         isBlocked = finder != null && !Finder.isAllowed(context)
         if (looksAround) finder?.start()
         account?.resume()
+        report?.resume()
     }
 
     /** In the background nothing stays open. Opening again asks again. */
     fun wentAway() = turns.sleep()
 
     /** Somebody has the app in front, unlocked. */
-    fun inUse(isIt: Boolean) { wallpapers.inUse(isIt); viewer.isInUse = isIt; updates?.inUse(isIt) { viewer.session == null } }
+    fun inUse(isIt: Boolean) { isInUse = isIt; wallpapers.inUse(isIt); viewer.isInUse = isIt; updates?.inUse(isIt) { viewer.session == null } }
 
     /** Another one takes its place, with other keys and the same storage. */
     fun retire() { notices?.stop(); updates?.inUse(false) { false }; turns.end() }
@@ -57,6 +63,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
         viewer.closeAll()
         finder?.stop()
         account?.pause()
+        report?.pause()
     }
 
     /** Awake while the app is on the screen. After its end nothing wakes it again: its engine could still write where the next one keeps its account. */
@@ -99,7 +106,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             wallpapers.whenKept = art::keep
             // Computers may also say on a visit which system they run.
             wallpapers.whenChanged = service::refresh
-            return AppModel(settings, art, service, wallpapers, account, scope, opener, Finder(context) { service.found(it); wallpapers.found(it) }).also { model -> model.updates = Updates.real(context.applicationContext, settings, scope); account?.let { SystemNotices.start(context.applicationContext as TiptopApp, it, scope).let { notices -> model.notices = notices; it.leaving = notices::leave } } }
+            return AppModel(settings, art, service, wallpapers, account, scope, opener, Finder(context) { service.found(it); wallpapers.found(it) }).also { model -> model.report = (context.applicationContext as TiptopApp).report; model.updates = Updates.real(context.applicationContext, settings, scope); account?.let { SystemNotices.start(context.applicationContext as TiptopApp, it, scope).let { notices -> model.notices = notices; it.leaving = notices::leave } } }
         }
 
         /** What the person called this device, such as "My Pixel". */

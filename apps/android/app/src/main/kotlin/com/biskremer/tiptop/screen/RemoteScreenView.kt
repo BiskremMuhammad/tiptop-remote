@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
+import com.biskremer.tiptop.WeeklyNote
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -85,7 +86,11 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     /** How much larger than the room there is. */
     var zoom by mutableFloatStateOf(1f); private set
-    private fun zoomBy(factor: Float, around: Point) { viewport.zoomBy(factor, around); zoom = viewport.zoom }
+    private fun zoomBy(factor: Float, around: Point) {
+        viewport.zoomBy(factor, around)
+        zoom = viewport.zoom
+        if (!Viewport.isFit(zoom)) session.used?.invoke(WeeklyNote.Use.Zoom)
+    }
 
     /** To the next step, or without one back to all of it. */
     fun step(larger: Boolean?) {

@@ -13,6 +13,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,6 +73,15 @@ class UpdatesTest {
         updates.check(); scope.runCurrent(); assertEquals(Note.UpToDate, updates.note)
         wait(11); answer = Answer.Useless; updates.front()
         assertEquals(3, looks); assertEquals(Note.None, updates.note)
+    }
+
+    @Test fun `it is the newest only when the last look that got an answer says so`() {
+        answer = Answer.NoNetwork
+        val updates = updates()
+        fun look(now: Answer) = run { answer = now; updates.check(); scope.runCurrent(); updates.isNewest }
+        assertFalse(updates.isNewest); assertFalse(look(Answer.NoNetwork))
+        assertTrue(look(read(1617))); assertTrue(look(Answer.NoNetwork))
+        assertFalse(look(read(1700)))
     }
 
     @Test fun `what went wrong is only said after a press`() {

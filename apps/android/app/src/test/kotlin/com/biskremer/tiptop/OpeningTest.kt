@@ -125,6 +125,55 @@ class OpeningTest {
         assertEquals("Each time it asked", ways.size, asking.questions)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `the weekly report hears how each opening went, and not of a pairing`() = test { viewer, asking, a, _ ->
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            val device = ReportDevice()
+            device.report.set(true)
+            viewer.report = device.report
+            suspend fun press(ends: suspend () -> Unit) { viewer.open(a); settle(); ends(); settle(); assertNull(viewer.session); assertNull(viewer.opening) }
+            press { viewer.cancel() }
+            press { viewer.refused(OpeningProblem.CannotAsk, opens); asking.refusal = EngineException.Cancelled(); asking.yes.complete(Unit) }
+            for (error in listOf(EngineException.Denied(DenialReason.UNKNOWN_DEVICE), EngineException.Platform("NoInternet: "), EngineException.Cancelled())) { asking.refusal = error; press {} }
+            asking.refusal = null
+            press { viewer.session!!.leave() }
+            press { viewer.session!!.ended(OpeningProblem.Ended) }
+            press { viewer.session!!.run { shown(); shown(); used?.invoke(WeeklyNote.Use.Zoom); ended(OpeningProblem.StoppedAnswering) } }
+            press { viewer.session!!.shown(); viewer.closeAll() }
+            viewer.found(listOf(Nearby("c", "c", "", 3, "laptop-slim")))
+            viewer.open(viewer.devices.first { it.id == "c" }); settle()
+            viewer.session!!.run { shown(); leave() }
+            device.goOut(0)
+            val note = device.sent.single()
+            assertEquals(listOf(6, 2, 1), listOf(note.opened, note.worked, note.lost))
+            assertEquals(mapOf(WeeklyNote.Reason.Pin to 1, WeeklyNote.Reason.NotAllowed to 1, WeeklyNote.Reason.Line to 2), note.failed.filterValues { it > 0 })
+            assertEquals(setOf(WeeklyNote.Use.Zoom), note.used.filterValues { it }.keys)
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a fault in the weekly report touches no opening`() = test { viewer, asking, a, _ ->
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            val device = ReportDevice()
+            device.report.set(true)
+            viewer.report = device.report
+            device.breaks = true
+            asking.yes.complete(Unit)
+            viewer.open(a); settle()
+            viewer.asks(false, opens); settle()
+            val session = viewer.session!!
+            session.shown(); session.used?.invoke(WeeklyNote.Use.Files)
+            assertTrue(session.hasPicture)
+            session.leave(); settle()
+            assertNull(viewer.session); assertEquals(1, asking.questions)
+            asking.refusal = EngineException.Denied(DenialReason.DECLINED)
+            viewer.open(a); settle()
+            assertEquals(OpeningProblem.SaidNo.words, viewer.problem?.words)
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun `many taps are one question`() = test { viewer, asking, a, b ->
         repeat(5) { viewer.open(a) }
         viewer.open(b); yield()

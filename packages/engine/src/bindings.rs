@@ -130,6 +130,17 @@ pub async fn newest_version(platform: DevicePlatform) -> Newest {
         .unwrap_or(Newest::Unclear)
 }
 
+/// Brings a weekly note to the account server at `server`, as `packages/protocol/NOTE.md` has it. Once, and whatever becomes of
+/// it, nobody hears. Call it only after the person's yes, and after the note was marked as sent.
+#[uniffi::export]
+pub async fn send_note(server: String, note: String) {
+    let _ = run(async move {
+        crate::note::send(&server, note).await;
+        Ok(())
+    })
+    .await;
+}
+
 /// This device. Make one and keep it.
 #[derive(uniffi::Object)]
 pub struct Tiptop {
@@ -721,6 +732,11 @@ pub struct Session {
 impl Session {
     pub fn host(&self) -> Peer {
         self.inner.host.clone()
+    }
+
+    /// Over this network, and not through the account server's relay. For the weekly note.
+    pub fn is_direct(&self) -> bool {
+        self.inner.is_direct()
     }
 
     /// Why it ended, or `None` while it is open. Usually `Closed`. Worth telling the person: `NeedsUpdate`,
