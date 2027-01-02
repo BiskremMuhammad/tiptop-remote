@@ -68,13 +68,19 @@ struct ReportRows: View {
     let report: WeeklyReport
     let showLast: () -> Void
     private static let title = "Share how Tiptop works for you", last = "See the last report"
+    #if os(iOS)
+    /// Right below its title, as the words of every row. What can be pressed stays as high as a finger needs.
+    private static let close: CGFloat = -12
+    #else
+    private static let close: CGFloat = 0
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
             Beside(spacing: 24, alignment: .leading) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(Self.title).fontWeight(.medium)
-                    ReportLink()
+                    ReportLink().padding(.vertical, Theme.isHuge ? 0 : Self.close)
                 }
                 if !Theme.isHuge { Spacer(minLength: 0) }
                 Switch(Self.title, Binding { report.isOn } set: { report.set($0) }).comesIntoView()

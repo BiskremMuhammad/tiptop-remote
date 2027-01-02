@@ -26,7 +26,7 @@ struct Demo {
         return Updates(showing: state, isWaiting: asked == "waiting", isTester: tester == "in", asked: tester == "asked" ? String(repeating: "0", count: 32) : nil, isBusy: isBusy)
     }
     /// TIPTOP_REPORT=ask, off, on or sent shows the weekly report: its question, or what Settings has.
-    static let report = ProcessInfo.processInfo.environment["TIPTOP_REPORT"].flatMap(WeeklyReport.Scene.init).map(WeeklyReport.pretend)
+    static let report = ProcessInfo.processInfo.environment["TIPTOP_REPORT"].flatMap(WeeklyReport.Scene.init).map { WeeklyReport.pretend($0, .mac) }
     static func ifAsked() throws -> Demo? { try mode == nil ? nil : Demo() }
 
     private init() throws {

@@ -15,6 +15,8 @@ final class KeySender {
     @ObservationIgnored var interrupts: (() -> Void)?
     /// Whether what is typed may go out now. It may wait for a click after a change of the display, and then it is gone. `isRepeat`: of a held key.
     @ObservationIgnored var mayType: ((_ isRepeat: Bool) -> Bool)?
+    /// For the weekly report.
+    @ObservationIgnored var used: ((WeeklyNote.Use) -> Void)?
     @ObservationIgnored private let channel: SecureChannel
     /// What is down on a connected keyboard.
     @ObservationIgnored private var down: [UInt16] = []
@@ -44,6 +46,7 @@ final class KeySender {
         // Shift and the like alone are no typing.
         guard Self.meaning[usage] != nil || mayType?(false) != false else { return }
         down.append(usage)
+        if usage != key { used?(.keyMapping) }
         send(usage, down: true)
         stopRepeating()
         guard Self.meaning[usage] == nil else { return }

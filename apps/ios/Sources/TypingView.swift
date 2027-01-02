@@ -91,7 +91,7 @@ final class TypingView: UIView, UITextInput, UIScribbleInteractionDelegate, Clos
         isSending = true
         defer { isSending = false }
         // Spoken words are no shortcut.
-        if stretch.isSpoken { keys.letGo() }
+        if stretch.isSpoken { keys.letGo(); keys.used?(.dictation) }
         for act in acts {
             switch act {
             case .type(let text): keys.type(text)

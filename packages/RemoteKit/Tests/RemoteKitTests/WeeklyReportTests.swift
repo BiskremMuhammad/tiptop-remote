@@ -43,11 +43,15 @@ import Testing
         func goOut(after week: Int) async throws {
             now = NoteWeek.start(week + 1)
             report.look()
-            now = NoteWeek.start(week + 1).addingTimeInterval(24 * 60 * 60 + 30)
+            now = NoteWeek.start(week + 1).addingTimeInterval(24 * 60 * 60 - 60)
             let before = raw.count
+            report.look()
+            now += 60
             report.look()
             for _ in 0..<200 where raw.count == before { try await Task.sleep(for: .milliseconds(5)) }
         }
+        /// The app stays open, and looks once a minute.
+        func stay(_ minutes: Int) { for _ in 0..<minutes { pass(60); report.look() } }
         /// Long enough for something that mustn't come.
         func settle() async throws { try await Task.sleep(for: .milliseconds(50)) }
     }
@@ -229,13 +233,101 @@ import Testing
         device.report.set(true)
         device.open()
         device.now = NoteWeek.start(1).addingTimeInterval(5 * 24 * 60 * 60)
-        let next = device.start()
-        next.look(); device.pass(200); next.look()
+        device.report = device.start()
+        device.report.look(); device.stay(5)
         try await device.settle()
         #expect(device.raw.isEmpty)
-        device.pass(140); next.look()
+        device.stay(1)
         for _ in 0..<200 where device.raw.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         #expect(device.raw.count == 1)
+    }
+
+    /// A phone's app is open for a minute or two at a time, and may be stopped in between.
+    @Test func openOnlyForMomentsItGoesOutAllTheSame() async throws {
+        let device = Device()
+        device.report.set(true)
+        device.now = NoteWeek.start(1).addingTimeInterval(3 * 24 * 60 * 60)
+        // 330 seconds are to wait.
+        var rounds = 0
+        while device.raw.isEmpty, rounds < 12 {
+            if rounds % 2 == 0 { device.report = device.start() } else { device.report.pause(); device.now += 2 * 60 * 60; device.report.resume() }
+            device.report.look()
+            device.stay(2)
+            try await device.settle()
+            rounds += 1
+        }
+        #expect(device.raw.count == 1 && rounds == 3)
+    }
+
+    /// Its moment is in a minute, and the app is left.
+    private func almost(_ device: Device) {
+        device.report.set(true)
+        device.now = NoteWeek.start(1); device.report.look()
+        device.now = NoteWeek.start(1).addingTimeInterval(24 * 60 * 60 - 60); device.report.look()
+    }
+
+    @Test func theMomentPassesWhileSomebodyIsAwayForTwoMinutes() async throws {
+        let device = Device()
+        almost(device)
+        device.report.pause(); device.pass(120); device.report.resume()
+        device.report.look(); device.stay(5)
+        try await device.settle()
+        #expect(device.raw.isEmpty)
+        device.stay(1)
+        try await device.settle()
+        #expect(device.raw.count == 1)
+    }
+
+    @Test func aMomentRightAfterComingBackWaitsForAMinute() async throws {
+        let device = Device()
+        almost(device)
+        device.report.pause(); device.pass(50); device.report.resume()
+        device.pass(59); device.report.look()
+        try await device.settle()
+        #expect(device.raw.isEmpty)
+        device.pass(1); device.report.look()
+        try await device.settle()
+        #expect(device.raw.count == 1)
+    }
+
+    @Test func withThreeSecondsLeftItWaitsForAMinuteAllTheSame() async throws {
+        for isStartedAgain in [false, true] {
+            let device = Device()
+            device.chance = 3.0 / 540
+            device.report.set(true)
+            device.now = NoteWeek.start(1).addingTimeInterval(3 * 24 * 60 * 60)
+            // 63 seconds, and 60 of them go by.
+            device.report.look(); device.stay(1)
+            device.report.pause(); device.now += 3600
+            if isStartedAgain { device.report = device.start() } else { device.report.resume() }
+            device.report.look(); device.pass(59); device.report.look()
+            try await device.settle()
+            #expect(device.raw.isEmpty)
+            device.pass(1); device.report.look()
+            try await device.settle()
+            #expect(device.raw.count == 1)
+        }
+    }
+
+    @Test func nothingGoesOutInTheBackground() async throws {
+        let device = Device()
+        almost(device)
+        device.report.begins(); device.report.showsPicture()
+        device.report.pause()
+        device.stay(30)
+        device.report.ends(nil)
+        // Nor when the app stood still and nobody said so.
+        let other = Device()
+        almost(other)
+        other.pass(150); other.report.look()
+        try await device.settle()
+        #expect(device.raw.isEmpty && other.raw.isEmpty)
+    }
+
+    @Test func theIPhoneTellsDictation() {
+        let note = NoteCount(opened: 1, worked: 1, used: ["dictation"]).note(0, kind: .ios, app: .unknown, tells: WeeklyNote.Use.allCases, firstNote: false, firstInBlock: false)
+        #expect(note.used == ["clipboard": false, "files": false, "secondDisplay": false, "keyMapping": false, "dictation": true, "zoom": false])
+        #expect(note.rows.contains(.init(name: "Used", value: "Dictation")) && note.rows.contains(.init(name: "This device", value: "iPhone or iPad")))
     }
 
     @Test func afterTheFollowingWeekItIsThrownAway() async throws {

@@ -938,6 +938,72 @@ final class TiptopUITests: XCTestCase {
         picture("lock-used-up")
     }
 
+    /// The weekly report: its question, the switch, and the last one.
+    func testWeeklyReport() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "devices", "TIPTOP_REPORT": "ask"])
+        XCTAssert(app.staticTexts["Help make Tiptop better"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["Settings"].exists && app.buttons["Settings"].isHittable, "Nothing behind it can be reached")
+        sleep(2)
+        picture("report-question")
+        press("Share")
+        XCTAssert(app.staticTexts["Help make Tiptop better"].waitForNonExistence(timeout: 5))
+        press("Settings")
+        let on = app.switches["Share how Tiptop works for you"]
+        XCTAssert(on.waitForExistence(timeout: 10))
+        XCTAssertEqual(on.value as? String, "1")
+        XCTAssert(app.staticTexts["Nothing sent yet."].exists)
+        on.switches.firstMatch.exists ? on.switches.firstMatch.tap() : on.tap()
+        XCTAssert(app.staticTexts["Nothing sent yet."].waitForNonExistence(timeout: 5))
+        sleep(1)
+        picture("report-off")
+        start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "devices", "TIPTOP_REPORT": "sent"])
+        press("Settings")
+        let last = app.buttons["See the last report"]
+        XCTAssert(last.waitForExistence(timeout: 10))
+        if !last.isHittable { app.swipeUp() }
+        sleep(1)
+        picture("report-sent")
+        last.tap()
+        XCTAssert(app.staticTexts["The last report"].waitForExistence(timeout: 5))
+        sleep(1)
+        picture("report-last")
+        press("Back")
+        XCTAssert(last.waitForExistence(timeout: 5))
+    }
+
+    /// Leaving the app for a moment doesn't end the session, and the question waits for its end.
+    func testTheQuestionWaitsForTheEnd() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "yes", "TIPTOP_REPORT": "third"])
+        let question = app.staticTexts["Help make Tiptop better"]
+        press("Open")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        sleep(3)
+        XCUIDevice.shared.press(.home)
+        sleep(4)
+        app.activate()
+        XCTAssert(screen.waitForExistence(timeout: 20))
+        XCTAssertFalse(question.waitForExistence(timeout: 12), "Never over an open computer")
+        press("Leave")
+        XCTAssert(question.waitForExistence(timeout: 10))
+        press("Don’t share")
+        XCTAssert(question.waitForNonExistence(timeout: 5))
+    }
+
+    /// The computer closed while the app was away.
+    func testTheQuestionIsNotTheFirstThingOnComingBack() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "yes", "TIPTOP_REPORT": "third", "TIPTOP_STAYS": "2"])
+        press("Open")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        sleep(3)
+        XCUIDevice.shared.press(.home)
+        sleep(6)
+        app.activate()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+        let question = app.staticTexts["Help make Tiptop better"]
+        XCTAssertFalse(question.waitForExistence(timeout: 5))
+        XCTAssert(question.waitForExistence(timeout: 20))
+    }
+
     func testUnlocking() {
         start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "yes"])
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))

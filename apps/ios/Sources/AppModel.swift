@@ -9,6 +9,8 @@ final class AppModel {
     /// Nil when this copy was built without a server.
     let account: AccountService?
     let firstStart: FirstStartMemory
+    /// Nil without a server that could take one.
+    let report: WeeklyReport?
     /// Nil without an account server.
     private(set) var notices: Notices?
     @ObservationIgnored private var isAway = false
@@ -29,6 +31,8 @@ final class AppModel {
         if let demo = try Demo.ifAsked() {
             (viewer, pin, account, firstStart) = (demo.viewer, demo.pin, demo.account, FirstStartMemory(demo: FirstStartMemory.scene))
             notices = SystemNotices.demo(demo.account)
+            report = Demo.report
+            viewer.report = report
             return
         }
         #endif
@@ -64,6 +68,18 @@ final class AppModel {
             try AccountService(server: $0, lists: PlainLists(folder), viewerKey: own.viewer, deviceKey: own.device, name: name, platform: .ios, look: nil)
         }
         firstStart = FirstStartMemory()
+        report = AccountSetup.server.flatMap(ReportSender.init).map { sender in
+            #if DEBUG
+            let send: (@Sendable (Data) async -> Void)? = nil
+            #else
+            let send: (@Sendable (Data) async -> Void)? = { await sender.send($0) }
+            #endif
+            // The App Store updates the app, and doesn't tell it whether there is a newer one.
+            return WeeklyReport(folder: folder.appending(path: "WeeklyReport"), kind: .ios, tells: WeeklyNote.Use.allCases, version: { .unknown }, send: send)
+        }
+        viewer.report = report
+        // Until the app is in front. iOS may start it in the background.
+        report?.pause()
         if let account { join(account, own) }
         search()
     }
@@ -106,6 +122,7 @@ final class AppModel {
     /// An opening ends. An open computer stays connected behind the lock for a moment, see `BehindLock`. `mayStay`: a lock lies over the app.
     func wentAway(mayStay: Bool) {
         isAway = true
+        report?.pause()
         viewer.isInUse = false
         viewer.cancel()
         account?.pause()
@@ -161,6 +178,7 @@ final class AppModel {
     func didUnlock() { viewer.session?.comeBack() }
 
     func cameBack() {
+        report?.resume()
         guard isAway else { return }
         isAway = false
         // The app may have stood still since long ago.

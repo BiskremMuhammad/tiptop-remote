@@ -60,6 +60,7 @@ final class RemoteScreenView: UIView {
         layer.addSublayer(video)
         layer.addSublayer(arrow)
         typing.keys = keys
+        keys.used = { [controls] in controls.used?($0) }
         keys.interrupts = { [weak self] in self?.typing.interrupt() }
         addSubview(typing)
         addMouse()
