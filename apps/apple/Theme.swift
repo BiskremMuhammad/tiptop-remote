@@ -192,6 +192,15 @@ struct MainButton: ButtonStyle {
     }
 }
 
+/// Two answers that weigh the same, side by side. Neither is the one we would like.
+struct EvenButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: Theme.body, weight: .semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+            .padding(.horizontal, 12).padding(.vertical, Theme.isLarge ? 8 : 0).frame(maxWidth: .infinity, minHeight: max(44, Theme.tap + 6)).background(Theme.fill, in: .capsule)
+            .contentShape(.capsule).scaleEffect(configuration.isPressed ? 0.97 : 1).animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
 struct LinkButton: ButtonStyle {
     var inBar = false
     /// In a row of Settings. Below the row's words, with the largest text, it starts where they do.

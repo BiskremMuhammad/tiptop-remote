@@ -12,6 +12,8 @@ final class ClipboardSync {
     private var here: CopiedHere
     private var wasOn = ClipboardSync.isOn
     private var timer: Timer?
+    /// A text that was copied since then went over, either way. Never which one.
+    var shared: (() -> Void)?
 
     /// The person opening a device expects what they just copied to be there; the other side only sends what is copied from now on.
     /// `onFiles`: files were copied here, or with an empty list, something else was.
@@ -44,6 +46,7 @@ final class ClipboardSync {
         // Finder adds the names of copied files as text. Nobody wants to paste those.
         guard isShared, files.isEmpty, let text = board.string(forType: .string), !text.isEmpty, text.utf8.count <= Clipboard.limit else { return }
         try? channel.send(.clipboard, json: Clipboard(text: text))
+        shared?()
     }
 
     func receive(_ clipboard: Clipboard) {
@@ -52,6 +55,7 @@ final class ClipboardSync {
         board.prepareForNewContents(with: .currentHostOnly)
         board.setString(clipboard.text, forType: .string)
         here.received(board.changeCount)
+        shared?()
         // They took the place of files that were copied here.
         onFiles([])
     }

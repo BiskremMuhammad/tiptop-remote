@@ -62,6 +62,8 @@ final class ViewerService {
     @ObservationIgnored private var pressedDevice: Device?
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored weak var account: AccountService? { didSet { account?.left = { [weak self] in self?.wallpapers?.signedOut(); self?.signedOut() } } }
+    /// Hears how openings went, and has no say in them. Nil where nothing is ever reported.
+    @ObservationIgnored var report: WeeklyReport?
     /// Nil in the demo.
     @ObservationIgnored private(set) var wallpapers: WallpaperRounds?
     /// The same for the screen, with the switches.
@@ -212,13 +214,17 @@ final class ViewerService {
         wallpapers?.isBusy = true
         forgetProblem()
         let expected: Data? = if case .known(let key, _) = picked { key } else { nil }
+        // Pairing isn't counted.
+        if expected != nil { report?.begins() }
         let prompt = BiometricPrompt()
         self.prompt = prompt
         attempt = Task { [self] in
+            // Said before, if there was a reason.
+            defer { if session == nil { report?.ends(nil) } }
             defer { questions.end(isOpen: session != nil); attempt = nil; wallpapers?.isBusy = session != nil; refresh(); pictures.look() }
             do {
                 let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, accountKeys: accountKeys, pin: pin, prompt: prompt, wallpapers: wallpapers?.store,
-                                                        asks: { await self.questions.asks($0) },
+                                                        asks: { await self.questions.asks($0); if !$0 { await self.report?.answered() } },
                                                         askPIN: { _, question in await self.questions.askPIN(question) },
                                                         confirmCode: { host, code in await self.questions.confirm(host: host, code: code) })
                 let proved = try await authenticator.reach(picked, by: ways(to: device))
@@ -230,10 +236,14 @@ final class ViewerService {
                     return
                 }
                 let session = RemoteSession(channel: channel, name: questions.name)
+                report?.letIn(peer.system, isDirect: proved.isDirect)
+                session.onPicture = { [report] in report?.showsPicture() }
+                session.controls.used = { [report] in report?.uses($0) }
                 session.onEnd = { [weak self, weak session] reason in
                     guard let self, let session, self.session === session else { return }
                     self.session = nil
                     openKey = nil
+                    report?.ends(reason)
                     if let reason { say(reason, about: device.id) }
                     questions.closed()
                     wallpapers?.isBusy = opening != nil
@@ -250,6 +260,7 @@ final class ViewerService {
                 // Removed after it was pressed.
                 sayGone(device.id, questions.name)
             } catch AuthError.denied(.unknownDevice) {
+                report?.ends(.notSignedInThere)
                 if let expected { wallpapers?.isUnknown(at: Peer.id(of: expected)) }
                 // It proved who it is and said it doesn't know this device. Then pairing again is the only way in, so it shows up as new.
                 if let expected, let peer = store.peer(withKey: expected), peer.fromAccount == true {
@@ -259,6 +270,7 @@ final class ViewerService {
                     sayGone(device.id, questions.name)
                 }
             } catch {
+                report?.ends(OpeningProblem(error))
                 say(OpeningProblem(error), about: device.id)
             }
         }
@@ -314,7 +326,10 @@ final class ViewerService {
     /// It is a new one, and the PIN is no way to pair.
     var isPairing: Bool { questions.saidYes }
 
-    func answerPIN(_ reply: PINAnswer) { questions.answerPIN(reply) }
+    func answerPIN(_ reply: PINAnswer) {
+        if case .pin = reply { report?.answered() }
+        questions.answerPIN(reply)
+    }
 
     /// With the yes, the page has the name that the computer gave itself too.
     func answerCode(_ matches: Bool) { questions.answerCode(matches); refresh() }

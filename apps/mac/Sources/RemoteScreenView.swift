@@ -412,7 +412,9 @@ final class RemoteScreenView: NSView {
     // MARK: Keyboard
 
     private func sendKey(_ event: NSEvent, down: Bool, isRepeat: Bool = false) {
-        guard let usage = MacKeyCodes.usage(forKeyCode: event.keyCode).map({ KeySwap.isOn ? KeySwap.swap($0) : $0 }) else { return }
+        guard let key = MacKeyCodes.usage(forKeyCode: event.keyCode) else { return }
+        let usage = KeySwap.isOn ? KeySwap.swap(key) : key
+        if usage != key { controls.used?(.keyMapping) }
         try? channel.send(.key, json: Key(usage: usage, down: down, isRepeat: isRepeat, modifiers: modifiers(event)))
     }
 
@@ -438,6 +440,7 @@ final class RemoteScreenView: NSView {
     private func sendOwn(_ usage: UInt16, down: Bool) {
         if down { passCommand() }
         let swap = KeySwap.isOn, others = modifiers(MacKeyCodes.flags(flags.rawValue, without: usage)), own: Modifiers = (usage == OwnKey.rightOption) != swap ? .option : .command
+        if swap { controls.used?(.keyMapping) }
         try? channel.send(.key, json: Key(usage: swap ? KeySwap.swap(usage) : usage, down: down, isRepeat: false, modifiers: down ? others.union(own) : others))
     }
 

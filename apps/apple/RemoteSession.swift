@@ -16,6 +16,8 @@ final class RemoteSession {
     let controls = SessionControls()
     let displays: SessionDisplays
 
+    /// The first one is there.
+    @ObservationIgnored var onPicture: (() -> Void)?
     @ObservationIgnored var onEnd: ((OpeningProblem?) -> Void)?
     @ObservationIgnored private let channel: SecureChannel
     @ObservationIgnored private let meter = Meter()
@@ -37,6 +39,12 @@ final class RemoteSession {
         clipboard = ClipboardSync(channel: channel, sendsCurrent: true)
         files = SharedFiles(channel: channel, computer: name)
         screen.start(clipboard)
+        // After the clipboard was made, which sends at once what was copied before.
+        #if os(macOS)
+        clipboard.shared = { [controls] in controls.used?(.clipboard) }
+        #endif
+        files.moved = { [controls] in controls.used?(.files) }
+        displays.chose = { [controls] in controls.used?(.secondDisplay) }
         controls.choiceChanged = { [displays] in displays.isChoiceOpen = $0 }
         displays.live = { [screen] in if #available(macOS 14.4, iOS 17.4, *) { screen.renderer.displayedPixelBuffer() } else { nil } }
         idle = IdleClose { [weak self] reason in
@@ -157,7 +165,7 @@ final class RemoteSession {
         }
     }
 
-    private func pictureArrived() { hasPicture = true }
+    private func pictureArrived() { hasPicture = true; onPicture?() }
     /// Before the first picture goes there. Another display has a renderer of its own, so that the old picture stays until the new one can be seen.
     private func turn(to config: VideoConfig) -> AVSampleBufferVideoRenderer {
         let size = CGSize(width: config.width, height: config.height), display = config.display

@@ -15,14 +15,20 @@ struct SettingsView: View {
     private enum Page: Hashable { case account, thisMac, security, experience }
     @State private var page: Page?
     @State private var isTyping = false
+    @State fileprivate var showsReport = false
     private var shown: Page { page ?? (model.account == nil ? .thisMac : .account) }
 
     var body: some View {
-        ScrollViewReader { reader in pages.environment(\.focusScroll, reader) }
-        .background(Backdrop())
-        .overlay(alignment: .topTrailing) {
-            Button("Done", action: done).buttonStyle(QuietButton()).keyboardShortcut(isTyping ? nil : .cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
+        ZStack {
+            ScrollViewReader { reader in pages.environment(\.focusScroll, reader) }
+            .background(Backdrop())
+            .overlay(alignment: .topTrailing) {
+                Button("Done", action: done).buttonStyle(QuietButton()).keyboardShortcut(isTyping || showsReport ? nil : .cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
+            }
+            .opacity(showsReport ? 0 : 1).disabled(showsReport).accessibilityHidden(showsReport)
+            if showsReport, let sent = model.report?.last { LastReportPage(sent: sent) { showsReport = false }.transition(.opacity) }
         }
+        .animation(Theme.quick, value: showsReport)
         .onPreferenceChange(IsTypingName.self) { now in MainActor.assumeIsolated { isTyping = now } }
         .task { await model.host.watchPermissions() }
         // The person may answer the system's question, or change it in its settings, beside this window.
@@ -52,14 +58,17 @@ struct SettingsView: View {
 
 private extension SettingsView {
     var security: some View {
-        Panel {
-            PINRow(pin: model.pin, viewer: model.viewer)
-            if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
-            if let notices = model.notices, notices.isOffered { Line(); NoticesRow(notices: notices) }
-            Line()
-            Row("Close when I stop using it", "Also when this Mac locks") {
-                Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)
+        VStack(spacing: 28) {
+            Panel {
+                PINRow(pin: model.pin, viewer: model.viewer)
+                if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
+                if let notices = model.notices, notices.isOffered { Line(); NoticesRow(notices: notices) }
+                Line()
+                Row("Close when I stop using it", "Also when this Mac locks") {
+                    Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)
+                }
             }
+            if let report = model.report { Panel { ReportRows(report: report) { showsReport = true } } }
         }
     }
     var experience: some View {

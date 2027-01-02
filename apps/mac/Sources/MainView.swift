@@ -12,13 +12,16 @@ struct MainView: View {
     private var isOther: Bool { page == .settings || page == .help }
     private var asksPairing: Bool { model.viewer.codeCheck != nil || model.host.request != nil }
     /// Then nothing on the home page or in an open computer can be reached, also not with the keyboard or VoiceOver.
-    private var isBehind: Bool { isOther || asksAccount || asksPairing }
+    private var isBehind: Bool { isOther || asksAccount || asksPairing || asksReport }
+    private var asksReport: Bool { model.report?.isAsking == true }
+    /// Last of all questions, and only when nothing is open or opens.
+    private var mayAskReport: Bool { model.report?.isDue == true && isAtHome && !asksAccount && updates?.asked == nil && !model.isBusy }
     private var isAtHome: Bool { page == .home && !asksPairing && model.viewer.pressed == nil && model.viewer.opening == nil && model.viewer.session == nil }
 
     var body: some View {
         ZStack {
             Backdrop()
-            HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, isCovered: asksAccount || model.host.request != nil, hasUpdate: updates?.isOffered == true, page: $page) { signingIn = true }
+            HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, isCovered: asksAccount || asksReport || model.host.request != nil, hasUpdate: updates?.isOffered == true, page: $page) { signingIn = true }
                 .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).disabled(isBehind)
                 // As one container: without it, `accessibilityHidden(false)` brings back everything that is hidden inside, such as the computers behind an open one.
                 .accessibilityElement(children: .contain).accessibilityHidden(isBehind)
@@ -28,10 +31,17 @@ struct MainView: View {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
             if page == .help { HelpPage(done: { page = .home }, licences: Bundle.main.url(forResource: "mac", withExtension: "txt")) { UpdateRows(updates: updates) }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015))) }
+            if let report = model.report, report.isAsking { ReportCard(report: report).disabled(asksAccount || asksPairing).accessibilityHidden(asksAccount || asksPairing) }
             PairingCards(viewer: model.viewer, host: model.host).disabled(asksAccount)
-            if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount, notices: model.notices, isAtHome: isAtHome) }
+            if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount, notices: model.notices, isAtHome: isAtHome && !asksReport) }
         }
-        .animation(.easeOut(duration: 0.3), value: page)
+        .animation(.easeOut(duration: 0.3), value: page).animation(Theme.settle, value: asksReport)
+        .task(id: mayAskReport) {
+            guard mayAskReport else { return }
+            // The way out of the computer is over by then. And somebody has to see it, because it comes only once.
+            repeat { try? await Task.sleep(for: .seconds(1)) } while !NSApp.isActive && !Task.isCancelled
+            if !Task.isCancelled { model.report?.ask() }
+        }
         // After a card that asks something else.
         .asksIfSure("Get test versions?", Binding { asksAccount || asksPairing || model.isBusy ? nil : updates?.asked } set: { updates?.asked = $0 }) { number in
             Button("Get Test Versions") { updates?.join(number) }
@@ -47,7 +57,7 @@ struct MainView: View {
         .foregroundStyle(Theme.text)
         .font(.system(size: 15))
         // Closing the window is leaving. A device that has this Mac open stays.
-        .background { WhenWindowCloses { [weak model] in model?.viewer.closeAll() }.accessibilityHidden(true) }
+        .background { WhenWindowCloses { [weak model] in model?.viewer.closeAll(); model?.report?.closeQuestion() }.accessibilityHidden(true) }
         .onAppear { [weak model] in model?.host.needsWindow = { [weak model] in model?.showWindow?() } }
     }
 }

@@ -53,6 +53,8 @@ final class Updates: NSObject {
     var asked: String?
     /// This Mac takes part because of such a link.
     private(set) var isTester = false
+    /// The last look found nothing newer. Until one did, and when there is something, nobody knows.
+    private(set) var isNewest = false
     /// Brings the window with the question to the front.
     @ObservationIgnored var showWindow: (() -> Void)?
 
@@ -424,7 +426,8 @@ final class Updates: NSObject {
         takesNext = false
         let info = (error as NSError).userInfo, reason = (info[SPUNoUpdateFoundReasonKey] as? NSNumber)?.int32Value
         let newest = info[SPULatestAppcastItemFoundKey] as? SUAppcastItem
-        if reason == SPUNoUpdateFoundReason.systemIsTooOld.rawValue, let newest { show(.tooOld(newest.displayVersionString)) } else { show(.upToDate) }
+        isNewest = false
+        if reason == SPUNoUpdateFoundReason.systemIsTooOld.rawValue, let newest { show(.tooOld(newest.displayVersionString)) } else { isNewest = true; show(.upToDate) }
     }
 }
 
@@ -474,7 +477,7 @@ extension Updates: SPUUpdaterDelegate {
 
     /// Also when it loads by itself, of which Sparkle says nothing until it is ready. If that fails, it is still there to press.
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        (version, isCritical) = (item.displayVersionString, item.isCriticalUpdate)
+        (version, isCritical, isNewest) = (item.displayVersionString, item.isCriticalUpdate, false)
         if !isAnswering { show(.found(version)) }
     }
 
