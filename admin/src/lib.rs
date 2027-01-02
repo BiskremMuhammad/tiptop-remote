@@ -9,6 +9,7 @@ mod limits;
 mod login;
 mod notes;
 mod release;
+mod releasers;
 mod second;
 mod secret;
 mod store;
@@ -165,6 +166,13 @@ pub fn router(mut config: Config) -> Result<Router, String> {
             ),
         )
         .route(
+            "/releasers.js",
+            file(
+                "text/javascript; charset=utf-8",
+                include_bytes!("../page/releasers.js"),
+            ),
+        )
+        .route(
             "/insights.js",
             file(
                 "text/javascript; charset=utf-8",
@@ -227,7 +235,8 @@ pub fn router(mut config: Config) -> Result<Router, String> {
         .route("/api/passkey", post(second::add_passkey))
         .route("/api/passkey/name", post(second::rename))
         .route("/api/code", post(second::add_code))
-        .route("/api/releasekey", post(release::add_key))
+        .route("/api/releasekey", post(releasers::add_key))
+        .route("/api/releasekeys", get(releasers::stand))
         .route("/api/release", get(release::now_at).post(release::release))
         .route("/api/release/ask", post(release::ask))
         .route("/api/release/hold", post(release::hold))

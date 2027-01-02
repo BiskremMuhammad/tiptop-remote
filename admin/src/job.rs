@@ -3,6 +3,7 @@
 //! What goes there is locked for the job, because GitHub shows everybody what a job is started with.
 use crate::{
     fail::{Fail, Result},
+    releasers::P256,
     store::now,
 };
 use aws_lc_rs::{
@@ -118,6 +119,40 @@ pub struct Released {
     pub stop: Value,
 }
 
+/// The passkeys whose yes the job takes: the public halves, as SPKI.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Counted {
+    pub keys: Vec<Vec<u8>>,
+    /// Whether the job can know more than one. The one from before can't.
+    pub is_list: bool,
+}
+
+impl Counted {
+    /// From the job's own file. One line says it. None: it isn't as we know it, and then nobody guesses.
+    fn read(file: &str) -> Option<Self> {
+        let mut lines = file.lines().filter_map(|line| {
+            let (name, keys) = line.trim().split_once(": ")?;
+            let is_list = match name {
+                "RELEASE_KEYS" => true,
+                "RELEASE_KEY" => false,
+                _ => return None,
+            };
+            Some((is_list, keys))
+        });
+        let ((is_list, keys), None) = (lines.next()?, lines.next()) else {
+            return None;
+        };
+        let keys = keys.strip_prefix('"')?.strip_suffix('"')?;
+        let key = |text: &str| {
+            let key = BASE64_STANDARD.decode(text).ok()?;
+            (key.len() == P256.len() + 64 && key.starts_with(&P256)).then_some(key)
+        };
+        let keys = keys.split(' ').map(key).collect::<Option<Vec<_>>>()?;
+        let most = if is_list { 3 } else { 1 };
+        (keys.len() <= most).then_some(Counted { keys, is_list })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Done {
     pub id: String,
@@ -220,6 +255,15 @@ impl Job {
                 .map(Some)
                 .ok_or_else(|| wrong(name)),
             _ => Err(said(name, status)),
+        }
+    }
+
+    /// Which passkeys count. Only the setup on the owner's Mac changes that file, and the signer's login can't.
+    pub fn counted(&self) -> Result<Counted> {
+        let path = "contents/.github/workflows/release.yml?ref=main";
+        match self.ask(path, None)? {
+            (200, text) => Counted::read(&text).ok_or_else(|| wrong("the job's file")),
+            (status, _) => Err(said("the job's file", status)),
         }
     }
 
@@ -367,4 +411,38 @@ fn lock_for(public: &[u8], text: &[u8]) -> Option<String> {
         .ok()?;
     let parts = [&*locked_key, &once, &body, tag.as_ref()].map(|part| B64.encode(part));
     Some(format!("{head}.{}", parts.join(".")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn which_passkeys_count_is_read_or_not_known() {
+        let key = |last: u8| BASE64_STANDARD.encode([&P256[..], &[last; 64]].concat());
+        let file = |line: &str| {
+            format!(
+                "env:\n          # RELEASE_KEYS: one to three.\n          {line}\n          UPDATE_KEY: \"x\"\n"
+            )
+        };
+        let read = |line: &str| Counted::read(&file(line)).map(|one| (one.keys.len(), one.is_list));
+        let (a, b, c) = (key(1), key(2), key(3));
+        assert_eq!(read(&format!("RELEASE_KEY: \"{a}\"")), Some((1, false)));
+        assert_eq!(read(&format!("RELEASE_KEYS: \"{a}\"")), Some((1, true)));
+        let all = format!("RELEASE_KEYS: \"{a} {b} {c}\"");
+        assert_eq!(read(&all), Some((3, true)));
+        for wrong in [
+            format!("RELEASE_KEY: \"{a} {b}\""),
+            format!("RELEASE_KEYS: \"{a} {b} {c} {a}\""),
+            format!("RELEASE_KEYS: \"{a}  {b}\""),
+            format!("RELEASE_KEYS: {a}"),
+            format!("{all}\n{all}"),
+            "RELEASE_KEYS: \"\"".into(),
+            "RELEASE_KEYS: \"AAAA\"".into(),
+            "RELEASE_KEYS: \"@RELEASE_KEYS@\"".into(),
+            String::new(),
+        ] {
+            assert_eq!(read(&wrong), None, "{wrong}");
+        }
+    }
 }

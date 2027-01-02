@@ -5,7 +5,7 @@ use crate::{
     fail::{Fail, Result},
     limits::{Rule, caller},
     login::{half, has_way, leave_for},
-    release,
+    release, releasers,
     secret::{Cookie, Hash, hash, random, text},
     store::{self, Id, User, now},
     team::{self, Role},
@@ -39,7 +39,7 @@ pub enum Asked {
     /// The proof is good for exactly this.
     Proof(What, PasskeyAuthentication),
     NewPasskey(PasskeyRegistration),
-    /// Only for releasing, see `release`.
+    /// Only for releasing, see `releasers`.
     NewReleaseKey(PasskeyRegistration),
     Release(release::Question),
 }
@@ -63,7 +63,7 @@ pub enum What {
     SetTester { email: String, on: Vec<Platform> },
     TesterDone { email: String, on: Platform },
     AddReleaseKey,
-    RemoveReleaseKey,
+    RemoveReleaseKey { id: String },
 }
 
 impl What {
@@ -75,7 +75,7 @@ impl What {
             | What::SetRole { .. }
             | What::RemoveMember { .. }
             | What::AddReleaseKey
-            | What::RemoveReleaseKey => (true, user.is_super()),
+            | What::RemoveReleaseKey { .. } => (true, user.is_super()),
             What::AddTester { .. } | What::SetTester { .. } | What::TesterDone { .. } => {
                 (true, testers::may_see(user))
             }
@@ -110,11 +110,11 @@ pub struct New {
     pub passkey: RegisterPublicKeyCredential,
 }
 
-/// Without an id it is the release passkey: nobody has more than one.
+/// One for signing in, or one for releasing: no two have the same id.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rename {
-    id: Option<String>,
+    id: String,
     name: String,
 }
 
@@ -426,25 +426,24 @@ pub async fn rename(
     let name = label(&name).ok_or(Fail::NO_NAME)?;
     app.store.with(|db| {
         let (user, _) = session(db, &headers)?;
-        let (table, id, what) = match id {
-            Some(id) => {
-                let id = BASE64_URL_SAFE_NO_PAD.decode(id);
-                let id = id.map_err(|_| Fail::NOT_HERE)?;
-                ("passkeys", Some(id), "passkeyRenamed")
-            }
-            None => ("release_keys", None, "releaseKeyRenamed"),
-        };
-        let which = "user = ?1 AND (?2 IS NULL OR id = ?2)";
-        let find = format!("SELECT name FROM {table} WHERE {which}");
+        let id = BASE64_URL_SAFE_NO_PAD.decode(id);
+        let id = id.map_err(|_| Fail::NOT_HERE)?;
+        let find = "SELECT name FROM passkeys WHERE user = ?1 AND id = ?2";
         let before: Option<String> = db
-            .query_row(&find, params![user.id, id], |row| row.get(0))
+            .query_row(find, params![user.id, id], |row| row.get(0))
             .optional()?;
-        let before = before.ok_or(Fail::NOT_HERE)?;
+        let (before, what) = match before {
+            Some(before) => {
+                let change = "UPDATE passkeys SET name = ?3 WHERE user = ?1 AND id = ?2";
+                db.execute(change, params![user.id, id, name])?;
+                (before, "passkeyRenamed")
+            }
+            None => {
+                let before = releasers::rename(db, &user, &id, &name)?;
+                (before.ok_or(Fail::NOT_HERE)?, "releaseKeyRenamed")
+            }
+        };
         if before != name {
-            db.execute(
-                &format!("UPDATE {table} SET name = ?3 WHERE {which}"),
-                params![user.id, id, name],
-            )?;
             store::note(db, &user, what, &format!("“{before}” is now “{name}”"))?;
         }
         Ok(Json(json!({ "name": name })))
@@ -559,6 +558,10 @@ pub async fn act(
     headers: HeaderMap,
     Json(Do { what, proof }): Json<Do>,
 ) -> Result<Response> {
+    let counted = match what {
+        What::RemoveReleaseKey { .. } => releasers::counted_for(&app, &headers).await?,
+        _ => None,
+    };
     app.store.with(|db| {
         let (user, cookie) = session(db, &headers)?;
         if what.may(&user)? && !matches!(proof, Proof::Passkey(_)) {
@@ -642,9 +645,9 @@ pub async fn act(
                 testers::done(db, &user, &email, on)?;
                 json!({})
             }
-            What::AddReleaseKey => release::new_key(&app, db, &user, cookie)?,
-            What::RemoveReleaseKey => {
-                release::remove_key(db, &user)?;
+            What::AddReleaseKey => releasers::new_key(&app, db, &user, cookie)?,
+            What::RemoveReleaseKey { id } => {
+                releasers::remove_key(db, &user, &id, counted)?;
                 json!({})
             }
         };

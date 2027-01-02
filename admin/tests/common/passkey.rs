@@ -94,6 +94,11 @@ impl Key {
         self.key.sign(bytes)
     }
 
+    /// As the page names it.
+    pub fn name_id(&self) -> String {
+        B64.encode(&self.id)
+    }
+
     pub fn user(&self) -> &[u8] {
         &self.user
     }
