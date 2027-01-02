@@ -11,6 +11,7 @@ mod hub;
 mod idtoken;
 mod limits;
 mod live;
+mod note;
 mod patience;
 mod push;
 mod relay;
@@ -72,6 +73,7 @@ struct App {
     /// Only with a key from Apple in the settings.
     bell: Option<push::Bell>,
     traffic: traffic::Traffic,
+    notes: note::Notes,
     live_slots: Arc<Semaphore>,
     relay_slots: Arc<Semaphore>,
 }
@@ -130,6 +132,9 @@ pub async fn serve(
             "Without a key from Apple or Google nobody is notified when a new device asks"
         );
     }
+    if config.weekly_note {
+        tracing::info!("takes the weekly note, because of TIPTOP_WEEKLY_NOTE");
+    }
     let relays = config.relays;
     let app = Arc::new(App {
         providers: config
@@ -144,6 +149,7 @@ pub async fn serve(
             config.relay_in_all,
             config.relay_speed,
         ),
+        notes: note::Notes::open(&config.database, config.weekly_note, store::now()),
         config,
         store,
         challenges: challenge::Challenges::new(),
@@ -251,6 +257,10 @@ fn router(app: Arc<App>) -> Router {
             .route("/apple/return", post(apple::come_back))
             .route("/apple/collect", post(apple::collect))
             .route("/apple/app", get(apple::app_link));
+    }
+    if app.config.weekly_note {
+        let largest = DefaultBodyLimit::max(note::LARGEST);
+        v1 = v1.route("/note", post(note::take).layer(largest));
     }
     let mut all = Router::new().nest("/v1", v1);
     if !app.config.android_fingerprints.is_empty() {
@@ -381,6 +391,7 @@ async fn clean(app: Arc<App>) {
         }
         app.limits.clean();
         app.traffic.clean();
+        app.notes.tidy(store::now());
         let connected = app.hub.connected();
         let cleaned = app.store.run(move |db| {
             store::still_here(db, &connected)?;

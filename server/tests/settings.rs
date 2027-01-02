@@ -2,9 +2,11 @@
 mod common;
 use common::{base64, free_address, new_database};
 use std::{
+    net::SocketAddr,
     ops::Deref,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -28,6 +30,12 @@ impl Drop for Temporary {
     }
 }
 
+/// On a Mac a program that starts while another test tries a port can take the open port with it.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static STARTING: Mutex<()> = Mutex::new(());
+    STARTING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn program() -> Command {
     let mut program = Command::new(env!("CARGO_BIN_EXE_tiptop-server"));
     program
@@ -39,6 +47,12 @@ fn program() -> Command {
 
 /// Runs it until it answers, and returns what it logged.
 fn run(database: &Path, settings: &[(&str, &str)]) -> String {
+    run_and(database, settings, |_| {})
+}
+
+/// The same, and does something with it before it ends.
+fn run_and(database: &Path, settings: &[(&str, &str)], then: impl FnOnce(SocketAddr)) -> String {
+    let starting = one_at_a_time();
     let address = free_address();
     let mut server = program()
         .env("TIPTOP_LISTEN", address.to_string())
@@ -48,6 +62,7 @@ fn run(database: &Path, settings: &[(&str, &str)]) -> String {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    drop(starting);
     let health = || {
         let answer = ureq::get(format!("http://{address}/v1/health")).call();
         answer.is_ok_and(|answer| answer.status() == 200)
@@ -59,6 +74,9 @@ fn run(database: &Path, settings: &[(&str, &str)]) -> String {
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
+    }
+    if works {
+        then(address);
     }
     let _ = server.kill();
     let Output { stdout, stderr, .. } = server.wait_with_output().unwrap();
@@ -209,6 +227,41 @@ fn notifications_need_a_whole_key_from_google() {
     assert!(!logged.contains(&right[40..80]), "the key is in the log");
 }
 
+#[test]
+fn the_weekly_note_is_off_until_it_is_set_and_never_in_the_log() {
+    let send = |address: SocketAddr, body: &str| {
+        let sent = ureq::post(format!("http://{address}/v1/note"))
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .header("x-forwarded-for", "192.0.2.77")
+            .send(body);
+        sent.unwrap().status().as_u16()
+    };
+    let database = Temporary(new_database());
+    for off in [
+        &[][..],
+        &[("TIPTOP_WEEKLY_NOTE", "0")],
+        &[("TIPTOP_WEEKLY_NOTE", "")],
+    ] {
+        let logged = run_and(&database, off, |address| {
+            assert_eq!(send(address, "{}"), 404)
+        });
+        assert!(!logged.contains("weekly note"), "{logged}");
+    }
+    let on = [("TIPTOP_WEEKLY_NOTE", "1"), ("TIPTOP_BEHIND_PROXY", "1")];
+    let logged = run_and(&database, &on, |address| {
+        for odd in ["{}", "secret-words", "{\"note\":1,\"secret-words\":2}"] {
+            assert_eq!(send(address, odd), 400);
+        }
+    });
+    assert!(logged.contains("takes the weekly note"), "{logged}");
+    assert!(
+        !logged.contains("192.0.2.77") && !logged.contains("secret-words"),
+        "{logged}"
+    );
+}
+
 /// It lets anyone sign in as anyone, with any address.
 #[test]
 fn the_test_provider_never_runs_next_to_real_ones() {
@@ -218,7 +271,10 @@ fn the_test_provider_never_runs_next_to_real_ones() {
         .arg("--test-provider")
         .env("TIPTOP_LISTEN", "127.0.0.1:0")
         .env("TIPTOP_DATABASE", &database);
-    let Output { status, stderr, .. } = server.output().unwrap();
+    let starting = one_at_a_time();
+    let server = server.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    drop(starting);
+    let Output { status, stderr, .. } = server.unwrap().wait_with_output().unwrap();
     assert!(!status.success());
     assert!(String::from_utf8_lossy(&stderr).contains("Never run it"));
     assert!(!database.exists());

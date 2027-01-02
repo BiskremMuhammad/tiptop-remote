@@ -42,6 +42,24 @@ The numbers of the night and of today are exact. While few people use Tiptop, a 
 
 `install.sh` doesn't install it. By hand, after the owner's yes: `install -m 755 tiptop-count /opt/tiptop/ && install -m 644 tiptop-count{,-today}.{service,timer} /etc/systemd/system/ && systemctl daemon-reload`, then `systemctl enable --now tiptop-count.timer tiptop-count-today.timer`. To see it at once: `/opt/tiptop/tiptop-backup && systemctl start tiptop-count` and look at `/opt/tiptop/totals/night.json`. To take it off: `systemctl disable --now tiptop-count.timer tiptop-count-today.timer` and delete these five files and `totals`.
 
+## The weekly note
+
+People who said yes to it send one note a week: [`NOTE.md`](../../packages/protocol/NOTE.md). The server adds each to sums and drops it. The entrance is closed unless `server.env` says otherwise.
+
+- **The running week** is in the volume, as `tiptop.note.json`, written after every fifth note. No copy has it: `tiptop-backup` copies only the database, and `tiptop-restore` and `tiptop-update` leave it out.
+- **Finished weeks**, the last four, are in `tiptop.note-weeks.json`, with groups of kinds of device that each have ten notes or more, or none.
+- **`tiptop-notes`** looks every night at 04:25. It trusts nothing in that file: a small plain file, exactly the form, no week that still takes notes, at least five notes, and ten in each group. Each week becomes `totals/note-<Monday>.json` once, and goes after 400 days. `doubt` is `true` when a group sent more notes than its kinds had devices online in the last 30 days, by the night's count, and `null` when that isn't known. If anything is wrong, nothing is taken and `systemctl status tiptop-notes` says why.
+
+**Turn it on,** after the owner's yes, in this order:
+
+1. The privacy page with its part about this is online.
+2. `/v1/health` shows a server that knows it.
+3. The new files of this folder are there, as in "New files on a machine that already runs". Before that a copy could hold the running week.
+4. `install -m 755 tiptop-notes /opt/tiptop/ && install -m 644 tiptop-notes.{service,timer} /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now tiptop-notes.timer`.
+5. `TIPTOP_WEEKLY_NOTE=1` into `server.env`, then "Change a setting". `curl -s -d '{}' https://api.tiptop.biskremer.com/v1/note` says `malformed` and no longer `notFound`.
+
+**Turn it off:** take the line out and apply. The apps don't notice, and the sums of the running week are deleted. To take the night job off too: `systemctl disable --now tiptop-notes.timer`, and delete its three files and `totals/note-*.json`.
+
 ## Turn on Apple's sign-in in a browser
 
 The machine updates only the server, never nginx or `server.env`, so this is done by hand once, in this order:

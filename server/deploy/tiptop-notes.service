@@ -1,0 +1,14 @@
+[Unit]
+Description=Put the finished weeks of Tiptop's weekly notes into the totals
+After=tiptop-count.service docker.service
+[Service]
+Type=oneshot
+ExecStart=/opt/tiptop/tiptop-notes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/tiptop
+MemoryMax=128M
+MemorySwapMax=0
+TimeoutStartSec=5min

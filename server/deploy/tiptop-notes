@@ -1,0 +1,105 @@
+#!/bin/bash
+# Puts the finished weeks of the weekly notes into totals, for the dashboard: totals/note-<Monday>.json, one for each week, and never more than 400 days.
+# The server isn't trusted, so its file is a stranger's: one plain file, small, and only the form that is written here. Otherwise nothing of it is taken.
+# What is too little for a sum, or a week that still takes notes, is refused here too, whatever the server says.
+set -euo pipefail
+umask 077
+export LC_ALL=C
+cd "$(dirname "$0")"
+install -d -m 755 totals
+# First, and whatever happens after: our privacy page says for how long.
+last=$(date -u -d '400 days ago' +%F)
+for file in totals/note-*.json; do
+    if [[ $file =~ ^totals/note-([0-9-]{10})\.json$ ]] && [[ ${BASH_REMATCH[1]} < $last ]]; then rm -f "$file"; fi
+done
+# All the sums, in this order. The first 17 are also there for each group of kinds of device. The same list is in server/src/note.rs.
+sums='
+    notes opened worked failed_noAnswer failed_line failed_notAllowed failed_noPicture failed_pin failed_version failed_other
+    failedDevices_noAnswer failedDevices_line failedDevices_notAllowed failedDevices_noPicture failedDevices_pin failedDevices_version
+    failedDevices_other lost picture_under1 picture_1to2 picture_2to5 picture_over5 minutes session_under5 session_5to15
+    session_15to60 session_longer days days_0 days_1to2 days_3to5 days_6to7 line_home line_internet line_both rougher_never
+    rougher_some rougher_most computers_mac_yes computers_mac_no computers_windows_yes computers_windows_no app_newest app_before
+    app_older app_unknown used_clipboard_yes used_clipboard_no used_files_yes used_files_no used_secondDisplay_yes
+    used_secondDisplay_no used_keyMapping_yes used_keyMapping_no used_dictation_yes used_dictation_no used_zoom_yes used_zoom_no
+    firstNote_yes firstNote_no firstInBlock_yes firstInBlock_no
+'
+few=5 few_for_a_group=10
+data=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data)
+file=$data/tiptop.note-weeks.json
+[ -e "$file" ] || [ -L "$file" ] || exit 0 # No week is finished yet.
+if [ -L "$file" ] || [ ! -f "$file" ]; then echo "The weeks are not a plain file."; exit 1; fi
+work=$(mktemp -d "$PWD/copying.XXXXXX") # tiptop-backup clears these away after a power cut.
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/ready"
+dd if="$file" of="$work/weeks" iflag=nofollow,nonblock bs=1K count=65 status=none
+[ "$(stat -c %s "$work/weeks")" -le 65536 ] || { echo "The weeks are too large."; exit 1; }
+
+form() { # form <how many of the sums>
+    local sum text='' left=$1
+    for sum in $sums; do
+        [ $((left--)) -gt 0 ] || break
+        text+=",\"$sum\":(0|[1-9][0-9]{0,8})"
+    done
+    echo "\\{${text#,}\\}"
+}
+of_all=$(form 999) of_a_group=$(form 17)
+# The first 17 sums of a part, one after the other.
+numbers() { grep -oE ':[0-9]+' <<< "$1" | head -17 | tr -d ':'; }
+refuse() { echo "This is not the form of a week: $1."; exit 1; }
+# When a kind of device sent more notes than it has devices that were online, somebody sent false ones. Only as good as tonight's count.
+night=''
+if [ -f totals/night.json ] && [ $(($(date +%s) - $(stat -c %Y totals/night.json))) -lt $((36 * 60 * 60)) ]; then night=$(grep -o '"kinds30":{[^}]*}' totals/night.json || true); fi
+online() { if [[ $night =~ \"${1/#ios/iphone}\":([0-9]{1,9})[,}] ]]; then echo "${BASH_REMATCH[1]}"; else echo 0; fi; }
+mapfile -t lines < "$work/weeks"
+for line in "${lines[@]}"; do
+    [[ $line =~ ^\{\"week\":\"(20[0-9]{2}-[0-9]{2}-[0-9]{2})\"(.*)\}$ ]] || refuse "its beginning or end"
+    week=${BASH_REMATCH[1]} parts=${BASH_REMATCH[2]} rest=${BASH_REMATCH[2]}
+    [ "$(date -u -d "$week" +%u-%F 2> /dev/null)" = "1-$week" ] || refuse "it doesn't begin on a Monday"
+    [ "$(date -u -d "$week 14 days" +%s)" -le "$(date +%s)" ] || refuse "it still takes notes"
+    [[ $rest == ',"all":{'* ]] || refuse "no sums of all"
+    all=${rest#',"all":'} && all=${all%%\}*}"}"
+    rest=${rest#",\"all\":$all"}
+    [[ $all =~ ^$of_all$ ]] || refuse "the sums of all"
+    notes=${BASH_REMATCH[1]}
+    [ "$notes" -ge $few ] || refuse "too few notes"
+    doubt=null groups=0 own=' ' added=()
+    [ -z "$night" ] || doubt=false
+    for name in mac windows ios android others; do
+        [[ $rest == ",\"$name\":{"* ]] || continue
+        one=${rest#",\"$name\":"} && one=${one%%\}*}"}"
+        rest=${rest#",\"$name\":$one"}
+        [[ $one =~ ^$of_a_group$ ]] || refuse "the sums of $name"
+        sent=${BASH_REMATCH[1]}
+        [ "$sent" -ge $few_for_a_group ] || refuse "too few notes for $name"
+        place=0
+        for number in $(numbers "$one"); do added[place]=$((${added[place]:-0} + number)) && place=$((place + 1)); done
+        groups=$((groups + 1))
+        if [ $name != others ]; then
+            own+="$name "
+            if [ -n "$night" ] && [ "$sent" -gt "$(online $name)" ]; then doubt=true; fi
+        fi
+    done
+    [ -z "$rest" ] || refuse "something is left over"
+    # What is missing must not be told by taking the groups from all.
+    if [ $groups = 1 ]; then refuse "one group alone"; fi
+    if [ $groups -gt 1 ] && [ "${added[*]}" != "$(numbers "$all" | tr '\n' ' ' | sed 's/ $//')" ]; then refuse "the groups are not all"; fi
+    if [ -n "$night" ]; then
+        # Others, or everybody when there are no groups: as many as all kinds without a group of their own have devices.
+        rest_sent=$notes rest_online=0
+        for name in mac windows ios android; do
+            if [[ $own == *" $name "* ]]; then continue; fi
+            rest_online=$((rest_online + $(online $name)))
+        done
+        if [ "$own" != ' ' ]; then rest_sent=$([[ $line =~ \"others\":\{\"notes\":([0-9]+) ]] && echo "${BASH_REMATCH[1]}" || echo 0); fi
+        if [ "$rest_sent" -gt $rest_online ]; then doubt=true; fi
+    fi
+    # The first one that came stays: a later one could only differ by what shouldn't be seen.
+    if [ -e "totals/note-$week.json" ] || [[ $week < $last ]]; then continue; fi
+    echo "{\"week\":\"$week\",\"doubt\":$doubt$parts}" > "$work/ready/note-$week.json"
+done
+# Only when all of it was right.
+for file in "$work"/ready/*; do
+    [ -f "$file" ] || continue
+    chmod 644 "$file"
+    mv -T "$file" "totals/${file##*/}"
+done

@@ -1,0 +1,74 @@
+# The weekly note
+
+Somebody who said yes lets this device tell us once a week how well Tiptop works for them. This is the exact form, the same in all four apps. Examples to test with, right and wrong: [`vectors/note-v1.json`](vectors/note-v1.json). Without a yes nothing of this is counted or sent.
+
+**It names nobody.** No account, device, name, language, country or time of day. The server adds it to sums and drops it.
+
+## Sending
+
+`POST /v1/note`, JSON, at most 1024 bytes. On a connection of its own, without `Authorization` and cookies: a request with either is refused. Add no name of the app or system to the headers.
+
+- **The week** is a whole one in UTC, Monday to Sunday. The server takes it only in the week after it. The first one is 2027-01-04.
+- **When:** once, at a random moment in the first two days after the week. If the app wasn't open then, 1 to 10 minutes after it next opens. After the following week it is thrown away.
+- **Mark it as sent first, then send it, and never try again.** The answer doesn't matter: 200, 400, 404 while the entrance is closed, 413, 429, or none. The app says nothing about it.
+- Debug copies and tests never send.
+
+## What counts
+
+Only openings of the owner's own computers, by the device in the hand. Not pairing, not helping somebody, and not an opening that the person called off. An opening and its session belong to the week in which the opening began. After 100 openings in a week the app stops counting, also their time.
+
+## The fields
+
+One object, in any order. Everything is required unless it says "may be missing". **Leave a field out when the app can't tell. Never send `null`.** Any other field, a field twice, another type or another word, and the whole note is refused.
+
+| Field | Value |
+|---|---|
+| `note` | `1`, this form |
+| `week` | the Monday it began, `"2027-01-04"` |
+| `kind` | this device: `"mac"`, `"windows"`, `"ios"` (also iPad), `"android"` |
+| `app` | its version: `"newest"`, `"before"` (the one before), `"older"`, `"unknown"` |
+| `opened` | 0 to 100: how often a computer was to be opened |
+| `worked` | of those, how often its screen came |
+| `lost` | of those that worked, how often the line was lost |
+| `failed` | an object with all seven numbers, see below |
+| `picture` | usual time until the picture, in seconds: `"under1"`, `"1to2"`, `"2to5"`, `"over5"`. May be missing |
+| `minutes` | connected, all sessions of the week together, rounded to the nearest 5, and 3000 at most. From the first picture to the end. Time on Tiptop's own pages doesn't count |
+| `days` | on how many days in UTC a session began, 0 to 7. Never which. Also for a first week that wasn't whole |
+| `line` | `"home"` (mostly the same network), `"internet"`, `"both"`. May be missing |
+| `rougher` | the picture was less sharp because the line was slow: `"never"`, `"some"` (in some sessions), `"most"`. May be missing |
+| `computers` | which kinds were opened: `{"mac": true, "windows": false}` |
+| `used` | `clipboard`, `files`, `secondDisplay`, `keyMapping`, `dictation`, `zoom`, each `true` or `false`. Each may be missing, the object not |
+| `firstNote` | this device never sent one before |
+| `firstInBlock` | the first week in this block with an opening. Blocks are four weeks, counted from Monday 2027-01-04 |
+
+"Usual" is the group with the most openings in it. If two have the same number, the slower one.
+
+**They have to fit together,** or the note is refused:
+
+- `worked` and the seven reasons are together at most `opened`. `lost` is at most `worked`.
+- `days` is at most `worked`, and at least 1 if one worked.
+- If none worked, `minutes` and `days` are 0, `picture`, `line` and `rougher` are missing, and nothing in `computers` or `used` is `true`.
+- If none was opened, `firstInBlock` is `false`.
+
+## Why an opening failed
+
+Each case of `OpeningProblem` has one place. Every app has a test that fails when a new case has none.
+
+| In `failed` | Cases |
+|---|---|
+| `noAnswer` | noAnswer, notRunning |
+| `line` | noInternet, endedTooSoon |
+| `notAllowed` | saidNo, notSignedInThere |
+| `noPicture` | noPicture, pictureNotAllowed |
+| `pin` | pinChanged, noPINThere, pinLocked, cannotAsk |
+| `version` | otherVersion |
+| `other` | every other one: tooManyTries, notProved, otherOne, keyRefused, tookTooLong, broken, ownKey, notSaved, failed |
+| not counted at all | otherAnswered, alreadyKnown, notAdding, which are pairing. After an opening that worked: ended and stoppedAnswering, which are `lost`, and unused |
+
+## What the server does with it
+
+- From one address (IPv6: a /64) it takes 3, then one more every 8 hours. From everybody together 5,000 a day. It remembers addresses for this only in memory, for a day at most, and writes none down.
+- Each field goes to its own sum, and no two fields are put together. Of each reason in `failed` there are two sums: how many openings, and how many devices had it. The usual length of a session is worked out from `minutes` and `worked` before the note is dropped.
+- The one exception: `opened`, `worked` and `failed` are also added up for each `kind`. When the week is over, a kind with fewer than 10 notes joins "others". While those are fewer than 10, the smallest other group joins them. If only one group is left, there is nothing by kind for that week. The sums of the single kinds are then deleted.
+- The sums go to a file after every fifth note, in no copy of the database. When the week takes no more notes and had fewer than 5, they are deleted.
+- Whoever runs a server turns it on with `TIPTOP_WEEKLY_NOTE=1`.

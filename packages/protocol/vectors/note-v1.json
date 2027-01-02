@@ -1,0 +1,213 @@
+{
+  "about": "Examples for NOTE.md. A note is text here, byte by byte as it is sent. `weeks`: which week the server takes at a moment, in seconds since 1970.",
+  "taken": [
+    {
+      "what": "everything an app can tell",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "only what every app can tell, and no opening",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"android\",\"app\":\"unknown\",\"opened\":0,\"worked\":0,\"lost\":0,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"minutes\":0,\"days\":0,\"computers\":{\"mac\":false,\"windows\":false},\"used\":{},\"firstNote\":true,\"firstInBlock\":false}"
+    },
+    {
+      "what": "every opening failed",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"android\",\"app\":\"unknown\",\"opened\":2,\"worked\":0,\"lost\":0,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"minutes\":0,\"days\":0,\"computers\":{\"mac\":false,\"windows\":false},\"used\":{},\"firstNote\":true,\"firstInBlock\":true}"
+    },
+    {
+      "what": "the most there is",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":100,\"worked\":100,\"lost\":100,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":3000,\"days\":7,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "one short session, rounded to no minutes",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":1,\"worked\":1,\"lost\":0,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":0,\"days\":1,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "as many days as worked",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":7,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "fewer that worked or failed than were opened",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":12,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "fields in another order, with spaces",
+      "note": "{\n \"firstInBlock\": true,\n \"firstNote\": false,\n \"used\": {\n  \"clipboard\": true,\n  \"files\": false,\n  \"secondDisplay\": false,\n  \"keyMapping\": false,\n  \"dictation\": false,\n  \"zoom\": true\n },\n \"computers\": {\n  \"mac\": true,\n  \"windows\": false\n },\n \"rougher\": \"never\",\n \"line\": \"home\",\n \"days\": 4,\n \"minutes\": 85,\n \"picture\": \"1to2\",\n \"failed\": {\n  \"noAnswer\": 1,\n  \"line\": 0,\n  \"notAllowed\": 0,\n  \"noPicture\": 0,\n  \"pin\": 1,\n  \"version\": 0,\n  \"other\": 0\n },\n \"lost\": 1,\n \"worked\": 7,\n \"opened\": 9,\n \"app\": \"newest\",\n \"kind\": \"ios\",\n \"week\": \"2027-01-04\",\n \"note\": 1\n}"
+    }
+  ],
+  "refused": [
+    {
+      "what": "not JSON",
+      "note": "note"
+    },
+    {
+      "what": "empty",
+      "note": ""
+    },
+    {
+      "what": "a list in place of the object",
+      "note": "[1,\"2027-01-04\",\"ios\",\"newest\",9,7,1,{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"1to2\",85,4,\"home\",\"never\",{\"mac\":true,\"windows\":false},{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},false,true]"
+    },
+    {
+      "what": "a list inside",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":[true,false],\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "an unknown field",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true,\"name\":\"x\"}"
+    },
+    {
+      "what": "an unknown field inside",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true,\"sound\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "a field twice",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true,\"opened\":9}"
+    },
+    {
+      "what": "a field twice inside",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "a field is missing",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "the days are missing",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "the minutes are missing",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "a reason is missing",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "null for what can't be told",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":null,\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "null for a use",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":null},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "another form",
+      "note": "{\"note\":2,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "an unknown kind",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"linux\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "a choice as an object",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":{\"ios\":null},\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "a number as text",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":\"9\",\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "a fraction",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9.0,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "less than nothing",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":-1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "more than an app counts",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":101,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "yes as a number",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":1,\"firstInBlock\":true}"
+    },
+    {
+      "what": "more worked than were opened",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":10,\"lost\":1,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "worked and failed together more than opened",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":8,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "more lost than worked",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":8,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "minutes that aren't rounded to 5",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":84,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "more minutes than an app counts",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":3005,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "minutes, but none worked",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"android\",\"app\":\"unknown\",\"opened\":0,\"worked\":0,\"lost\":0,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"minutes\":5,\"days\":0,\"computers\":{\"mac\":false,\"windows\":false},\"used\":{},\"firstNote\":true,\"firstInBlock\":false}"
+    },
+    {
+      "what": "more days than a week has",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":20,\"worked\":10,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":8,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "more days than worked",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":4,\"worked\":2,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":3,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "worked, but on no day",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":0,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "days, but none worked",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"android\",\"app\":\"unknown\",\"opened\":1,\"worked\":0,\"lost\":0,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"minutes\":0,\"days\":1,\"computers\":{\"mac\":false,\"windows\":false},\"used\":{},\"firstNote\":true,\"firstInBlock\":false}"
+    },
+    {
+      "what": "each of the seven days",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":[1,0,1,0,1,1,0],\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}"
+    },
+    {
+      "what": "a picture, but none worked",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"android\",\"app\":\"unknown\",\"opened\":0,\"worked\":0,\"lost\":0,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"minutes\":0,\"days\":0,\"computers\":{\"mac\":false,\"windows\":false},\"used\":{},\"firstNote\":true,\"firstInBlock\":false,\"picture\":\"under1\"}"
+    },
+    {
+      "what": "a computer, but none worked",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"android\",\"app\":\"unknown\",\"opened\":0,\"worked\":0,\"lost\":0,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"minutes\":0,\"days\":0,\"computers\":{\"mac\":true,\"windows\":false},\"used\":{},\"firstNote\":true,\"firstInBlock\":false}"
+    },
+    {
+      "what": "used something, but none worked",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"android\",\"app\":\"unknown\",\"opened\":0,\"worked\":0,\"lost\":0,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"minutes\":0,\"days\":0,\"computers\":{\"mac\":false,\"windows\":false},\"used\":{\"zoom\":true},\"firstNote\":true,\"firstInBlock\":false}"
+    },
+    {
+      "what": "first opening in the block, but none",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"android\",\"app\":\"unknown\",\"opened\":0,\"worked\":0,\"lost\":0,\"failed\":{\"noAnswer\":0,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":0,\"version\":0,\"other\":0},\"minutes\":0,\"days\":0,\"computers\":{\"mac\":false,\"windows\":false},\"used\":{},\"firstNote\":true,\"firstInBlock\":true}"
+    },
+    {
+      "what": "something after it",
+      "note": "{\"note\":1,\"week\":\"2027-01-04\",\"kind\":\"ios\",\"app\":\"newest\",\"opened\":9,\"worked\":7,\"lost\":1,\"failed\":{\"noAnswer\":1,\"line\":0,\"notAllowed\":0,\"noPicture\":0,\"pin\":1,\"version\":0,\"other\":0},\"picture\":\"1to2\",\"minutes\":85,\"days\":4,\"line\":\"home\",\"rougher\":\"never\",\"computers\":{\"mac\":true,\"windows\":false},\"used\":{\"clipboard\":true,\"files\":false,\"secondDisplay\":false,\"keyMapping\":false,\"dictation\":false,\"zoom\":true},\"firstNote\":false,\"firstInBlock\":true}{}"
+    }
+  ],
+  "weeks": [
+    {
+      "what": "the first moment after the week",
+      "at": 1799625600,
+      "week": "2027-01-04"
+    },
+    {
+      "what": "the last moment that it is taken",
+      "at": 1800230399,
+      "week": "2027-01-04"
+    },
+    {
+      "what": "a second later it is the next one",
+      "at": 1800230400,
+      "week": "2027-01-11"
+    },
+    {
+      "what": "over the end of a year",
+      "at": 1830686400,
+      "week": "2027-12-27"
+    }
+  ]
+}

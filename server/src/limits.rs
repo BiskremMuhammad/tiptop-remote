@@ -32,6 +32,8 @@ pub enum Rule {
     Join,
     /// Relay calls, per device.
     Call,
+    /// Weekly notes, per address. What is remembered of it is gone after a day.
+    Note,
 }
 
 impl Rule {
@@ -48,6 +50,7 @@ impl Rule {
             Rule::Push => (10, Duration::from_secs(60)),
             Rule::Join => (20, Duration::from_secs(30)),
             Rule::Call => (30, Duration::from_secs(2)),
+            Rule::Note => (3, Duration::from_secs(8 * 60 * 60)),
         }
     }
 }
