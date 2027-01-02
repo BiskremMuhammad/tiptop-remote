@@ -6,13 +6,13 @@
 
 A small, open source remote desktop that does one job well: use your computers from any of your other devices, with **a biometric check every single time you open one**.
 
-[Website](https://tiptop.biskremer.com) · [Download for Mac](https://tiptop.biskremer.com/mac) · [Support](https://tiptop.biskremer.com/support) · [Privacy](https://tiptop.biskremer.com/privacy)
+[Website](https://tiptop-remote.com) · [Download for Mac](https://tiptop-remote.com/mac) · [Support](https://tiptop-remote.com/support) · [Privacy](https://tiptop-remote.com/privacy)
 
 ## Get it
 
 | | Status | Needs |
 |---|---|---|
-| Mac | [Download](https://tiptop.biskremer.com/mac) | macOS 14 or later |
+| Mac | [Download](https://tiptop-remote.com/mac) | macOS 14 or later |
 | Windows | Soon | Windows 11, version 24H2 or later |
 | iPhone and iPad | Soon. Opens your computers, is never controlled | iOS or iPadOS 17 or later |
 | Android | Soon. Opens your computers, is never controlled | Android 9 or later |

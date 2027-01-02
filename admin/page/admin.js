@@ -370,7 +370,7 @@ const DRAW = {
           unknown: ['The server works', 'We can’t see the signer right now.'], awake: ['Everything works', 'Server, website and signer.'] }[is]
     const machine = (picture, height, name, state, soft) => el('div', {}, el('span', { class: 'place' }, device(picture, height)), el('b', {}, name), state, el('small', {}, soft))
     const works = good => good ? dot('Working') : dot('No answer', 'bad')
-    return [hero(title, note), el('div', { class: 'shelf' }, machine('website', 150, 'Website', works(website), 'tiptop.biskremer.com'),
+    return [hero(title, note), el('div', { class: 'shelf' }, machine('website', 150, 'Website', works(website), 'tiptop-remote.com'),
       machine('server', 142, 'Server', works(server?.works), server?.works ? `Answers in ${(server.ms / 1000).toFixed(1)} seconds, build ${server.build.slice(0, 7)}` : ''),
       machine('signer', 92, 'Signer', { stopped: dot('Stopped', 'bad'), awake: dot('Awake'), silent: dot('No sign of life', 'bad'), unknown: dot('No answer', 'bad') }[is], signer ? 'Last heard ' + when(signer.time) : 'On your Mac')),
     el('div', { class: 'stack' }, part('Tests', el('span', { class: 'soft small' }, 'Each line is one change'), ...(board.runs.length ? changes().slice(0, 10).map(runs => {

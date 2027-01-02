@@ -75,7 +75,7 @@ impl Default for Places {
             macs: format!("{github}/tiptop-updates/releases?per_page=30"),
             downloads: format!("{github}/tiptop-remote/releases?per_page=30"),
             server: "https://api.tiptop.biskremer.com/v1/health".into(),
-            website: "https://tiptop.biskremer.com/".into(),
+            website: "https://tiptop-remote.com/".into(),
             list: "https://tiptop.biskremer.com/testers.json".into(),
         }
     }

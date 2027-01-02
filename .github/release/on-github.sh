@@ -27,7 +27,7 @@ cd "$work"
 git -C "$here" show "$commit:WHATS_NEW.md" >WHATS_NEW.md 2>/dev/null || stop "$version ($build) is from before WHATS_NEW.md, so there is no text for it."
 name=$("$here/whats_new.py" name)
 [ "${name%% *}" = "$version" ] || stop "The text at that commit is for $name, not for $version."
-{ "$here/whats_new.py" markdown; printf '\nTiptop on your Mac updates itself. New here? Get it at https://tiptop.biskremer.com\n'; } >text
+{ "$here/whats_new.py" markdown; printf '\nTiptop on your Mac updates itself. New here? Get it at https://tiptop-remote.com\n'; } >text
 tag="mac/v$version+$build"
 printf '%s, at %s\n\n' "$tag" "$commit" >&2
 cat text
