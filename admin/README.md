@@ -48,8 +48,7 @@ Versions, tests, and whether the server, the website and the signer answer. All 
 Every number says what it means, where it is from and how old it is (`src/insights.rs`, `page/insights.js`). What we don't know is said, never drawn as 0.
 
 - **Our own look at the server, every five minutes,** also when nobody watches, kept for 90 days. Without an answer it asks once more after 15 seconds. When the website doesn't answer either, it may be our own line, so the look isn't kept. We look from the same machine: when all of it is away, there is a hole, and a hole counts neither as up nor as down.
-- **Releases and downloads** are kept, and no page shows them now. They come from GitHub once an hour, in 3 questions and 2 for each new release. The time runs from the merge until a version was handed to the store, or until the signer published it.
-- **A download isn't a person.** Our own tests and robots count too.
+- **No downloads and no release times.** Until January 2027 we asked GitHub for them. Updates and new people were one number, so it misled. An older data file still has its tables `ships` and `downloads`, and nobody reads them.
 - **How many people use it** comes from `tiptop-count` on the server's machine: three small files, totals only (`src/totals.rs`). Kept for 400 days, each night: all accounts, new ones, and accounts that were online, exactly. By kind of device only "under 5" is kept for anything below five, 0 too. The exact numbers by kind are shown straight from the file, for the last night, 30 days and today so far, and stand in no data file, copy or log of ours. There is no sum of all devices. Once a week also how many of those who joined have two devices and are online (`weeks`), never closer than "a few" below five. The page shows the newest week, and its day. No account, no device and no name is in it.
 
 The two sign-in buttons follow Google's and Apple's own rules: their mark, only their colours, the same size.

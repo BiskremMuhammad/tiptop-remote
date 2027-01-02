@@ -113,7 +113,7 @@ async function names(browser) {
 function counted(news, more = {}) {
   const day = ago => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10), kinds = { mac: 5, iphone: 'under 5', android: 'under 5', windows: 'under 5' }
   const nights = news.map((one, i) => ({ day: day(news.length - 1 - i), accounts: 20 + i, new: one, people: 9, people30: 12, kinds })).filter(one => one.new !== 'missing')
-  return { server: { at: Date.now(), since: Date.now() - 9e8, works: true, today: 10, days: [{ day: 10, looks: 9, good: 9, ms: 80 }], now: { looks: 9, good: 9 }, unseen: 0, outages: [], before: null }, github: {},
+  return { server: { at: Date.now(), since: Date.now() - 9e8, works: true, today: 10, days: [{ day: 10, looks: 9, good: 9, ms: 80 }], now: { looks: 9, good: 9 }, unseen: 0, outages: [], before: null },
     use: { nights, night: { at: Date.now() / 1000, kinds: { mac: 5, iphone: 4, android: 0, windows: 1 }, kinds30: { mac: 6, iphone: 4, android: 3, windows: 2 } }, today: { at: Date.now() / 1000, accounts: 41, new: 2, people: 6, kinds: { mac: 3, iphone: 0, android: 0, windows: 0 } }, ...more } }
 }
 async function insights(browser) {
@@ -129,11 +129,14 @@ async function insights(browser) {
   await tab.getByRole('button', { name: 'Chart' }).click()
   await tab.locator('[data-by=month]').click()
   must((await figure('people')).join() === 'People online,12,The day before: not known' || (await figure('people')).join() === 'People online,12,As many as the day before', '30 days end with the last night')
-  must((await figure('fresh'))[1] === 'Not known' && (await figure('windows'))[0] === '2', 'a sum with a missing night isn’t known, and a kind has its 30 days')
+  await tab.locator('[data-is=fresh]').click()
+  await tab.locator('.curve .far').first().waitFor({ state: 'attached' })
+  must(/At least\. A day in it isn’t known\./.test(await text('.marks')), 'a least is an outline, and says why')
+  must((await figure('fresh')).join() === 'New people,At least 6,2 days not known' && (await figure('windows'))[0] === '2', 'a sum with missing nights is a least, and a kind has its 30 days')
   await tab.locator('[data-is=iphone]').click()
   must((await text('.plot h2')) === 'iPhone and iPad, each day' && (await text('.marks')).includes('Under 5. We don’t keep it closer, so nobody can be recognised.') && !(await text('.plot')).includes('Today'), 'the history of a kind says under 5, and nothing of today')
   must(await tab.locator('[data-is=iphone]').evaluate(one => one === document.activeElement), 'the keyboard stays where it was')
-  must(!/Mac app|GitHub|up\?/.test(await text('#main')) && (await text('#fresh')).startsWith('Counted today') && !few.errors.length, 'no downloads and no server here, no errors ' + few.errors)
+  must(!/Mac app|GitHub|up\?/.test(await text('#main')) && /^Counted today, ..:... About four times a day\.$/.test(await text('#fresh')) && !await tab.locator('.count').count() && !few.errors.length, 'no downloads and no server here, no errors ' + few.errors)
   await few.context.close()
   const whole = await open(counted([null, 3, 1, 4, 0, 2], { today: null }))
   must((await whole.tab.locator('[data-is=people]').innerText()).includes('9') && !/today so far|yesterday/i.test(await whole.tab.locator('.plot').innerText()), 'before the first count of a day, the day before says which one it is')

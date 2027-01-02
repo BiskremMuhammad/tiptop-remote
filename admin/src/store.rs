@@ -115,10 +115,6 @@ CREATE TABLE IF NOT EXISTS tests (
 ) STRICT;
 -- Our own look at the server every five minutes, for 90 days. No milliseconds: it gave no answer.
 CREATE TABLE IF NOT EXISTS looks (at INTEGER PRIMARY KEY, ms INTEGER) STRICT;
--- What a run at GitHub shipped, so that each is asked for only once. Started again, it ends again.
-CREATE TABLE IF NOT EXISTS ships (run INTEGER PRIMARY KEY, ended TEXT NOT NULL, body TEXT NOT NULL) STRICT;
--- How often each Mac version was loaded until that day, counted since 1970.
-CREATE TABLE IF NOT EXISTS downloads (day INTEGER NOT NULL, build INTEGER NOT NULL, loaded INTEGER NOT NULL, PRIMARY KEY (day, build)) STRICT;
 -- A super admin's second passkey, only for releasing. It is apart from `passkeys`, so it can never sign anybody in.
 CREATE TABLE IF NOT EXISTS release_keys (
     user BLOB PRIMARY KEY REFERENCES users ON DELETE CASCADE,
