@@ -133,6 +133,22 @@ CREATE TABLE IF NOT EXISTS session_passkeys (
     session BLOB PRIMARY KEY REFERENCES sessions ON DELETE CASCADE,
     passkey BLOB NOT NULL REFERENCES passkeys ON DELETE CASCADE
 ) STRICT;
+-- The second and the third passkey for releasing. `release_keys` keeps the first one, where the program from before looks for it.
+CREATE TABLE IF NOT EXISTS more_release_keys (
+    id BLOB PRIMARY KEY,
+    user BLOB NOT NULL REFERENCES users ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    key BLOB NOT NULL,
+    made INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS more_release_keys_by_user ON more_release_keys (user);
+-- Which release passkeys counted once: one that did and doesn't any more was taken away, and is never new again. And which were used for a release. Only for the words on the page.
+CREATE TABLE IF NOT EXISTS release_keys_seen (
+    id BLOB PRIMARY KEY,
+    user BLOB NOT NULL REFERENCES users ON DELETE CASCADE,
+    counted INTEGER NOT NULL DEFAULT 0,
+    released INTEGER NOT NULL DEFAULT 0
+) STRICT;
 ";
 
 pub struct Store(Mutex<Connection>);
@@ -307,6 +323,15 @@ pub fn is_session(db: &Transaction, hash: &Hash) -> Result<bool> {
         row.get(0)
     })?;
     Ok(count > 0)
+}
+
+/// Whose session this is, without using it.
+pub fn watcher(db: &Transaction, hash: &Hash) -> Result<Option<User>> {
+    if !is_session(db, hash)? {
+        return Ok(None);
+    }
+    let find = "SELECT user FROM sessions WHERE hash = ?1";
+    user(db, &db.query_row(find, [hash], |row| row.get(0))?)
 }
 
 pub fn end_session(db: &Transaction, hash: &Hash) -> Result<()> {

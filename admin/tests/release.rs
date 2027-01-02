@@ -46,7 +46,7 @@ async fn the_release_passkey_is_apart_from_the_one_for_signing_in() {
     let site = Site::new().await;
     let mut sam = site.browser();
     let (key, _) = sam.join("1", FIRST).await;
-    assert_eq!(sam.me().await["releaseKey"], Value::Null);
+    assert_eq!(sam.me().await["releaseKeys"], json!([]));
     let (status, _, release) = add(&mut sam, &key).await;
     let release = release.unwrap();
     assert_eq!(status, 200);
@@ -55,18 +55,18 @@ async fn the_release_passkey_is_apart_from_the_one_for_signing_in() {
 
     // What the page shows is the public half, as others read it.
     let der = BASE64_STANDARD
-        .decode(me["releaseKey"]["key"].as_str().unwrap())
+        .decode(me["releaseKeys"][0]["key"].as_str().unwrap())
         .unwrap();
     let public = VerifyingKey::from_public_key_der(&der).unwrap();
     let signature: Signature = release.sign_bytes(b"x");
     public.verify(b"x", &signature).unwrap();
 
     // Its name is only a label: the key stays, and what it may do.
-    let rename = json!({ "name": "For releasing" });
+    let rename = json!({ "id": release.name_id(), "name": "For releasing" });
     assert_eq!(sam.post("/api/passkey/name", rename).await.0, 200);
     let me = sam.me().await;
-    assert_eq!(me["releaseKey"]["name"], "For releasing");
-    assert_eq!(BASE64_STANDARD.encode(&der), me["releaseKey"]["key"]);
+    assert_eq!(me["releaseKeys"][0]["name"], "For releasing");
+    assert_eq!(BASE64_STANDARD.encode(&der), me["releaseKeys"][0]["key"]);
     assert_eq!(me["passkeys"][0]["name"], "Mac");
     assert_eq!(me["log"][0]["what"], "releaseKeyRenamed");
 
@@ -83,12 +83,7 @@ async fn the_release_passkey_is_apart_from_the_one_for_signing_in() {
         sam.act(&release, json!({ "what": "newRecovery" })).await.0,
         401
     );
-    assert_eq!(
-        sam.act(&release, json!({ "what": "removeReleaseKey" }))
-            .await
-            .0,
-        401
-    );
+    assert_eq!(sam.act(&release, remove(&release)).await.0, 401);
 
     // Nor is it a second step, also when it says the name of the right one.
     let mut other = site.browser();
@@ -105,17 +100,36 @@ async fn the_release_passkey_is_apart_from_the_one_for_signing_in() {
         assert_eq!(other.me().await["state"], "half");
     }
 
-    // One at a time, and a new one only after the old one is gone.
+    // Three at most. None of them is another's.
+    let (_, _, second) = add(&mut sam, &key).await;
+    let (_, _, third) = add(&mut sam, &key).await;
     assert_eq!(add(&mut sam, &key).await.1["error"], "full");
-    assert_eq!(
-        sam.act(&key, json!({ "what": "removeReleaseKey" })).await.0,
-        200
-    );
-    assert_eq!(
-        sam.act(&key, json!({ "what": "removeReleaseKey" })).await.0,
-        404
-    );
+    let (second, third) = (second.unwrap(), third.unwrap());
+    assert_eq!(names(&mut sam).await.len(), 3);
+    // The program from before finds one where it looks.
+    assert_eq!(site.ask::<i64>("SELECT count(*) FROM release_keys"), 1);
+    // Without the settings nothing is released from here, so each of them can go, also the last one.
+    for (one, status) in [
+        (&release, 200),
+        (&release, 404),
+        (&third, 200),
+        (&second, 200),
+    ] {
+        assert_eq!(sam.act(&key, remove(one)).await.0, status);
+    }
+    assert_eq!(names(&mut sam).await.len(), 0);
     assert_eq!(add(&mut sam, &key).await.0, 200);
+}
+
+fn remove(one: &Key) -> Value {
+    json!({ "what": "removeReleaseKey", "id": one.name_id() })
+}
+
+async fn names(browser: &mut Browser) -> Vec<Value> {
+    browser.me().await["releaseKeys"]
+        .as_array()
+        .unwrap()
+        .clone()
 }
 
 #[tokio::test]
@@ -128,9 +142,13 @@ async fn only_a_super_admin_gets_one_and_only_with_a_fresh_passkey() {
         site.sql(&format!(
             "UPDATE users SET role = '{role}' WHERE email = '{SECOND}'"
         ));
-        for what in ["addReleaseKey", "removeReleaseKey"] {
-            assert_eq!(eve.post("/api/ask", json!({ "what": what })).await.0, 403);
+        for what in [
+            json!({ "what": "addReleaseKey" }),
+            json!({ "what": "removeReleaseKey", "id": "AAAA" }),
+        ] {
+            assert_eq!(eve.post("/api/ask", what).await.0, 403);
         }
+        assert_eq!(eve.get("/api/releasekeys").await.0, 403);
     }
     // Asked while still a super admin, and answered afterwards.
     site.sql("UPDATE users SET role = 'super'");
@@ -214,6 +232,10 @@ struct Hub {
     /// The login that counts. Another one gets a 401.
     good: String,
     refuses: bool,
+    /// The line with the passkeys in the job's own file. None: GitHub doesn't say it.
+    counted: Option<String>,
+    /// How often it was asked for.
+    asked: u32,
     /// It takes the word, and then says something that isn't an answer.
     stutters: bool,
 }
@@ -247,6 +269,8 @@ async fn hub() -> (String, Shared) {
         logins: 0,
         good: String::new(),
         refuses: false,
+        counted: None,
+        asked: 0,
         stutters: false,
     }));
     let repo = "/repos/BiskremMuhammad/tiptop-updates";
@@ -293,6 +317,15 @@ async fn hub() -> (String, Shared) {
                     Some(released) => (StatusCode::OK, released.to_string()),
                     None => (StatusCode::NOT_FOUND, String::new()),
                 }
+            }),
+        )
+        .route(
+            &format!("{repo}/contents/.github/workflows/release.yml"),
+            get(async |State(hub): State<Shared>| {
+                let mut hub = hub.lock().unwrap();
+                hub.asked += 1;
+                let line = hub.counted.clone().ok_or(StatusCode::BAD_GATEWAY)?;
+                Ok::<_, StatusCode>(format!("env:\n  {line}\n  UPDATE_KEY: \"x\"\n"))
             }),
         )
         .route(
@@ -365,18 +398,26 @@ async fn ready() -> (Site, Shared, Browser, Key, Key) {
 
 async fn ready_with(windows: bool) -> (Site, Shared, Browser, Key, Key) {
     let (address, hub) = hub().await;
-    let site = Site::with(|config| {
-        config.places.everybody = format!("{address}/list");
-        config.places.windows = windows.then(|| format!("{address}/windows"));
-        let mut release = Release::read("12", &app_key(), &lock()).unwrap();
-        release.github = address;
-        config.release = Some(release);
-    })
-    .await;
+    let site = site_at(&address, windows, None).await;
     let mut sam = site.browser();
     let (key, _) = sam.join("1", FIRST).await;
     let (_, _, release) = add(&mut sam, &key).await;
     (site, hub, sam, key, release.unwrap())
+}
+
+/// $file: a data file that is there already.
+async fn site_at(address: &str, windows: bool, file: Option<&std::path::Path>) -> Site {
+    Site::with(|config| {
+        if let Some(file) = file {
+            config.database = file.into();
+        }
+        config.places.everybody = format!("{address}/list");
+        config.places.windows = windows.then(|| format!("{address}/windows"));
+        let mut release = Release::read("12", &app_key(), &lock()).unwrap();
+        release.github = address.into();
+        config.release = Some(release);
+    })
+    .await
 }
 
 #[tokio::test]
@@ -739,4 +780,211 @@ async fn the_first_windows_version_needs_no_list_from_before() {
     assert_ne!(sam.post("/api/release/ask", wish).await.0, 200);
     let (_, all) = sam.get("/api/release").await;
     assert_eq!(all["mac"], json!({ "state": "unknown" }));
+}
+
+/// What the job's file says when these count. $name: RELEASE_KEY in the job from before, and RELEASE_KEYS in the one that knows a list.
+async fn count(hub: &Shared, sam: &mut Browser, name: &str, which: &[&Key]) {
+    let all = names(sam).await;
+    let half = |one: &&Key| {
+        let found = all.iter().find(|shown| shown["id"] == one.name_id());
+        found.unwrap()["key"].as_str().unwrap().to_owned()
+    };
+    let halves: Vec<_> = which.iter().map(half).collect();
+    hub.lock().unwrap().counted = Some(format!("{name}: \"{}\"", halves.join(" ")));
+}
+
+/// Another site on the same file, so that nothing is known from before.
+async fn again(site: &Site, address: &str, sam: &Browser) -> (Site, Browser) {
+    let new = site_at(address, false, Some(&site.file)).await;
+    let mut browser = new.browser();
+    browser.cookies = sam.cookies.clone();
+    (new, browser)
+}
+
+fn allowed(question: &Value) -> Vec<String> {
+    let all = question["publicKey"]["allowCredentials"].as_array();
+    let id = |one: &Value| one["id"].as_str().unwrap().to_owned();
+    all.unwrap().iter().map(id).collect()
+}
+
+/// A site with the three passkeys, and where its GitHub is.
+async fn three() -> (Site, String, Shared, Browser, Key, [Key; 3]) {
+    let (address, hub) = hub().await;
+    let site = site_at(&address, false, None).await;
+    let mut sam = site.browser();
+    let (key, _) = sam.join("1", FIRST).await;
+    let mut all = vec![];
+    for _ in 0..3 {
+        all.push(add(&mut sam, &key).await.2.unwrap());
+    }
+    let all = all.try_into().ok().unwrap();
+    (site, address, hub, sam, key, all)
+}
+
+#[tokio::test]
+async fn each_that_counts_releases_and_no_look_ever_stops_it() {
+    let (site, address, hub, sam, _, [a, b, c]) = three().await;
+    let wish = json!({ "for": "mac", "id": format!("{:032x}", 8) });
+    let [x, y, z] = [&a, &b, &c].map(Key::name_id);
+    let all = vec![x.clone(), y.clone(), z.clone()];
+    for (name, which, offered) in [
+        // The job from before, and a list.
+        ("RELEASE_KEY", vec![&a], vec![x.clone()]),
+        ("RELEASE_KEYS", vec![&a], vec![x.clone()]),
+        ("RELEASE_KEYS", vec![&a, &c], vec![x, z]),
+        ("RELEASE_KEYS", vec![&a, &b, &c], all.clone()),
+    ] {
+        let (_site, mut sam) = again(&site, &address, &sam).await;
+        count(&hub, &mut sam, name, &which).await;
+        for one in &which {
+            hub.lock().unwrap().started.clear();
+            let (_new, mut sam) = again(&site, &address, &sam).await;
+            let (status, question) = sam.post("/api/release/ask", wish.clone()).await;
+            assert_eq!((status, allowed(&question)), (200, offered.clone()));
+            assert_eq!(sam.post("/api/release", one.sign(&question)).await.0, 200);
+            assert_eq!(hub.lock().unwrap().started.len(), 1);
+        }
+    }
+    // Nobody says which ones count, or something that isn't ours: then it is as it was before there was a list.
+    let strange = format!("RELEASE_KEYS: \"{}\"", "A".repeat(124));
+    for line in [None, Some("RELEASE_KEYS: x".into()), Some(strange)] {
+        hub.lock().unwrap().counted = line;
+        let (_new, mut sam) = again(&site, &address, &sam).await;
+        let (status, question) = sam.post("/api/release/ask", wish.clone()).await;
+        assert_eq!((status, allowed(&question)), (200, all.clone()));
+        assert_eq!(sam.post("/api/release", a.sign(&question)).await.0, 200);
+    }
+    // One that wasn't offered doesn't count, also when it signs the right words.
+    let (_new, mut sam) = again(&site, &address, &sam).await;
+    count(&hub, &mut sam, "RELEASE_KEYS", &[&a]).await;
+    let (_, question) = sam.post("/api/release/ask", wish.clone()).await;
+    assert_eq!(sam.post("/api/release", b.sign(&question)).await.0, 401);
+    // Nor does one say another's name.
+    let mut forged = b.clone();
+    forged.id = a.id.clone();
+    let (_, question) = sam.post("/api/release/ask", wish).await;
+    assert_eq!(
+        sam.post("/api/release", forged.sign(&question)).await.0,
+        401
+    );
+}
+
+#[tokio::test]
+async fn the_page_says_which_ones_count_and_the_last_of_those_stays() {
+    let (site, address, hub, sam, key, [a, b, c]) = three().await;
+    let [x, y, z] = [&a, &b, &c].map(Key::name_id);
+    let look = async || {
+        let (new, mut sam) = again(&site, &address, &sam).await;
+        let all = sam.get("/api/releasekeys").await.1;
+        (new, sam, all)
+    };
+    // Nobody can say it. Then none goes either.
+    let (_new, mut sam, all) = look().await;
+    assert_eq!(all, json!({ "state": "unknown" }));
+    assert_eq!(sam.act(&key, remove(&a)).await.1["error"], "github");
+
+    count(&hub, &mut sam, "RELEASE_KEY", &[&a]).await;
+    let (_new, mut sam, all) = look().await;
+    assert_eq!(all["state"], "one");
+    assert_eq!(
+        all["keys"],
+        json!({ &x: "counts", &y: "notYet", &z: "notYet" })
+    );
+    assert_eq!(sam.act(&key, remove(&a)).await.1["error"], "last");
+
+    count(&hub, &mut sam, "RELEASE_KEYS", &[&a, &b]).await;
+    let (_new, mut sam, all) = look().await;
+    assert_eq!(all["released"], json!([]));
+    let wish = json!({ "for": "mac", "id": format!("{:032x}", 8) });
+    let (_, question) = sam.post("/api/release/ask", wish).await;
+    assert_eq!(sam.post("/api/release", b.sign(&question)).await.0, 200);
+    assert_eq!(look().await.2["released"], json!([&y]));
+    count(&hub, &mut sam, "RELEASE_KEYS", &[&b]).await;
+    let (_new, mut sam, all) = look().await;
+    assert_eq!(
+        all["keys"],
+        json!({ &x: "gone", &y: "counts", &z: "notYet" }),
+        "one that was taken away isn't a new one"
+    );
+    assert_eq!(sam.act(&key, remove(&b)).await.1["error"], "last");
+    // The first one goes. Where the program from before looks, there is now the one that counts.
+    assert_eq!(sam.act(&key, remove(&a)).await.0, 200);
+    let first = "SELECT id FROM release_keys";
+    assert_eq!(site.ask::<Vec<u8>>(first), b.id);
+    assert_eq!(names(&mut sam).await.len(), 2);
+
+    // Taken off this page only: it still counts, and the page says that there is one more.
+    count(&hub, &mut sam, "RELEASE_KEYS", &[&b, &c]).await;
+    let (_new, mut sam, all) = look().await;
+    assert_eq!(all["others"], 0);
+    assert_eq!(sam.act(&key, remove(&b)).await.0, 200);
+    let (_new, mut sam, all) = look().await;
+    assert_eq!(
+        (&all["others"], &all["keys"]),
+        (&json!(1), &json!({ &z: "counts" }))
+    );
+    assert_eq!(site.ask::<Vec<u8>>(first), c.id);
+
+    // Watching doesn't keep a session alive, and nobody from outside makes us ask GitHub.
+    let (used, asked) = (
+        site.ask::<i64>("SELECT used FROM sessions"),
+        hub.lock().unwrap().asked,
+    );
+    sam.get("/api/releasekeys").await;
+    assert_eq!(site.ask::<i64>("SELECT used FROM sessions"), used);
+    let mut other = again(&site, &address, &sam).await.1;
+    other.cookies.clear();
+    assert_eq!(other.get("/api/releasekeys").await.0, 401);
+    let wrong = json!({ "do": remove(&c), "proof": { "code": "1" } });
+    assert_eq!(other.post("/api/do", wrong).await.0, 401);
+    assert_eq!(hub.lock().unwrap().asked, asked);
+}
+
+#[tokio::test]
+async fn what_the_setup_writes_down_for_itself_disturbs_nothing() {
+    let (_site, hub, mut sam, _, _) = ready().await;
+    let tried = json!({ "id": "a", "at": 1, "by": "b" });
+    hub.lock().unwrap().released = Some(json!({ "out": null, "held": null, "tried": tried }));
+    assert_eq!(sam.get("/api/release").await.1["mac"]["state"], "ready");
+}
+
+#[tokio::test]
+async fn an_update_keeps_the_passkey_and_the_way_back_works() {
+    let (address, hub) = hub().await;
+    let site = site_at(&address, false, None).await;
+    let mut sam = site.browser();
+    let (key, _) = sam.join("1", FIRST).await;
+    let a = add(&mut sam, &key).await.2.unwrap();
+    // As the program from before leaves the file, with one passkey in it.
+    site.sql("DROP TABLE more_release_keys; DROP TABLE release_keys_seen");
+    let version = "SELECT user_version FROM pragma_user_version";
+    assert_eq!(site.ask::<i64>(version), 1);
+    let (_new, mut sam) = again(&site, &address, &sam).await;
+    count(&hub, &mut sam, "RELEASE_KEY", &[&a]).await;
+    let wish = json!({ "for": "mac", "id": format!("{:032x}", 8) });
+    let (_, question) = sam.post("/api/release/ask", wish).await;
+    assert_eq!(allowed(&question), [a.name_id()]);
+    assert_eq!(sam.post("/api/release", a.sign(&question)).await.0, 200);
+    // A page that was open during the update still finds it.
+    let me = sam.me().await;
+    assert_eq!(me["releaseKey"], me["releaseKeys"][0]);
+
+    let b = add(&mut sam, &key).await.2.unwrap();
+    assert_eq!(
+        site.ask::<i64>(version),
+        1,
+        "the program from before opens it"
+    );
+    let before = "SELECT id FROM release_keys";
+    assert_eq!(site.ask::<Vec<u8>>(before), a.id, "and finds the same one");
+    // There it is removed, and the update comes once more.
+    site.sql("DELETE FROM release_keys");
+    let (_new, mut sam) = again(&site, &address, &sam).await;
+    let left = names(&mut sam).await;
+    assert!(left.len() == 1 && left[0]["id"] == b.name_id());
+    // With its person all of it goes.
+    site.sql("PRAGMA foreign_keys = ON; DELETE FROM users");
+    for table in ["release_keys", "more_release_keys", "release_keys_seen"] {
+        assert_eq!(site.ask::<i64>(&format!("SELECT count(*) FROM {table}")), 0);
+    }
 }

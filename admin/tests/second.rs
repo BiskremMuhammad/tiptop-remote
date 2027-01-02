@@ -645,7 +645,8 @@ async fn a_passkey_has_the_name_that_its_person_gives_it() {
     assert_eq!(name(&mut eve, &id, "Mine").await.0, 404);
     assert_eq!(name(&mut sam, &json!("AAAA"), "Mine").await.0, 404);
     assert_eq!(name(&mut sam, &json!("?"), "Mine").await.0, 404);
-    assert_eq!(name(&mut sam, &Value::Null, "Mine").await.0, 404);
+    // Each has one, also the ones for releasing.
+    assert_eq!(name(&mut sam, &Value::Null, "Mine").await.0, 422);
     let mut out = site.browser();
     assert_eq!(name(&mut out, &id, "Mine").await.0, NO);
     out.first_step("google", "1", FIRST).await;

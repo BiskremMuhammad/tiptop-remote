@@ -1,12 +1,12 @@
-//! The passkey that a super admin has only for releasing. It is apart from the one for signing in, so neither can do the other's work.
-//! This server never decides whose key counts for a release: whoever holds this machine could put in one of their own. That stands in the update repository.
+//! The button that brings a version out to everybody, and takes it back. Whose passkey may press it stands in `releasers`.
 use crate::{
     App, board,
     fail::{Fail, Result},
-    job::{Done, Held, Job, Platform, Released, Settings},
-    second::{Asked, New, browser, label, session},
-    secret::{Cookie, Hash},
-    store::{self, User, now},
+    job::{self, Done, Held, Job, Platform, Released, Settings},
+    releasers::{self, Key, P256},
+    second::{Asked, session},
+    secret::Cookie,
+    store::{self, now},
 };
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use axum::{Json, extract::State as Shared, http::HeaderMap};
@@ -14,7 +14,6 @@ use base64::{
     Engine,
     prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD},
 };
-use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -24,99 +23,12 @@ use std::{
 };
 use webauthn_rs::prelude::*;
 
-/// What stands before the point in the public half of a P-256 key, as openssl and everybody else writes it (SPKI).
-const P256: [u8; 27] = [
-    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
-    0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04,
-];
-
-/// What a new one needs. Whoever calls this has checked the fresh passkey and the role.
-pub fn new_key(app: &App, db: &Transaction, user: &User, cookie: Hash) -> Result<Value> {
-    if store::count(db, "release_keys", &user.id)? > 0 {
-        return Err(Fail::FULL);
-    }
-    // Its name is all that the device's sheet says about what the finger is for.
-    // For somebody of its own: Apple keeps one passkey for each person and page, so for the same one it would replace the one for signing in.
-    let (mut question, state) = app
-        .passkeys
-        .start_passkey_registration(Uuid::new_v4(), PURPOSE, PURPOSE, None)
-        .map_err(|_| Fail::BROKEN)?;
-    if let Some(wishes) = &mut question.public_key.authenticator_selection {
-        wishes.resident_key = Some(webauthn_rs_proto::ResidentKeyRequirement::Required);
-        wishes.require_resident_key = true;
-    }
-    // ES256, which is P-256. The library would offer others first, and a browser takes the first that it can.
-    let wishes = &mut question.public_key.pub_key_cred_params;
-    wishes.retain(|one| one.alg == COSEAlgorithm::ES256 as i64);
-    app.asked.put(cookie, Asked::NewReleaseKey(state));
-    serde_json::to_value(question).map_err(|_| Fail::BROKEN)
-}
-
-/// The browser made it.
-pub async fn add_key(
-    Shared(app): Shared<Arc<App>>,
-    headers: HeaderMap,
-    Json(new): Json<New>,
-) -> Result<Json<Value>> {
-    app.store.with(|db| {
-        let (user, cookie) = session(db, &headers)?;
-        if !user.is_super() {
-            return Err(Fail::NOT_YOURS);
-        }
-        let Some(Asked::NewReleaseKey(state)) = app.asked.take(&cookie) else {
-            return Err(Fail::NO);
-        };
-        let passkey = app
-            .passkeys
-            .finish_passkey_registration(&new.passkey, &state)
-            .map_err(|_| Fail::NO)?;
-        let key = public(&passkey).ok_or(Fail::NO)?;
-        let name = label(&new.name).unwrap_or_else(|| browser(&headers));
-        let add = "INSERT OR IGNORE INTO release_keys (user, id, name, key, made) VALUES (?1, ?2, ?3, ?4, ?5)";
-        if db.execute(add, params![user.id, passkey.cred_id(), name, key, now()])? == 0 {
-            return Err(Fail::NO);
-        }
-        store::note(db, &user, "releaseKeyAdded", &name)?;
-        Ok(Json(json!({})))
-    })
-}
-
-pub fn remove_key(db: &Transaction, user: &User) -> Result<()> {
-    let remove = "DELETE FROM release_keys WHERE user = ?1 RETURNING name";
-    let name: Option<String> = db
-        .query_row(remove, [user.id], |row| row.get(0))
-        .optional()?;
-    store::note(db, user, "releaseKeyRemoved", &name.ok_or(Fail::NOT_HERE)?)
-}
-
-/// For "Your sign-in". The public half is no secret: the owner carries it to where it counts.
-pub fn shown(db: &Transaction, user: &User) -> Result<Option<Value>> {
-    let find = "SELECT name, key, made FROM release_keys WHERE user = ?1";
-    Ok(db
-        .query_row(find, [user.id], |row| {
-            let key = BASE64_STANDARD.encode(row.get::<_, Vec<u8>>(1)?);
-            Ok(json!({ "name": row.get::<_, String>(0)?, "key": key, "made": row.get::<_, i64>(2)? }))
-        })
-        .optional()?)
-}
-
-/// Only P-256, which every device of ours makes: then whoever checks a release has one kind to check.
-fn public(passkey: &Passkey) -> Option<Vec<u8>> {
-    match &passkey.get_public_key().key {
-        COSEKeyType::EC_EC2(point) if matches!(point.curve, ECDSACurve::SECP256R1) => {
-            let (x, y): (&[u8], &[u8]) = (point.x.as_ref(), point.y.as_ref());
-            (x.len() == 32 && y.len() == 32).then(|| [&P256[..], x, y].concat())
-        }
-        _ => None,
-    }
-}
-
-// The button.
-
 /// What the passkey is for: its name, and the first of the lines that it signs.
-const PURPOSE: &str = "Release to everybody";
+pub const PURPOSE: &str = "Release to everybody";
 /// The page asks often while a version goes out.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
+/// How long a press waits for the list of those that count.
+const COUNTED_WITHIN: Duration = Duration::from_secs(3);
 /// Seconds until the job that was started has to be seen at GitHub.
 const JOB_BEGINS: i64 = 120;
 /// Seconds until what the job did has to be seen.
@@ -128,6 +40,8 @@ pub struct Releases {
     job: Option<Arc<Job>>,
     /// In the order of `Platform::ALL`.
     each: [One; 2],
+    /// Whose passkeys the job takes.
+    pub counted: releasers::Seen,
 }
 
 /// One platform.
@@ -197,9 +111,8 @@ struct Run {
 pub struct Question {
     held: Held,
     text: String,
-    id: Vec<u8>,
-    /// The public half, as SPKI.
-    key: Vec<u8>,
+    /// Any of these may answer.
+    keys: Vec<Key>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -248,7 +161,12 @@ impl Releases {
         Releases {
             job: settings.map(|settings| Arc::new(Job::new(settings))),
             each: Default::default(),
+            counted: Default::default(),
         }
+    }
+
+    pub fn job(&self) -> Option<Arc<Job>> {
+        self.job.clone()
     }
 
     pub fn is_set_up(&self) -> bool {
@@ -299,22 +217,7 @@ async fn look(app: &App, of: Platform, is_fresh: bool) -> Result<(Now, Option<He
         let asked = asked.unwrap_or(Err(Fail::BROKEN));
         let new = asked.and_then(|(held, released, runs)| {
             let everybody = out.ok_or(Fail::GITHUB)?;
-            let runs = app.store.with(|db| {
-                let mut find = db.prepare("SELECT unixepoch(?1)")?;
-                let mut all = vec![];
-                for run in runs {
-                    let began = find.query_row([&run.created_at], |row| row.get(0))?;
-                    let Some(began) = began else { continue };
-                    let is_running = run.status != "completed";
-                    let is_good = run.conclusion.as_deref() == Some("success");
-                    all.push(Run {
-                        began,
-                        is_running,
-                        is_good,
-                    });
-                }
-                Ok(all)
-            })?;
+            let runs = timed(app, runs)?;
             let out = everybody.as_ref().map_or(0, |one| one.build);
             Ok(Seen {
                 held,
@@ -332,6 +235,31 @@ async fn look(app: &App, of: Platform, is_fresh: bool) -> Result<(Now, Option<He
     now.everybody = now_seen.everybody;
     now.was_out = now_seen.released.out.is_some();
     Ok((now, now_seen.held))
+}
+
+fn timed(app: &App, runs: Vec<job::Run>) -> Result<Vec<Run>> {
+    app.store.with(|db| {
+        let mut find = db.prepare("SELECT unixepoch(?1)")?;
+        let mut all = vec![];
+        for run in runs {
+            let began = find.query_row([&run.created_at], |row| row.get(0))?;
+            let Some(began) = began else { continue };
+            let is_running = run.status != "completed";
+            let is_good = run.conclusion.as_deref() == Some("success");
+            all.push(Run {
+                began,
+                is_running,
+                is_good,
+            });
+        }
+        Ok(all)
+    })
+}
+
+/// The first run after a press. GitHub's clock may be a little behind ours.
+fn run_of(runs: &[Run], pressed: i64) -> Option<&Run> {
+    let after = runs.iter().filter(|run| run.began >= pressed - 5);
+    after.min_by_key(|run| run.began)
 }
 
 /// $sent: what was pressed here.
@@ -357,11 +285,7 @@ fn before_a_stop(seen: &Seen, sent: Option<Sent>, now: i64) -> Now {
     let is_held = |id: &str| released.held.as_ref().is_some_and(|one| one.id == id);
     let can_take_back =
         |id: &str| went(id).is_some_and(|one| !one.is_back && now - one.at < TAKES_BACK);
-    // The first run after the press. GitHub's clock may be a little behind ours.
-    let run = sent.as_ref().and_then(|sent| {
-        let after = seen.runs.iter().filter(|run| run.began >= sent.at - 5);
-        after.min_by_key(|run| run.began)
-    });
+    let run = sent.as_ref().and_then(|sent| run_of(&seen.runs, sent.at));
     let is_refused = run.is_some_and(|run| !run.is_running && !run.is_good);
 
     let mut failed_hold = None;
@@ -505,40 +429,56 @@ pub async fn ask(
     headers: HeaderMap,
     Json(wish): Json<Wish>,
 ) -> Result<Json<Value>> {
-    let (id, key) = app.store.with(|db| {
+    let keys = app.store.with(|db| {
         let (user, _) = session(db, &headers)?;
         if !user.is_super() {
             return Err(Fail::NOT_YOURS);
         }
-        let find = "SELECT id, key FROM release_keys WHERE user = ?1";
-        db.query_row(find, [user.id], |row| {
-            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
-        })
-        .optional()?
-        .ok_or(Fail::NO_RELEASE_KEY)
+        Some(releasers::all(db, &user)?)
+            .filter(|all| !all.is_empty())
+            .ok_or(Fail::NO_RELEASE_KEY)
     })?;
-    let (now_at, held) = look(&app, wish.platform, true).await?;
+    // Which ones count is only good to know here, so it never holds a release up.
+    let counted = tokio::time::timeout(COUNTED_WITHIN, releasers::counted(&app));
+    let (looked, counted) = tokio::join!(look(&app, wish.platform, true), counted);
+    let (now_at, held) = looked?;
+    let counted = counted.ok().flatten().and_then(Result::ok);
+    let keys = releasers::offered(keys, counted.as_ref());
     let can_go = matches!(now_at.state, State::Ready | State::Failed);
     let held = held
         .filter(|held| can_go && held.id == wish.id)
         .ok_or(Fail::ANOTHER)?;
     let text = lines(&held, now() / 1000);
-    let question = json!({ "publicKey": {
-        "challenge": BASE64_URL_SAFE_NO_PAD.encode(&text),
-        "rpId": app.config.host,
-        "allowCredentials": [{ "type": "public-key", "id": BASE64_URL_SAFE_NO_PAD.encode(&id) }],
-        "userVerification": "required",
-        "timeout": crate::ASKED.as_millis() as u64,
-    } });
+    let question = question(&app, &text, &keys);
     let cookie = Cookie::Session.read(&headers).ok_or(Fail::OUT)?;
-    let asked = Question {
-        held,
-        text,
-        id,
-        key,
-    };
+    let asked = Question { held, text, keys };
     app.asked.put(cookie, Asked::Release(asked));
     Ok(Json(question))
+}
+
+/// What the browser asks the finger for: to sign $text with one of $keys.
+fn question(app: &App, text: &str, keys: &[Key]) -> Value {
+    let one =
+        |key: &Key| json!({ "type": "public-key", "id": BASE64_URL_SAFE_NO_PAD.encode(&key.id) });
+    let allowed: Vec<_> = keys.iter().map(one).collect();
+    json!({ "publicKey": {
+        "challenge": BASE64_URL_SAFE_NO_PAD.encode(text),
+        "rpId": app.config.host,
+        "allowCredentials": allowed,
+        "userVerification": "required",
+        "timeout": crate::ASKED.as_millis() as u64,
+    } })
+}
+
+/// What was signed, as the job takes it.
+fn yes(platform: Platform, answer: &PublicKeyCredential) -> Value {
+    let said = &answer.response;
+    json!({
+        "for": platform,
+        "auth": BASE64_STANDARD.encode(&said.authenticator_data),
+        "client": BASE64_STANDARD.encode(&said.client_data_json),
+        "sign": BASE64_STANDARD.encode(&said.signature),
+    })
 }
 
 /// The job builds the same lines from its own files.
@@ -562,7 +502,7 @@ pub async fn release(
     Json(answer): Json<PublicKeyCredential>,
 ) -> Result<Json<Value>> {
     let job = app.release.job.clone().ok_or(Fail::NOT_HERE)?;
-    let (user, asked, name) = app.store.with(|db| {
+    let (user, asked, left) = app.store.with(|db| {
         let (user, cookie) = session(db, &headers)?;
         let Some(Asked::Release(asked)) = app.asked.take(&cookie) else {
             return Err(Fail::NO);
@@ -570,24 +510,16 @@ pub async fn release(
         if !user.is_super() {
             return Err(Fail::NOT_YOURS);
         }
-        // None: removed since.
-        let find = "SELECT name FROM release_keys WHERE user = ?1 AND id = ?2";
-        let name: Option<String> = db
-            .query_row(find, params![user.id, asked.id], |row| row.get(0))
-            .optional()?;
-        Ok((user, asked, name.ok_or(Fail::NO)?))
+        let left = releasers::all(db, &user)?;
+        Ok((user, asked, left))
     })?;
-    if !is_signed(&app, &asked, &answer) {
-        return Err(Fail::NO);
-    }
-    let said = &answer.response;
-    let yes = json!({
-        "for": asked.held.platform,
-        "auth": BASE64_STANDARD.encode(&said.authenticator_data),
-        "client": BASE64_STANDARD.encode(&said.client_data_json),
-        "sign": BASE64_STANDARD.encode(&said.signature),
-    });
-    let held = asked.held;
+    let Question { held, text, keys } = asked;
+    let by = signed_by(&app, &text, &keys, &answer).ok_or(Fail::NO)?;
+    let by = by.id.clone();
+    // Not there any more: removed since.
+    let name = left.into_iter().find(|one| one.id == by);
+    let name = name.ok_or(Fail::NO)?.name;
+    let yes = yes(held.platform, &answer);
     let pressed = now() / 1000;
     tokio::task::spawn_blocking(move || job.start(&yes))
         .await
@@ -596,6 +528,7 @@ pub async fn release(
     one.note((&held).into(), pressed, false).await;
     app.store.with(|db| {
         let what = named(held.platform, &held.version);
+        releasers::note_release(db, &user, &by)?;
         store::note(db, &user, "released", &format!("{what}, with “{name}”"))
     })?;
     Ok(Json(json!({})))
@@ -646,8 +579,13 @@ pub async fn hold(
     Ok(Json(json!({})))
 }
 
-/// Only saves a useless start. The job looks at all of it again, and its word counts.
-fn is_signed(app: &App, asked: &Question, answer: &PublicKeyCredential) -> bool {
+/// Which of $keys signed exactly $text, if one did. Only saves a useless start: the job looks at all of it again, and its word counts.
+fn signed_by<'a>(
+    app: &App,
+    text: &str,
+    keys: &'a [Key],
+    answer: &PublicKeyCredential,
+) -> Option<&'a Key> {
     #[derive(Deserialize)]
     struct Client {
         r#type: String,
@@ -658,23 +596,23 @@ fn is_signed(app: &App, asked: &Question, answer: &PublicKeyCredential) -> bool 
     }
     let said = &answer.response;
     let (auth, client): (&[u8], &[u8]) = (&said.authenticator_data, &said.client_data_json);
-    let Ok(says) = serde_json::from_slice::<Client>(client) else {
-        return false;
-    };
+    let says: Client = serde_json::from_slice(client).ok()?;
+    let id: &[u8] = answer.raw_id.as_ref();
+    let key = keys.iter().find(|one| one.id == id)?;
     let signed = [auth, &Sha256::digest(client)].concat();
-    let point = &asked.key[P256.len() - 1..];
+    let point = &key.key[P256.len() - 1..];
     // A person is there (1), and showed who they are (4).
-    AsRef::<[u8]>::as_ref(&answer.raw_id) == asked.id.as_slice()
-        && auth.len() >= 37
+    let is_signed = auth.len() >= 37
         && auth[..32] == Sha256::digest(&app.config.host)[..]
         && auth[32] & 5 == 5
         && says.r#type == "webauthn.get"
-        && says.challenge == BASE64_URL_SAFE_NO_PAD.encode(&asked.text)
+        && says.challenge == BASE64_URL_SAFE_NO_PAD.encode(text)
         && says.origin == app.config.origin()
         && !says.is_framed
         && UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
             .verify(&signed, &said.signature)
-            .is_ok()
+            .is_ok();
+    is_signed.then_some(key)
 }
 
 #[cfg(test)]

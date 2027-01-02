@@ -80,7 +80,7 @@ function releaseNow(me, id, now) {
   if (state === 'back') return stands('Taken back', 'Whoever has it keeps it. The next version can go out.')
   if (state === 'nothing') return now.testers ? [] : says('Nothing to release yet.')
   if (!isSuper) return says('Only super admins release.')
-  if (!me.releaseKey) return stands('Not set up yet', 'Releasing is set up on the Mac first.')
+  if (!me.releaseKeys?.length) return stands('Not set up yet', 'Releasing is set up on the Mac first.')
   const one = el('button', { type: 'button', class: 'main', disabled: Boolean(pressed.asks) }, state === 'failed' ? 'Try again' : 'Release to everybody')
   one.onclick = () => pressRelease(id, version)
   const note = said || state === 'failed' && { words: 'It didn’t go out.' + mail, isBad: true }
@@ -132,31 +132,4 @@ function crossing(now, id) {
   const state = standing(id)
   if (state === 'going' && now.all) return { ...now, all: releases[id].version.name, allNote: 'Before: ' + now.all, crosses: 'arrives' }
   return ['held', 'back'].includes(state) ? { ...now, crosses: 'held' } : now
-}
-
-/** On "Your sign-in": the passkey that is only for releasing. The setup on the Mac sends the owner here. */
-function releaseKey(me) {
-  const key = me.releaseKey
-  if (me.role !== 'super') return null
-  const add = act({ what: 'addReleaseKey' }, async question => {
-    await makePasskey(question, 'releasekey')
-    await show()
-    nameCard('release', () => { if (who?.releaseKey) lineCard(who.releaseKey) })
-  })
-  if (!key) return part('Only for releasing', null, row('Release to everybody', 'Made during the setup on the Mac', button('Make one', add)))
-  return part('Only for releasing', null,
-    keyRow(key, () => sure(`Remove “${key.name}”?`, [['You can’t release from here any more', 'A new one needs the setup on the Mac again'], ['Is the device lost?', 'Then run the setup on the Mac too. Only that shuts it out everywhere']], 'Remove', { what: 'removeReleaseKey' })),
-    // Nobody needs it after the setup.
-    (!me.isReleaseSetUp || wanted()[1] === 'release') && row('Line for the setup', 'Only for your Mac', button('Show', () => lineCard(key))))
-}
-/** The page's address goes along: the signer and the job have to know it, and it stands in no file of ours. */
-function lineCard({ key }) {
-  const line = `${location.origin} ${key}`
-  const copy = doing('Copy', async () => {
-    try {
-      await navigator.clipboard.writeText(line)
-    } catch { throw Object.assign(new Error(), { why: 'Copying didn’t work. Select the line.' }) }
-    copy.textContent = 'Copied'
-  })
-  asking(el('h2', {}, 'Copy this to your Mac'), el('p', {}, 'Paste it in Terminal, where the setup waits.'), el('code', { class: 'whole' }, line), el('div', { class: 'end' }, said(), copy, closer('Done')))
 }

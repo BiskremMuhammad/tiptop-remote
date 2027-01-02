@@ -410,7 +410,7 @@ const DRAW = {
       el('div', { class: 'two' }, el('div', { class: 'stack' },
         part('Passkeys', button('Add', act({ what: 'addPasskey' }, async question => { const { id } = await makePasskey(question); await again(); nameCard(id) })),
           ...me.passkeys.map(one => keyRow(one, () => sure(`Remove “${one.name}”?`, [['You can’t sign in with it any more', 'Everywhere else you’re signed out']], 'Remove', { what: 'removePasskey', id: one.id })))),
-        releaseKey(me),
+        releaseKeys(me),
         part('If you lose them', null, row('Recovery codes', me.recoveryLeft + ' left', button('Make new ones', act({ what: 'newRecovery' }, made => recovery(made.recovery)))),
           // It doesn't sign a super admin in, so there is none to set up.
           me.code ? row('Authenticator app', 'Set up', button('Remove', act({ what: 'removeCode' }, again))) : me.role !== 'super' && row('Authenticator app', 'Not set up', button('Set up', act({ what: 'addCode' }, authenticator)))),
@@ -424,21 +424,22 @@ const DRAW = {
 
 /* ---------- Passkeys ---------- */
 
-/** Which one has its name open right now: its id, or 'release'. */
+/** Which one has its name open right now: its id. */
 let naming = null
 const nameField = value => el('input', { class: 'field', value, maxLength: 40, autocomplete: 'off', 'aria-label': 'Name' })
-const rename = (id, name) => ask('passkey/name', { ...(id !== 'release' && { id }), name })
-/** A passkey with its name. Without an id it is the one for releasing. */
-function keyRow({ id = 'release', name, made }, remove) {
+const rename = (id, name) => ask('passkey/name', { id, name })
+/** A passkey with its name. $first: what there is to do with it before the two that each one has. $more: what else there is to say about it. */
+function keyRow({ id, name, made }, remove, { first, more } = {}) {
   const toRow = () => main.querySelector(`[data-key="${id}"] .link`)?.focus()
   const back = () => { naming = null; drawn = ''; draw(); toRow() }
   if (naming !== id) {
-    const one = row(name, 'Added ' + when(made), el('div', { class: 'links' }, button('Rename', () => {
+    const one = row(name, 'Added ' + when(made), el('div', { class: 'links' }, first, button('Rename', () => {
       naming = id
       drawn = ''
       draw()
       main.querySelector('.rename .field').select()
-    }), button('Remove', remove)))
+    }), remove && button('Remove', remove)))
+    if (more) one.firstChild.append(...more.filter(Boolean))
     one.classList.add('named')
     one.dataset.key = id
     one.querySelectorAll('.link').forEach(link => link.setAttribute('aria-label', `${link.textContent} ${name}`))
@@ -466,7 +467,7 @@ function keyRow({ id = 'release', name, made }, remove) {
 }
 /** After the device's own sheet. The passkey is saved by then, so closing this loses nothing. */
 function nameCard(id, then) {
-  const one = id === 'release' ? who?.releaseKey : who?.passkeys?.find(other => other.id === id)
+  const one = [...who?.passkeys || [], ...who?.releaseKeys || []].find(other => other.id === id)
   if (!one) return
   const field = nameField(one.name), save = doing('Done', async () => { await rename(id, field.value); await done(); then?.() })
   field.oninput = () => { save.disabled = !field.value.trim() }
@@ -497,7 +498,7 @@ const day = time => new Date(time).toLocaleDateString('en-GB', { day: 'numeric',
 function happened({ what, about }, who) {
   const [role, email] = [ROLES[about.split(' ')[0]], about.split(' ')[1]]
   return who + ' ' + ({ invited: `invited ${email} as ${role}`, invitationTakenBack: `took back the invitation for ${email}`, joined: 'joined', roleGiven: `made ${email} ${role === 'Admin' ? 'an' : 'a'} ${role}`,
-    memberRemoved: `removed ${email}`, released: `pressed “Release” for ${about}`, releaseHeld: `held ${about} back`, releaseKeyAdded: 'made a release passkey', releaseKeyRemoved: 'removed the release passkey', firstSignIn: 'signed in for the first time', testerAdded: 'added a tester', testerChanged: 'changed what a tester tests', testerRemoved: 'removed a tester', testerAtStore: `noted a tester as done at ${{ iphone: 'Apple', android: 'Google' }[about]}`, secondStepForgotten: 'got a new start with the second step' }[what] || what)
+    memberRemoved: `removed ${email}`, released: `pressed “Release” for ${about}`, releaseHeld: `held ${about} back`, releaseKeyAdded: 'made a release passkey', releaseKeyRemoved: 'removed a release passkey', firstSignIn: 'signed in for the first time', testerAdded: 'added a tester', testerChanged: 'changed what a tester tests', testerRemoved: 'removed a tester', testerAtStore: `noted a tester as done at ${{ iphone: 'Apple', android: 'Google' }[about]}`, secondStepForgotten: 'got a new start with the second step' }[what] || what)
 }
 
 /** A button in a card. What goes wrong stands there too, so nothing that was typed is lost. */
@@ -597,7 +598,7 @@ const wanted = () => { const [name, id] = location.hash.replace(/^#\/?/, '').spl
 /** Which page stands there, or null while the door does. Who looks, what it was drawn from, what the server last said and why it says nothing. `own` is the page's own data. */
 let shown = null, who = null, own = null, drawn = '', board = null, silence = ''
 /** What a page shows that doesn't show the board. */
-const OWN = { insights: () => [numbers, silence], you: () => who, ...Object.fromEntries(Object.keys(DATA).map(name => [name, () => [own, silence]])) }
+const OWN = { insights: () => [numbers, silence], you: () => [who, counting], ...Object.fromEntries(Object.keys(DATA).map(name => [name, () => [own, silence]])) }
 
 function frame() {
   const tabs = Object.entries(PAGES).filter(([name]) => name !== 'you' && maySee(name))
@@ -639,7 +640,7 @@ function draw() {
   if (!shown) return
   const fresh = document.getElementById('fresh')
   const line = looked()
-  const now = JSON.stringify([shown, wanted()[1], !OWN[shown] && [releases, pressed, who.releaseKey], OWN[shown] ? OWN[shown]() : { ...board, at: board?.at && 1 }, shown === 'server' && numbers?.server, board ? '' : silence])
+  const now = JSON.stringify([shown, wanted()[1], !OWN[shown] && [releases, pressed, who.releaseKeys], OWN[shown] ? OWN[shown]() : { ...board, at: board?.at && 1 }, shown === 'server' && numbers?.server, board ? '' : silence])
   // Only what changed is drawn again, so the keyboard's place isn't lost.
   if (now === drawn && fresh) return void (fresh.textContent = line)
   const wasReleases = drawn.startsWith('["releases"')
@@ -657,7 +658,10 @@ function draw() {
     sayAloud()
     return void (fresh.textContent = line)
   }
+  const key = shown === 'you' && document.activeElement?.closest('[data-key]')?.dataset.key
   main.replaceChildren(...(wrong ? [said()] : []), ...parts, el('p', { class: 'fresh soft small', id: 'fresh' }, line))
+  // What is new about a passkey doesn't take the keyboard away from it.
+  if (key) main.querySelector(`[data-key="${key}"] .link`)?.focus({ preventScroll: true })
   sayAloud()
 }
 
@@ -675,7 +679,8 @@ async function look() {
         const past = askInsights().catch(() => {})
         board = await ask('board')
         await past
-      } else board = await ask('board')
+      } else if (shown === 'you') [board] = await Promise.all([ask('board'), lookReleasers()])
+      else board = await ask('board')
       silence = ''
     } catch (error) {
       if (error.message === 'out' && shown) return show()
@@ -684,7 +689,7 @@ async function look() {
     draw()
   }
   clearTimeout(next)
-  next = setTimeout(look, (shown === 'insights' ? numbers : board?.at) ? (isMoving() ? 5000 : 30000) : 2000)
+  next = setTimeout(look, (shown === 'insights' ? numbers : board?.at) ? (isMoving() ? 5000 : isWaiting() ? 10000 : 30000) : 2000)
 }
 // Also at the front door, where somebody may paste the link from an invitation.
 addEventListener('hashchange', () => { if (shown || main.querySelector('.logo')) show().then(() => scrollTo(0, 0)) })

@@ -146,6 +146,7 @@ td .i{display:block;margin:auto}
 .tiles [aria-pressed=true] img{opacity:1}
 
 /* Passkeys */
+.stands{display:block;margin-top:4px;font-size:13px}
 .links{display:flex;flex:none;margin-inline-end:-8px}
 .rename{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;width:100%}
 .rename .field{flex:1;min-width:0;height:36px;padding:0 12px;margin-inline-start:-12px}

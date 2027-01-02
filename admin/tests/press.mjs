@@ -35,6 +35,9 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
       return route.fulfill({ json: url.pathname === '/api/start' ? { to: 'https://accounts.example.com/' } : { publicKey: { challenge: 'eHk', rpId: 'admin.example.com', userVerification: 'required' } } })
     }
     if (url.pathname === '/api/me') return route.fulfill({ json: { ...me, role, ...more } })
+    if (url.pathname.startsWith('/api/releasekey')) {
+      return more.counting ? route.fulfill({ json: more.counting }) : route.fulfill({ status: 502, json: {} })
+    }
     if (url.pathname.startsWith('/api/release')) {
       const body = route.request().postDataJSON()
       if (body) (hub.got ??= []).push([url.pathname, body])
@@ -45,7 +48,7 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
     if (url.pathname === '/api/insights') return more.numbers ? route.fulfill({ json: more.numbers }) : route.fulfill({ status: 502, json: {} })
     if (url.pathname === '/api/testers') return route.fulfill({ json: more.people })
     if (url.pathname === '/api/passkey/name') {
-      const { id, name } = route.request().postDataJSON(), one = id ? more.passkeys.find(key => key.id === id) : more.releaseKey
+      const { id, name } = route.request().postDataJSON(), one = [...more.passkeys, ...more.releaseKeys].find(key => key.id === id)
       if (name === 'no') return route.fulfill({ status: 404, json: { error: 'notHere' } })
       one.name = name
       return route.fulfill({ json: { name } })
@@ -97,7 +100,7 @@ async function door(browser) {
   await join.context.close()
 }
 async function names(browser) {
-  const more = { passkeys: [{ id: 'AQID', name: 'Mac', made: Date.now() }, { id: 'BBBB', name: 'iPhone', made: Date.now() }], releaseKey: { name: 'Mac for releases', key: 'AAAA', made: Date.now() }, sessions: [{ isThis: true, browser: 'Firefox on Mac', passkey: 'Mac', made: 1, used: 1 }],
+  const more = { passkeys: [{ id: 'AQID', name: 'Mac', made: Date.now() }, { id: 'BBBB', name: 'iPhone', made: Date.now() }], releaseKeys: [{ id: 'CCCC', name: 'Mac for releases', key: 'AAAA', made: Date.now() }], sessions: [{ isThis: true, browser: 'Firefox on Mac', passkey: 'Mac', made: 1, used: 1 }],
     log: [{ at: Date.now(), what: 'released', about: '1.2.3, with “Mac for releases”' }, { at: Date.now(), what: 'released', about: '1.2.2' }, { at: Date.now(), what: 'passkeyRenamed', about: '“Old” is now “Mac”' }, { at: Date.now(), what: 'signedIn', about: 'passkey, Firefox on Mac' }] }
   const { tab, context, errors } = await look(browser, { testers: fresh, more, hub: { state: 'nothing' } }, 'you')
   must(await tab.locator('.me').innerText() === 'S' && await tab.getByRole('link', { name: 'Your sign-in' }).count() === 1, 'top right is only the letter, and a screen reader hears what it is')
@@ -176,6 +179,7 @@ async function isItGood(browser) {
     await says('.times table', /31 May 125 hours .*10 May Not known 3 May 31 hours/, 'the table says the same')
     const starts = await tab.locator('.times table tr').evaluateAll(all => all.map(one => { const last = document.createRange(); last.selectNodeContents(one.lastChild); return Math.round(last.getBoundingClientRect().x) }))
     must(new Set(starts).size === 1, 'the heading begins right above its values')
+    await says('.rank', /Where Same network 34 Another network 22 Both 14/, 'only what an app can know of where')
     await says('.asks', /Mostly from a phone or tablet/, 'from what')
   })
   await see(SMALL, async (tab, says) => {
@@ -195,6 +199,10 @@ async function isItGood(browser) {
   await fix({ lost: [13, 9] }, /reached every goal/, 'and one just reached is reached')
   await fix({ worked: 438 }, /Openings fail|The computer/, 'nor is 96.9 already 97')
   await fix({ lost, picture: [10, 10, 30, 20] }, /The picture comes late On 50 of 70/, 'late comes before lost')
+  await see(change({ rougher: [0, 0, 0] }), async (tab, says) => {
+    must(!/Is the picture good|sharp/.test(await tab.locator('#main').innerText()), 'as long as no app tells how sharp it was, the page doesn’t speak of it')
+    await says('.fix', /reached every goal of this part/, 'nor is it a goal')
+  })
   await fix({ rougher: [41, 19, 10] }, /The picture gets less sharp On 29 of 70/, 'less sharp')
   await fix({ days: [40, 20, 14, 10] }, /Too few use it often 24 of 84/, 'not often')
   await fix({ worked: 430, failed: { ...SMALL.last.failed, line: [9, 4] } }, /Openings fail 5 of 100\. No reason is common/, 'no common reason')
@@ -261,7 +269,64 @@ async function insights(browser) {
   must(await alone.tab.getByText('Everything works').count() === 1 && !alone.errors.length, 'and without its past the page still says how it is')
   await alone.context.close()
 }
-const version = { id: 'x1', name: '1.2.4', build: 2 }, more = { releaseKey: { name: 'Mac', key: 'AAAA', made: Date.now() } }
+const version = { id: 'x1', name: '1.2.4', build: 2 }, more = { releaseKeys: [{ id: 'CCCC', name: 'Mac', key: 'AAAA', made: Date.now() }] }
+const spki = last => 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE' + 'A'.repeat(78) + last + '=='
+/** The card "Only for releasing" in each state. */
+const KEYS = [['CCCC', 'Mac', 'MacMac11'], ['DDDD', 'Windows PC', 'PcPcPc22'], ['EEEE', 'Android', 'Android3']].map(([id, name, last], i) => ({ id, name, key: spki(last), made: Date.parse('2026-12-30T10:12:00') + i * 2e8 }))
+const counts = (state, keys, more = {}) => ({ state, others: 0, released: [], keys: Object.fromEntries(keys.map((how, i) => [KEYS[i].id, how])), ...more })
+async function releasers(browser) {
+  const open = async (number, counting, set = {}) => {
+    const more = { isReleaseSetUp: true, releaseKeys: KEYS.slice(0, number), counting, ...set }
+    const one = await look(browser, { testers: fresh, more, hub: { state: 'nothing' } }, set.path || 'you')
+    await one.tab.getByText('What happened').waitFor()
+    const card = one.tab.locator('section', { has: one.tab.getByRole('heading', { name: 'Only for releasing' }) })
+    if (counting) await card.locator('.dot, .row >> nth=0').first().waitFor()
+    await one.tab.waitForTimeout(150)
+    return { ...one, card, more, says: async () => (await card.innerText()).replace(/\s+/g, ' '), links: async name => (await card.locator(`[data-key="${name}"] .link`).allInnerTexts()).join() }
+  }
+  const close = async one => { must(!one.errors.length, 'no errors ' + one.errors); await one.context.close() }
+
+  const before = await open(1, counts('one', ['counts']))
+  must(/Mac Added 30 Dec( 2026)?, 10:12 Can release It is the only one that can release\. Rename Want another one\? The signer on your Mac needs its update first\.$/.test(await before.says()) && !await before.card.getByRole('button', { name: 'Make one' }).count(), 'with the signer from before the one that works is there, and nothing leads to a dead end')
+  await close(before)
+  const one = await open(1, counts('list', ['counts']))
+  must(await one.links('CCCC') === 'Rename' && /only one that can release\. Is the device lost\? Make another one, add it on your Mac, then take this one away there\./.test(await one.says()) && await one.card.getByRole('button', { name: 'Make one' }).count() === 1, 'the only one that works can’t be removed and says why, and another one can be made')
+  await close(one)
+  const silent = await open(2, null)
+  must(/Not known right now GitHub doesn’t say which ones can release\./.test(await silent.says()) && await silent.links('CCCC') === 'Rename', 'when GitHub doesn’t answer it says so, and nothing can be removed')
+  await close(silent)
+
+  const two = await open(2, counts('list', ['counts', 'notYet'])), { tab, card } = two
+  must(/Windows PC Added [^.]* Can’t release yet Next: add it on your Mac\. Show how Rename Remove/.test(await two.says()) && await card.locator('.dot.bad').count() === 1, 'a new one is told apart, with the one next step')
+  await card.getByRole('button', { name: 'Show how' }).click()
+  const dialog = tab.locator('dialog')
+  must(/^Add “Windows PC” on your Mac/.test(await dialog.innerText()) && await dialog.locator('code').innerText() === 'https://admin.example.com ' + KEYS[1].key, 'the step has the line for the Mac')
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await card.getByRole('button', { name: 'Rename Windows PC' }).click()
+  await card.locator('.field').fill('Office')
+  two.more.counting = counts('list', ['counts', 'counts'])
+  await tab.evaluate(() => look())
+  must(await card.locator('.field').inputValue() === 'Office', 'what somebody types stays while the Mac takes it')
+  await card.locator('.field').press('Escape')
+  await tab.evaluate(() => look())
+  await card.getByRole('button', { name: 'Remove Mac' }).waitFor()
+  must(/Mac Added [^.]* Can release Rename Remove Windows PC Added [^.]* Can release It shows that it works at your next release\. Keep the other one until then\. Rename Remove/.test(await two.says()), 'by itself it then says that both count, and that the new one has shown nothing yet')
+
+  two.more.counting = { ...two.more.counting, released: ['DDDD'] }
+  await tab.evaluate(() => look())
+  must(!/It shows/.test(await two.says()), 'after a release with it that sentence is gone')
+
+  await card.getByRole('button', { name: 'Remove Windows PC' }).click()
+  must(/Remove “Windows PC”\? This only takes it off this page To shut it out, start the setup on your Mac with “releasing remove”\. There it ends in PcPcPc22 Is the device lost\? Then do that on your Mac right away\. Remove its passkey for signing in here too, and sign it out\./.test((await dialog.innerText()).replace(/\s+/g, ' ')), 'removing says that only the Mac shuts it out')
+  await close(two)
+
+  const three = await open(3, counts('list', ['gone', 'counts', 'notYet'], { others: 1 }))
+  must(/Three at most Mac .* Can’t release any more It was taken away on your Mac\. Remove it here too\..* One more can release Not on this page\. Your Mac can take it away\.$/.test(await three.says()) && await three.links('CCCC') === 'Rename,Remove' && await three.links('DDDD') === 'Rename' && !await three.card.getByRole('button', { name: 'Make one' }).count(), 'one that the Mac took away, one that nobody here knows, and three at most')
+  await close(three)
+  const first = await open(1, { state: 'off' }, { isReleaseSetUp: false })
+  must(await first.links('CCCC') === 'Rename,Remove' && await first.card.getByText('Line for the setup').count() === 1 && !await first.card.locator('.dot').count(), 'before the setup it is as it was')
+  await close(first)
+}
 async function oneClick(browser) {
   const hub = { state: 'ready', version }, it = await look(browser, { testers: fresh, hub, more, platform: 'iPhone' }, 'releases/mac')
   const { tab, errors, context } = it, press = tab.getByRole('button', { name: 'Release to everybody' })
@@ -358,6 +423,7 @@ for (const kind of [chromium, webkit]) {
     await oneClick(browser)
     await door(browser)
     await names(browser)
+    await releasers(browser)
     await insights(browser)
     await isItGood(browser)
     // Until the setup ran there is nothing to press, and never another window.
