@@ -232,6 +232,22 @@ function bars(all, name) {
   return box
 }
 
+/* Once a week, and only for groups of five people or more. Close to nobody or everybody it is a word and no number: the count itself is made like that. */
+const STAY = [['Has a computer and a second device', 'week', 'two'], ['Online a week later', 'week', 'online'], ['Online a month later', 'month', 'online']]
+function stays(newest) {
+  return [el('div', { class: 'label uses' }, el('h2', {}, 'Do new people stay?')), el('div', { class: 'stays' }, ...STAY.map(([name, when, what]) => {
+    const group = newest[when], isWeek = when === 'week', got = group?.[what]
+    // Too few people in one week, and up to four are counted together.
+    const joined = 'joined ' + (!group || group.weeks === 1 ? isWeek ? 'a week ago' : 'a month ago' : isWeek ? `1 to ${group.weeks + 1} weeks ago` : '1 to 2 months ago')
+    const card = (big, note, more) => el('section', { class: 'group stay' }, el('h2', {}, name), el('div', {}, el('strong', {}, big), el('span', { class: 'soft' }, note)), more)
+    if (!group) return card('Too few people', `It needs at least 5 who ${joined}.`)
+    if (typeof got !== 'number') return card(got.replace(/^./, letter => letter.toUpperCase()), `of ${group.people.toLocaleString('en')} who ${joined}`)
+    const bar = el('div', { class: 'part', 'aria-hidden': 'true' }, el('i'))
+    bar.style.setProperty('--part', got / group.people * 100 + '%')
+    return card(`${got.toLocaleString('en')} of ${group.people.toLocaleString('en')}`, 'who ' + joined, bar)
+  }))]
+}
+
 /** The page is a row of parts, one below the other. */
 function drawInsights() {
   const only = (...about) => [el('div', { class: 'middle' }, hero(...about))]
@@ -241,7 +257,8 @@ function drawInsights() {
   if (!use.nights.length && !use.today) return only('No answer', 'The server doesn’t tell us its numbers right now.', button('Try again', show, 'main'))
   return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Insights'), el('p', {}, use.nights.length ? 'People with an account, you and your testers too.' : 'Counting began today.'))),
     ...whoUses(use),
-    el('p', { class: 'soft small count' }, 'Counted about four times a day.')]
+    ...(use.week ? stays(use.week) : []),
+    el('p', { class: 'soft small count' }, use.week ? `New people are counted once a week, last on ${dayName(Date.parse(use.week.day) / 86400000)}, without people who deleted their account. Online means a device was on, not that somebody used it.` : 'Counted about four times a day.')]
 }
 /** The line at the very bottom. */
 function lookedInsights() {

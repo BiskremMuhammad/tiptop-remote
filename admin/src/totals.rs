@@ -3,7 +3,7 @@
 //! Our privacy page promises how: the exact numbers by kind of device are only shown, straight from the file, and never written down or logged.
 //! What is kept of them, for 400 days, is [`Kept`]: there, anything below five is only "under 5".
 use crate::{App, fail::Result, store::now};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{fs::File, io::Read, path::Path};
@@ -236,6 +236,19 @@ pub fn shown(app: &App, db: &Transaction) -> Result<Option<Value>> {
             Some(one)
         })
         .collect();
+    // The newest week as it is kept, however old: the page says its day.
+    let week: Option<(String, String)> = db
+        .query_row(
+            "SELECT day, body FROM weeks ORDER BY day DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let week = week.and_then(|(day, body)| {
+        let mut one: Value = serde_json::from_str(&body).ok()?;
+        one["day"] = day.into();
+        Some(one)
+    });
     let folder = app.config.totals.as_deref();
     if folder.is_none() && nights.is_empty() {
         return Ok(None);
@@ -245,6 +258,7 @@ pub fn shown(app: &App, db: &Transaction) -> Result<Option<Value>> {
     let today = folder.and_then(|folder| read::<Today>(folder, "now.json"));
     Ok(Some(json!({
         "nights": nights,
+        "week": week,
         "night": night.filter(|one| is_fresh(one.at, one.at + OLD, now)),
         // Two days at most, whatever the file says about its end.
         "today": today.filter(|one| is_fresh(one.at, one.until.min(one.at + OLD), now)),

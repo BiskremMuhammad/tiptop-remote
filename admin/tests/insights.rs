@@ -361,7 +361,11 @@ async fn the_weeks_are_kept_only_without_exact_numbers_about_a_few() {
     more["who"] = json!(["somebody"]);
     let file = json!({ "day": day, "at": 1, "week": more, "month": month, "who": "somebody" });
     std::fs::write(folder.join("week.json"), file.to_string()).unwrap();
-    with_totals(&site, &sam, &places, &folder).await;
+    let says = with_totals(&site, &sam, &places, &folder).await;
+    assert_eq!(
+        says["week"],
+        json!({ "day": day, "week": right, "month": month })
+    );
     let kept = site.ask::<String>("SELECT body FROM weeks ORDER BY day DESC");
     assert_eq!(
         serde_json::from_str::<Value>(&kept).unwrap(),
