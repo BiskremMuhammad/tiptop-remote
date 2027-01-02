@@ -41,10 +41,6 @@ pub struct Places {
     pub commit: String,
     pub text: String,
     pub signer: String,
-    /// For `insights`: more of the runs that shipped, what the signer published, and the releases that everybody loads.
-    pub ships: String,
-    pub macs: String,
-    pub downloads: String,
     pub server: String,
     pub website: String,
     /// The hashes that decide which Macs get test versions.
@@ -69,11 +65,6 @@ impl Default for Places {
             signer: format!(
                 "{github}/tiptop-updates/issues?creator=tiptop-signer-biskremer%5Bbot%5D&state=all&sort=updated&per_page=20"
             ),
-            ships: format!(
-                "{github}/tiptop-remote/actions/workflows/release.yml/runs?branch=main&event=push&status=completed&per_page=10"
-            ),
-            macs: format!("{github}/tiptop-updates/releases?per_page=30"),
-            downloads: format!("{github}/tiptop-remote/releases?per_page=30"),
             server: "https://api.tiptop.biskremer.com/v1/health".into(),
             website: "https://tiptop.biskremer.com/".into(),
             list: "https://tiptop.biskremer.com/testers.json".into(),

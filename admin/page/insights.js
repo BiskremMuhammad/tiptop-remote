@@ -112,6 +112,9 @@ const UNDER = 'under 5', NOT = null
 const THINGS = { people: 'People online', fresh: 'New people', all: 'All people' }, DEVICES = { iphone: 'iPhone and iPad', mac: 'Mac', windows: 'Windows', android: 'Android' }
 let thing = 'people', by = 'day'
 const say = count => count === NOT ? 'not known' : typeof count === 'number' ? count.toLocaleString('en') : count
+/** A sum in which a night is missing is true as a least. */
+const tell = one => (one.missing ? 'at least ' : '') + say(one.count)
+const Tell = one => tell(one).replace(/^[aun]/, letter => letter.toUpperCase())
 const Say = count => say(count).replace(/^[un]/, letter => letter.toUpperCase())
 
 /** Every day that was or should have been counted, the oldest first. A night is about the day before it. */
@@ -128,9 +131,12 @@ function daysOf({ nights, today }) {
 function historyOf(use) {
   const days = daysOf(use), isKind = Object.hasOwn(DEVICES, thing), { today } = use
   // The first night has nothing to compare with, so new people begin with the second.
-  const sum = at => { const known = days.slice(Math.max(1, at - 29), at + 1).map(one => one.night?.new ?? NOT); return !known.length || known.includes(NOT) ? NOT : known.reduce((a, b) => a + b, 0) }
-  const count = ({ night }, at) => thing === 'fresh' && by === 'month' ? sum(at) : !night ? NOT : isKind ? night.kinds[thing] : thing === 'all' ? night.accounts : thing === 'fresh' ? night.new : by === 'day' ? night.people : night.people30
-  const all = days.map((one, at) => ({ day: one.day, count: count(one, at) }))
+  const sum = at => {
+    const all = days.slice(Math.max(1, at - 29), at + 1).map(one => one.night?.new ?? NOT), known = all.filter(one => one !== NOT)
+    return known.length ? { count: known.reduce((a, b) => a + b, 0), missing: all.length - known.length } : { count: NOT }
+  }
+  const count = ({ night }) => !night ? NOT : isKind ? night.kinds[thing] : thing === 'all' ? night.accounts : thing === 'fresh' ? night.new : by === 'day' ? night.people : night.people30
+  const all = days.map((one, at) => ({ day: one.day, ...(thing === 'fresh' && by === 'month' ? sum(at) : { count: count(one) }) }))
   if (thing === 'fresh') all.shift()
   // 30 whole days end with the last night, and what is kept of a kind too.
   if (today && !isKind && (by === 'day' || thing === 'all')) all.push({ day: days.length ? days.at(-1).day + 1 : 0, count: thing === 'all' ? today.accounts : thing === 'fresh' ? today.new : today.people, isToday: true })
@@ -141,8 +147,10 @@ function change(all) {
   if (!now || now.count === NOT) return ''
   // Before the first count of a day the number is of the day before, and says so.
   const isLast = by === 'day' && !now.isToday, gap = before && before.count !== NOT && now.count - before.count, than = now.isToday ? 'yesterday' : 'the day before'
+  if (now.missing) return many(now.missing, 'day') + ' not known'
   if (isLast) return dayName(now.day)
   if (!before) return 'The first day'
+  if (before.missing) return 'The day before: ' + tell(before)
   return before.count === NOT ? `${now.isToday ? 'Yesterday' : 'The day before'}: not known` : gap > 0 ? `${gap.toLocaleString('en')} more than ${than}` : gap ? `${now.isToday ? 'Yesterday' : 'The day before'}: ${say(before.count)}` : `As many as ${than}`
 }
 /** Draws again, and the keyboard stays where it was. */
@@ -166,19 +174,19 @@ function whoUses(use) {
     return one
   }
   const figures = el('div', { class: 'figures' }, ...Object.entries(THINGS).map(([id, words]) => withThing(id, () => {
-    const days = historyOf(use), count = days.at(-1)?.count ?? NOT
-    return [id, el('span', {}, words), el('strong', { class: count === NOT ? 'not' : '' }, Say(count)), el('span', {}, change(days))]
+    const days = historyOf(use), last = days.at(-1) || { count: NOT }
+    return [id, el('span', {}, words), el('strong', { class: last.count === NOT ? 'not' : last.missing ? 'least' : '' }, Tell(last)), el('span', {}, change(days))]
   })).map(parts => pressing(...parts)))
   const kinds = by === 'month' ? use.night?.kinds30 : (use.today || use.night)?.kinds, most = Math.max(1, ...Object.values(kinds || {}))
   const title = name + (thing === 'all' ? '' : by === 'day' || isKind ? ', each day' : ', in 30 days')
   const swap = button(asTable ? 'Chart' : 'Table', () => { asTable = !asTable; again('.plot .link') })
-  const key = (look, words) => el('span', {}, el('i', { class: look, 'aria-hidden': 'true' }), words), has = count => all.some(one => one.count === count), hasToday = thing !== 'all' && all.at(-1)?.isToday
+  const key = (look, words) => el('span', {}, el('i', { class: look, 'aria-hidden': 'true' }), words), has = count => all.some(one => one.count === count), hasToday = thing !== 'all' && all.at(-1)?.isToday, hasLeast = all.some(one => one.missing)
   return [el('div', { class: 'label uses' }, el('h2', {}, 'People and devices'), choice), figures,
     el('section', { class: 'group plot' }, el('div', { class: 'above' }, el('h2', {}, title), all.length > 1 && swap),
       all.length < 2 ? el('div', { class: 'empty' }, el('b', {}, `${name}: ${say(all[0]?.count ?? NOT)}`), el('p', {}, 'Tomorrow you can compare.'))
         : asTable ? el('div', { class: 'sheet', tabIndex: 0 }, el('table', { class: 'num' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, name))),
-          el('tbody', {}, ...all.map(one => el('tr', {}, el('th', { scope: 'row' }, one.isToday ? 'Today so far' : dayName(one.day)), el('td', {}, Say(one.count)))).reverse()))) : bars(all, name),
-      all.length > 1 && !asTable && (hasToday || has(UNDER) || has(NOT)) && el('p', { class: 'small soft marks' }, has(UNDER) && key('', 'Under 5. We don’t keep it closer, so nobody can be recognised.'), hasToday && key('', 'Today so far'), has(NOT) && key('no', 'Not known'))),
+          el('tbody', {}, ...all.map(one => el('tr', {}, el('th', { scope: 'row' }, one.isToday ? 'Today so far' : dayName(one.day)), el('td', {}, Tell(one)))).reverse()))) : bars(all, name),
+      all.length > 1 && !asTable && (hasToday || hasLeast || has(UNDER) || has(NOT)) && el('p', { class: 'small soft marks' }, has(UNDER) && key('', 'Under 5. We don’t keep it closer, so nobody can be recognised.'), hasToday && key('', 'Today so far'), hasLeast && key('', 'At least. A day in it isn’t known.'), has(NOT) && key('no', 'Not known'))),
     el('ul', { class: 'group kinds' }, ...Object.entries(DEVICES).map(([id, words]) => {
       const count = kinds ? kinds[id] : NOT, bar = el('i', { 'aria-hidden': 'true' })
       bar.style.setProperty('--part', (count || 0) / most * 100 + '%')
@@ -186,11 +194,11 @@ function whoUses(use) {
     }))]
 }
 
-/** Each day is a count of its own, so bars and no line. Today isn't over and "under 5" isn't a number, so both are only an outline. Not known is a dash. */
-function bars(all, name) {
+/** Each day or week is a count of its own, so bars and no line. Today isn't over, "under 5" isn't a number and "at least" isn't all, so they are only an outline. Not known is a dash. */
+function bars(all, name, { telling, from = '', unit = '' } = {}) {
   const counts = all.map(one => one.count), tip = el('div', { class: 'tip num', role: 'status', hidden: true }), last = all.length - 1
-  const box = el('div', { class: 'curve', tabIndex: 0, role: 'img', 'aria-label': `${name}: from ${say(counts[0])} to ${say(counts[last])}. Use the arrow keys, or press Table.` })
-  const high = 216, top = 12, bottom = high - 28, most = Math.max(5, ...counts.filter(Number)), left = Math.max(36, most.toLocaleString('en').length * 8 + 12)
+  const box = el('div', { class: 'curve', tabIndex: 0, role: 'img', 'aria-label': `${name}: from ${(telling || tell)(all[0])} to ${(telling || tell)(all[last])}. Use the arrow keys, or press Table.` })
+  const high = 216, top = 12, bottom = high - 28, most = Math.max(5, ...counts.filter(Number)), left = Math.max(36, (most.toLocaleString('en') + unit).length * 8 + 12)
   const step = [1, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 25000, 100000, 1000000].find(one => one * 4 >= most) || most, rows = Math.max(2, Math.ceil(most / step))
   const svg = shape('svg', { 'aria-hidden': 'true', height: high })
   let wide = 0, at = last, marks = []
@@ -198,7 +206,7 @@ function bars(all, name) {
   const show = i => {
     at = i
     tip.hidden = false
-    tip.replaceChildren(el('b', {}, Say(counts[i])), all[i].isToday ? 'Today so far' : dayName(all[i].day))
+    tip.replaceChildren(el('b', {}, (telling || Tell)(all[i])), all[i].isToday ? 'Today so far' : from + dayName(all[i].day))
     tip.style.left = Math.max(0, Math.min(wide - tip.offsetWidth, x(i) - tip.offsetWidth / 2)) + 'px'
     marks.forEach((one, other) => { one.style.opacity = other === i ? 1 : .45 })
   }
@@ -208,7 +216,7 @@ function bars(all, name) {
     if (count === NOT) return shape('path', { class: 'gone', d: `M${x(i) - Math.min(6, w / 2)} ${bottom - 10}h${Math.min(12, w)}` })
     if (count === 0) return shape('path', { class: 'one', d: `M${l} ${bottom}h${w}v-2h${-w}z` })
     const h = bottom - y(count === UNDER ? 5 : count), r = Math.min(4, h, w / 2)
-    return shape('path', { class: count === UNDER || all[i].isToday && thing !== 'all' ? 'far' : 'one', d: `M${l} ${bottom}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z` })
+    return shape('path', { class: count === UNDER || all[i].missing || all[i].isToday && thing !== 'all' ? 'far' : 'one', d: `M${l} ${bottom}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z` })
   }
   box.append(svg, tip)
   box.onpointermove = event => show(Math.max(0, Math.min(last, Math.floor((event.clientX - box.getBoundingClientRect().left - left) / slot()))))
@@ -225,7 +233,7 @@ function bars(all, name) {
     svg.setAttribute('width', wide)
     marks = counts.map(mark)
     const words = [[x(0) - slot() / 2, dayName(all[0].day), 'start'], ...(last > 3 ? [[x(last >> 1), dayName(all[last >> 1].day), 'middle']] : []), [wide, all[last].isToday ? 'Today' : dayName(all[last].day), 'end']]
-    svg.replaceChildren(...Array.from({ length: rows + 1 }, (_, i) => [shape('path', { class: 'grid', d: `M${left} ${y(i * step)}H${wide}` }), shape('text', { x: 0, y: y(i * step) + 4 }, (i * step).toLocaleString('en'))]).flat(),
+    svg.replaceChildren(...Array.from({ length: rows + 1 }, (_, i) => [shape('path', { class: 'grid', d: `M${left} ${y(i * step)}H${wide}` }), shape('text', { x: 0, y: y(i * step) + 4 }, (i * step).toLocaleString('en') + (i ? unit : ''))]).flat(),
       ...marks, ...words.map(([from, text, anchor]) => shape('text', { x: from, y: high - 4, 'text-anchor': anchor }, text)))
     rest()
   }).observe(box)
@@ -257,11 +265,12 @@ function drawInsights() {
   if (!use.nights.length && !use.today) return only('No answer', 'The server doesn’t tell us its numbers right now.', button('Try again', show, 'main'))
   return [el('div', { class: 'head' }, el('div', {}, el('h1', { tabIndex: -1 }, 'Insights'), el('p', {}, use.nights.length ? 'People with an account, you and your testers too.' : 'Counting began today.'))),
     ...whoUses(use),
+    ...(numbers.good ? good(numbers.good) : []),
     ...(use.week ? stays(use.week) : []),
-    el('p', { class: 'soft small count' }, use.week ? `New people are counted once a week, last on ${dayName(Date.parse(use.week.day) / 86400000)}, without people who deleted their account. Online means a device was on, not that somebody used it.` : 'Counted about four times a day.')]
+    use.week && el('p', { class: 'soft small count' }, `New people are counted once a week, last on ${dayName(Date.parse(use.week.day) / 86400000)}, without people who deleted their account. Online means a device was on, not that somebody used it.`)].filter(Boolean)
 }
 /** The line at the very bottom. */
 function lookedInsights() {
   const at = numbers?.use && (numbers.use.today || numbers.use.night)?.at
-  return [at && `Counted ${when(at * 1000)}.`, silence].filter(Boolean).join(' ')
+  return [at && `Counted ${when(at * 1000)}. About four times a day.`, silence].filter(Boolean).join(' ')
 }

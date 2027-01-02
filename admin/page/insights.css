@@ -32,6 +32,7 @@
 .figures span{color:var(--soft);font-size:13px}
 .figures strong{font-size:40px;font-weight:600;letter-spacing:-.026em;line-height:46px;font-variant-numeric:tabular-nums}
 .figures .not{font-size:20px;letter-spacing:-.01em;color:var(--soft)}
+.figures .least{font-size:28px;letter-spacing:-.018em}
 .plot{padding:20px;margin-bottom:24px}
 .above{display:flex;align-items:center;min-height:28px;margin-bottom:12px}.above h2{margin-inline-end:auto}
 .empty{min-height:200px;display:grid;place-content:center;text-align:center;text-wrap:balance;gap:4px}.empty p{color:var(--soft)}
@@ -61,4 +62,4 @@
 .stay .part{height:12px;border-radius:6px;background:var(--fill);overflow:hidden;margin-top:auto}
 .stay .part i{display:block;height:100%;width:var(--part);border-radius:6px;background:var(--accent)}
 .count{max-width:640px;text-wrap:balance;margin:16px auto 0;text-align:center}.count+.fresh{margin-top:8px}
-@media(max-width:760px){.stays{grid-template-columns:minmax(0,1fr)}.stay h2{min-height:0}.figures{gap:4px}.figures button{padding:12px 10px}.figures strong{font-size:32px;line-height:37px}.figures .not{font-size:17px}.plot{padding:16px}.kinds{grid-template-columns:1fr 1fr}.kinds img{height:72px}.uses .choice button{padding:4px 16px}}
+@media(max-width:760px){.stays{grid-template-columns:minmax(0,1fr)}.stay h2{min-height:0}.figures{gap:4px}.figures button{padding:12px 10px}.figures strong{font-size:32px;line-height:37px}.figures .not,.figures .least{font-size:17px;letter-spacing:-.01em}.plot{padding:16px}.kinds{grid-template-columns:1fr 1fr}.kinds img{height:72px}.uses .choice button{padding:4px 16px}}

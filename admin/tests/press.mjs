@@ -30,6 +30,10 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
       asked.push([url.href, referer || '', origin || '', cookie || ''])
       return url.port === '47201' ? route.fulfill({ contentType: 'text/html', body: 'pretend signer' }) : route.abort()
     }
+    if (more.door && url.pathname !== '/api/me' && url.pathname.startsWith('/api/')) {
+      more.door.push([url.pathname, route.request().postDataJSON()])
+      return route.fulfill({ json: url.pathname === '/api/start' ? { to: 'https://accounts.example.com/' } : { publicKey: { challenge: 'eHk', rpId: 'admin.example.com', userVerification: 'required' } } })
+    }
     if (url.pathname === '/api/me') return route.fulfill({ json: { ...me, role, ...more } })
     if (url.pathname.startsWith('/api/release')) {
       const body = route.request().postDataJSON()
@@ -55,7 +59,7 @@ async function look(browser, { platform = 'MacIntel', role = 'super', testers, h
   tab.setDefaultTimeout(8000)
   tab.on('pageerror', error => errors.push(String(error)))
   await tab.goto('https://admin.example.com/#/' + path)
-  await tab.locator(['you', 'testers', 'insights'].includes(path) ? '#fresh' : '#fresh:not(:empty)').waitFor({ state: 'attached' })
+  await tab.locator(more.door ? '.ways' : ['you', 'testers', 'insights'].includes(path) ? '#fresh' : '#fresh:not(:empty)').waitFor({ state: 'attached' })
   return { context, tab, errors, asked }
 }
 /** A passkey in the page itself: $no is the person who presses Cancel. */
@@ -67,6 +71,31 @@ const finger = tab => tab.evaluate(() => {
     return { id: 'AQID', rawId: new Uint8Array([1, 2, 3]).buffer, type: 'public-key', response: { authenticatorData: some('a'), clientDataJSON: some('c'), signature: some('s'), userHandle: null } }
   }
 })
+async function door(browser) {
+  const out = { state: 'out', ways: ['google', 'apple'] }, named = tab => tab.locator('.ways button').evaluateAll(all => all.map(one => one.ariaLabel + (one.title === one.ariaLabel && !one.innerText ? '' : '!')).join())
+  const more = { ...out, door: [] }, { tab, context, errors, asked } = await look(browser, { more }, '')
+  must(await named(tab) === 'Use a passkey,Continue with Google,Continue with Apple', 'three signs in this order, each with its name')
+  const places = () => tab.evaluate(() => JSON.stringify([...document.querySelectorAll('.ways button, h1')].map(one => { const { x, y, width, height } = one.getBoundingClientRect(); return [x, y, width, height].map(Math.round) })))
+  const before = await places()
+  await tab.evaluate(() => { CredentialsContainer.prototype.get = () => new Promise((_, no) => { window.cancel = () => no(new DOMException('', 'NotAllowedError')) }) })
+  await tab.getByRole('button', { name: 'Use a passkey' }).click()
+  await tab.waitForFunction(() => window.cancel)
+  must(await tab.locator('.ways button:disabled').count() === 3 && await tab.locator('.own.busy .spin').count() === 1 && await tab.locator('.spin').count() === 1, 'the pressed one turns, and none can be pressed')
+  await tab.waitForTimeout(300)
+  must(await places() === before, 'nothing jumps')
+  await tab.evaluate(() => window.cancel())
+  await tab.getByText('The passkey wasn’t used. Try again.').waitFor()
+  must(await tab.locator('.ways button:enabled').count() === 3 && !await tab.locator('.spin').count() && await places() === before, 'after Cancel it says so, and all three are there again in the same place')
+  more.door.length = 0
+  // In one go, because the page is gone a moment later.
+  must(await tab.evaluate(() => { document.querySelector('.google').click(); return !!document.querySelector('.google.busy') && !document.querySelector('.said').innerText }), 'the one for Google turns, and the old words are gone')
+  for (let i = 0; i < 40 && !asked.length; i++) await new Promise(done => setTimeout(done, 100))
+  must(JSON.stringify(more.door) === '[["/api/start",{"provider":"google"}]]' && asked[0]?.[0] === 'https://accounts.example.com/' && !errors.length, 'and the way to Google is asked for ' + errors)
+  await context.close()
+  const invited = 'A'.repeat(43), join = await look(browser, { more: { ...out, door: [] } }, 'join/' + invited)
+  must(await named(join.tab) === 'Continue with Google,Continue with Apple' && (await join.tab.locator('h1').innerText()) === 'Join the Tiptop team', 'an invitation has the two')
+  await join.context.close()
+}
 async function names(browser) {
   const more = { passkeys: [{ id: 'AQID', name: 'Mac', made: Date.now() }, { id: 'BBBB', name: 'iPhone', made: Date.now() }], releaseKey: { name: 'Mac for releases', key: 'AAAA', made: Date.now() }, sessions: [{ isThis: true, browser: 'Firefox on Mac', passkey: 'Mac', made: 1, used: 1 }],
     log: [{ at: Date.now(), what: 'released', about: '1.2.3, with “Mac for releases”' }, { at: Date.now(), what: 'released', about: '1.2.2' }, { at: Date.now(), what: 'passkeyRenamed', about: '“Old” is now “Mac”' }, { at: Date.now(), what: 'signedIn', about: 'passkey, Firefox on Mac' }] }
@@ -113,8 +142,73 @@ async function names(browser) {
 function counted(news, more = {}) {
   const day = ago => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10), kinds = { mac: 5, iphone: 'under 5', android: 'under 5', windows: 'under 5' }
   const nights = news.map((one, i) => ({ day: day(news.length - 1 - i), accounts: 20 + i, new: one, people: 9, people30: 12, kinds })).filter(one => one.new !== 'missing')
-  return { server: { at: Date.now(), since: Date.now() - 9e8, works: true, today: 10, days: [{ day: 10, looks: 9, good: 9, ms: 80 }], now: { looks: 9, good: 9 }, unseen: 0, outages: [], before: null }, github: {},
+  return { server: { at: Date.now(), since: Date.now() - 9e8, works: true, today: 10, days: [{ day: 10, looks: 9, good: 9, ms: 80 }], now: { looks: 9, good: 9 }, unseen: 0, outages: [], before: null },
     use: { nights, night: { at: Date.now() / 1000, kinds: { mac: 5, iphone: 4, android: 0, windows: 1 }, kinds30: { mac: 6, iphone: 4, android: 3, windows: 2 } }, today: { at: Date.now() / 1000, accounts: 41, new: 2, people: 6, kinds: { mac: 3, iphone: 0, android: 0, windows: 0 } }, ...more } }
+}
+/** A finished week of the devices that share, as the server tells it. Made up. */
+const WEEK = { isUnchecked: false, notes: 84, first: 9, opened: 452, worked: 440, lost: [9, 7], failed: { noAnswer: [6, 5], line: [3, 3], notAllowed: [0, 0], noPicture: [0, 0], pin: [2, 2], version: [0, 0], other: [1, 1] },
+  groups: [{ kind: 'mac', notes: 19, opened: 104, worked: 101 }, { kind: 'windows', notes: 10, opened: 50, worked: 48 }, { kind: 'ios', notes: 41, opened: 216, worked: 212 }, { kind: 'android', notes: 14, opened: 82, worked: 79 }],
+  picture: [30, 27, 9, 4], rougher: [64, 6, 0], days: [14, 17, 33, 20], session: [13, 27, 21, 9], line: [34, 22, 14], computers: [48, 27], app: [61, 16, 5, 2], used: { clipboard: 45, files: 18, secondDisplay: 21, keyMapping: 14, dictation: 7, zoom: 36 } }
+const LATER = { day: '2027-05-31', month: 96, isFalse: false, last: WEEK, weeks: [[1870, 142, 101], null, [3420, 231, 158], [6840, 427, 268], [7480, 440, 285]].map((time, i) => ({ day: ['2027-05-03', '2027-05-10', '2027-05-17', '2027-05-24', '2027-05-31'][i], time })) }
+const SMALL = { day: '2027-01-04', month: null, isFalse: false, weeks: [{ day: '2027-01-04', time: [255, 16, 14] }], last: { ...WEEK, notes: 6, first: 6, opened: 17, worked: 16, lost: [0, 0], failed: { ...Object.fromEntries(Object.keys(WEEK.failed).map(why => [why, [0, 0]])), noAnswer: [1, 1] }, groups: [],
+  picture: [2, 2, 1, 0], rougher: [5, 0, 0], days: [1, 2, 2, 1], session: [2, 2, 1, 0], line: [3, 1, 1], computers: [4, 2], app: [6, 0, 0, 0], used: { clipboard: 3, files: 1, secondDisplay: 0, keyMapping: 0, dictation: 0, zoom: 2 } } }
+const TROUBLE = { ...LATER, last: { ...WEEK, opened: 390, worked: 355, lost: [14, 6], failed: { noAnswer: [19, 12], line: [8, 7], notAllowed: [1, 1], noPicture: [2, 2], pin: [3, 3], version: [1, 1], other: [1, 1] }, groups: [{ kind: 'mac', notes: 24, opened: 88, worked: 84 }, { kind: 'ios', notes: 41, opened: 186, worked: 178 }, { kind: 'others', notes: 19, opened: 116, worked: 93 }], picture: [20, 24, 11, 6], rougher: [43, 12, 6], days: [23, 24, 25, 12] } }
+async function isItGood(browser) {
+  const see = async (good, test) => {
+    const one = await look(browser, { testers: fresh, more: { numbers: { ...counted([null, 3]), good } } }, 'insights')
+    await test(one.tab, async (of, words, what) => { const all = (await one.tab.locator(of).allInnerTexts()).join(' | ').replace(/\s+/g, ' '); must(words.test(all), what + (words.test(all) ? '' : ': ' + all)) })
+    const odd = /.{0,30}\b(NaN|undefined|null|Infinity)\b/.exec(await one.tab.locator('#main').innerText())
+    must(!odd && !one.errors.length, 'no errors ' + [odd?.[0], ...one.errors].filter(Boolean))
+    await one.context.close()
+  }
+  const change = (more, all = LATER) => ({ ...all, last: { ...all.last, ...more } })
+  await see(null, async tab => must(!/Is it good|share/.test(await tab.locator('#main').innerText()), 'without a week the page says nothing of it'))
+  await see(LATER, async (tab, says) => {
+    await says('.uses', /31 May to 6 June, from 84 devices that share, 9 for the first time/, 'which week, and from how many')
+    await says('.fix', /Nothing urgent It works well That week reached every goal of this part\./, 'all goals reached')
+    await says('.asks', /97 of 100 openings worked.*57 of 70 devices Connection lost 2 of 100, on 7 devices .*iPhone and iPad 98 of 100/, 'the numbers of the week')
+    await says('[data-span=session]', /Average session 17 min 1 min more than the week before/, 'a session')
+    await says('[data-span=day]', /26 min on a day they used it As the week before/, 'a day')
+    await tab.locator('[data-span=total]').click()
+    must(await tab.locator('[data-span=total]').evaluate(one => one === document.activeElement), 'the keyboard stays at the button')
+    await says('.times', /125 hours of those who share 11 hours more than the week before Total time, each week.*Not known/, 'the sum, and a week nobody knows')
+    await tab.locator('.times .above .link').click()
+    await says('.times table', /31 May 125 hours .*10 May Not known 3 May 31 hours/, 'the table says the same')
+    const starts = await tab.locator('.times table tr').evaluateAll(all => all.map(one => { const last = document.createRange(); last.selectNodeContents(one.lastChild); return Math.round(last.getBoundingClientRect().x) }))
+    must(new Set(starts).size === 1, 'the heading begins right above its values')
+    await says('.asks', /Mostly from a phone or tablet/, 'from what')
+  })
+  await see(SMALL, async (tab, says) => {
+    await says('.fix', /Too early to say It needs at least 100 openings/, 'a small week is not judged')
+    must(await tab.locator('.stamp.early').count() === 4 && !await tab.locator('.stamp.good, .stamp.bad').count(), 'nowhere')
+    await says('.asks', /16 of 17 openings worked.*Connection lost 0 of 16 .*Why the other one failed The computer didn’t answer 1 .*The first week.*four weeks Not known/, 'and has its real numbers')
+    must(!/by device|From|Mostly/.test((await tab.locator('.asks').allInnerTexts()).join()), 'nothing by kind of device without groups')
+  })
+  await see(TROUBLE, async (tab, says) => {
+    await says('.fix', /Fix this first The computer didn’t answer 5 of 100 openings fail because of it, on 12 devices\./, 'the common reason comes first')
+    await says('.rank', /Others 80 of 100/, 'a group of others')
+  })
+  const lost = [20, 5], fix = (more, words, what) => see(change(more), (_, says) => says('.fix', words, what))
+  await fix({ lost }, /Fix this first Connections get lost 5 of 100 connections end that way, on 5 devices\./, 'lost connections come first from 5 devices on')
+  await fix({ lost: [20, 4] }, /Nothing urgent It works well More connections got lost than the goal allows, but on fewer than 5 devices\./, 'and below that it says so')
+  await see(change({ lost: [14, 1] }), (_, says) => says('.facts', /Connection lost over 3 of 100, on 1 device /, 'a goal just missed doesn’t look reached'))
+  await fix({ lost: [13, 9] }, /reached every goal/, 'and one just reached is reached')
+  await fix({ worked: 438 }, /Openings fail|The computer/, 'nor is 96.9 already 97')
+  await fix({ lost, picture: [10, 10, 30, 20] }, /The picture comes late On 50 of 70/, 'late comes before lost')
+  await fix({ rougher: [41, 19, 10] }, /The picture gets less sharp On 29 of 70/, 'less sharp')
+  await fix({ days: [40, 20, 14, 10] }, /Too few use it often 24 of 84/, 'not often')
+  await fix({ worked: 430, failed: { ...SMALL.last.failed, line: [9, 4] } }, /Openings fail 5 of 100\. No reason is common/, 'no common reason')
+  await see(change({ rougher: [0, 0, 0], picture: [0, 0, 0, 0] }), async (tab, says) => {
+    must(!/Is the picture good/.test(await tab.locator('#main').innerText()), 'what no app can tell isn’t asked')
+    await says('.asks', /every goal that we could measure.*2 seconds Not known/, 'and isn’t a goal that was reached')
+  })
+  await see(change({ groups: [{ kind: 'mac', notes: 30, opened: 200, worked: 196 }, { kind: 'others', notes: 54, opened: 252, worked: 244 }] }), async tab => must(!/Mostly|alike/.test(await tab.locator('#main').innerText()), 'others can be phones or computers, so nothing is said'))
+  const nobody = { ...SMALL.last, opened: 0, worked: 0, failed: LATER.last.failed, picture: [0, 0, 0, 0], rougher: [0, 0, 0], days: [6, 0, 0, 0], session: [0, 0, 0, 0], line: [0, 0, 0], computers: [0, 0] }
+  nobody.failed = Object.fromEntries(Object.keys(nobody.failed).map(why => [why, [0, 0]]))
+  await see({ ...SMALL, weeks: [{ day: '2027-01-04', time: [0, 0, 0] }], last: nobody }, (_, says) => says('.asks', /Nobody opened a computer that week\..*Average session Not known.*0 hours/, 'a week without an opening'))
+  await see({ ...LATER, isFalse: true, last: null }, (_, says) => says('.lone', /can’t be trusted/, 'false ones have no numbers'))
+  await see({ ...LATER, last: null }, (_, says) => says('.lone', /No numbers for that week The numbers didn’t come, or fewer than 5 devices/, 'a week without numbers'))
+  await see(change({ isUnchecked: true }), (_, says) => says('.uses', /We couldn’t check if some are false/, 'it says when nobody could compare'))
 }
 async function insights(browser) {
   const open = (numbers, path = 'insights') => look(browser, { testers: fresh, more: { numbers } }, path)
@@ -129,11 +223,14 @@ async function insights(browser) {
   await tab.getByRole('button', { name: 'Chart' }).click()
   await tab.locator('[data-by=month]').click()
   must((await figure('people')).join() === 'People online,12,The day before: not known' || (await figure('people')).join() === 'People online,12,As many as the day before', '30 days end with the last night')
-  must((await figure('fresh'))[1] === 'Not known' && (await figure('windows'))[0] === '2', 'a sum with a missing night isn’t known, and a kind has its 30 days')
+  await tab.locator('[data-is=fresh]').click()
+  await tab.locator('.curve .far').first().waitFor({ state: 'attached' })
+  must(/At least\. A day in it isn’t known\./.test(await text('.marks')), 'a least is an outline, and says why')
+  must((await figure('fresh')).join() === 'New people,At least 6,2 days not known' && (await figure('windows'))[0] === '2', 'a sum with missing nights is a least, and a kind has its 30 days')
   await tab.locator('[data-is=iphone]').click()
   must((await text('.plot h2')) === 'iPhone and iPad, each day' && (await text('.marks')).includes('Under 5. We don’t keep it closer, so nobody can be recognised.') && !(await text('.plot')).includes('Today'), 'the history of a kind says under 5, and nothing of today')
   must(await tab.locator('[data-is=iphone]').evaluate(one => one === document.activeElement), 'the keyboard stays where it was')
-  must(!/Mac app|GitHub|up\?/.test(await text('#main')) && (await text('#fresh')).startsWith('Counted today') && !few.errors.length, 'no downloads and no server here, no errors ' + few.errors)
+  must(!/Mac app|GitHub|up\?/.test(await text('#main')) && /^Counted today, ..:... About four times a day\.$/.test(await text('#fresh')) && !await tab.locator('.count').count() && !few.errors.length, 'no downloads and no server here, no errors ' + few.errors)
   await few.context.close()
   const whole = await open(counted([null, 3, 1, 4, 0, 2], { today: null }))
   must((await whole.tab.locator('[data-is=people]').innerText()).includes('9') && !/today so far|yesterday/i.test(await whole.tab.locator('.plot').innerText()), 'before the first count of a day, the day before says which one it is')
@@ -259,8 +356,10 @@ for (const kind of [chromium, webkit]) {
   const browser = await kind.launch({ executablePath: process.env[kind.name().toUpperCase()] })
   try {
     await oneClick(browser)
+    await door(browser)
     await names(browser)
     await insights(browser)
+    await isItGood(browser)
     // Until the setup ran there is nothing to press, and never another window.
     const off = await look(browser, { testers: fresh }, 'releases/mac')
     must(await off.tab.getByText('Releasing from here doesn’t work yet.').isVisible() && !await off.tab.locator('.act button').count(), 'without its settings the Mac has no button')

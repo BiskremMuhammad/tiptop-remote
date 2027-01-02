@@ -7,6 +7,7 @@ mod insights;
 mod job;
 mod limits;
 mod login;
+mod notes;
 mod release;
 mod second;
 mod secret;
@@ -51,7 +52,6 @@ struct App {
     board: board::Board,
     website: testers::Website,
     release: release::Releases,
-    said: std::sync::Mutex<insights::Said>,
     config: Config,
     store: Store,
     checkers: Vec<token::Checker>,
@@ -87,7 +87,6 @@ pub fn router(mut config: Config) -> Result<Router, String> {
         board: board::Board::new(config.places.clone()),
         website: testers::Website::default(),
         release: release::Releases::new(config.release.take()),
-        said: Default::default(),
         passkeys: passkeys.map_err(|error| error.to_string())?,
         asked: secret::Waiting::new(ASKED),
         new_codes: secret::Waiting::new(config.step_lives),
@@ -173,10 +172,24 @@ pub fn router(mut config: Config) -> Result<Router, String> {
             ),
         )
         .route(
+            "/good.js",
+            file(
+                "text/javascript; charset=utf-8",
+                include_bytes!("../page/good.js"),
+            ),
+        )
+        .route(
             "/insights.css",
             file(
                 "text/css; charset=utf-8",
                 include_bytes!("../page/insights.css"),
+            ),
+        )
+        .route(
+            "/good.css",
+            file(
+                "text/css; charset=utf-8",
+                include_bytes!("../page/good.css"),
             ),
         )
         .route(

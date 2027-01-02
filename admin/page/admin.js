@@ -124,13 +124,24 @@ function button(words, work, kind = 'link') {
   one.onclick = () => run(work, one)
   return one
 }
-// Google and Apple have rules for these buttons: their own mark, only their colours, and the same size for both.
-function through(provider, work) {
-  const one = button('', work, provider)
-  one.setAttribute('aria-label', 'Continue with ' + NAMES[provider])
-  one.append(el('img', { src: { google: '/google.png', apple: '/apple.svg' }[provider], width: 22, height: 22, alt: '' }))
+/** A round way in: only its sign, and its name for a screen reader and as a tip. While it waits, a ring turns in it and the others can't be pressed. */
+function circle(name, sign, work, kind) {
+  const one = el('button', { type: 'button', class: kind, title: name, 'aria-label': name }, sign)
+  one.onclick = () => {
+    for (const other of one.parentNode.children) other.disabled = true
+    one.classList.add('busy')
+    one.setAttribute('aria-busy', 'true')
+    one.replaceChildren(el('i', { class: 'spin', 'aria-hidden': 'true' }))
+    main.querySelector('.said').replaceChildren()
+    // Nothing is given back here: it ends with another page, or the door is drawn again.
+    run(work)
+  }
   return one
 }
+const withPasskey = () => circle('Use a passkey', drawing(24, 'M9.4 2.7a4.3 4.3 0 1 1 0 8.6 4.3 4.3 0 0 1 0-8.6zM9.4 13c-4.3 0-7.4 2.5-7.4 6v.9c0 .6.5 1.1 1.1 1.1h11.1v-3.5a5.6 5.6 0 0 1-1.6-3.9c0-.1 0-.2.01-.3A11 11 0 0 0 9.4 13zM18.3 9.6a3.9 3.9 0 0 0-1.5 7.5v4.5l1.5 1.5 2.4-2.4-1.4-1.4 1.4-1.4-1-1a3.9 3.9 0 0 0-1.4-7.3zm0 2.1a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3z', 'sign'),
+  async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'own')
+// Google and Apple have rules for these buttons: their own mark, only their colours, and the same size for both.
+const through = provider => circle('Continue with ' + NAMES[provider], el('img', { src: { google: '/google.png', apple: '/apple.svg' }[provider], width: 24, height: 24, alt: '' }), () => leave(provider), provider)
 const reason = error => error.why || (error.name === 'NotAllowedError' ? 'The passkey wasn’t used. Try again.' : error.name === 'InvalidStateError' ? 'This device already has a passkey for this page.' : 'That didn’t work.')
 async function run(work, one) {
   if (one) one.disabled = true
@@ -151,8 +162,8 @@ function door(title, note, ...parts) {
   shown = null
   header.hidden = true
   closeCard()
-  main.className = 'door'
   const isFirst = title.includes('Tiptop')
+  main.className = isFirst ? 'door first' : 'door'
   main.replaceChildren(...(isFirst ? logo('logo', [760, 665], 'logo') : [finger()]), el('h1', { tabIndex: -1 }, title), ...(note ? [el('p', { class: 'note' }, note)] : []),
     ...parts.filter(one => one?.matches?.('.codes')), el('div', { class: 'in' }, ...parts.filter(one => one && !one.matches('.codes')), said()))
   document.title = isFirst ? title : title + ', Tiptop'
@@ -689,11 +700,12 @@ async function show() {
     return inside(me)
   }
   if (me.state === 'half') return half(me)
-  if (me.state === 'broken') { wrong = me.why; return door('Tiptop', '', button('Try again', show, 'main')) }
-  const ways = el('div', { class: 'ways' }, ...me.ways.map(provider => through(provider, () => leave(provider))))
-  if (invitation()) return door('Join the Tiptop team', 'Sign in with the address this link is for.' + (me.ways.includes('apple') ? ' With Apple, share your email.' : ''), ways,
+  if (me.state === 'broken') { wrong = me.why; return door('Tiptop Dashboard', '', button('Try again', show, 'main')) }
+  const others = me.ways.map(through), ways = (...all) => el('div', { class: 'ways' }, ...all)
+  if (invitation()) return door('Join the Tiptop team', 'Sign in with the address this link is for.' + (me.ways.includes('apple') ? ' With Apple, share your email.' : ''), ways(...others),
     el('p', { class: 'soft small' }, 'For people who help run Tiptop we keep their name, email address and role, and for 90 days a list of when they signed in and what they changed.'))
-  door('Tiptop', '', button('Use a passkey', async () => { await ask('signin', await usePasskey(await ask('signin/ask', {}))); await show() }, 'main'),
-    el('p', { class: 'soft small or' }, 'Or continue with'), ways)
+  door('Tiptop Dashboard', '', ways(withPasskey(), ...others))
 }
+// Back from Google or Apple, the browser may show the page as it was left, with the ring still turning.
+addEventListener('pageshow', event => { if (event.persisted && main.querySelector('.busy')) show() })
 show()
