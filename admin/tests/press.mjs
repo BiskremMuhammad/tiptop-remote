@@ -162,6 +162,13 @@ async function oneClick(browser) {
     must(await one.tab.getByText(words).first().isVisible() && await one.tab.getByRole('button', { name: /^Release/ }).count() === (about.no || 0) && !one.errors.length, what)
     await one.context.close()
   }
+  const how = await look(browser, { testers: fresh, hub: { state: 'ready', version, changed: 102, changes: Array(100).fill('new: signer/<b>x') }, more }, 'releases/mac'), files = how.tab.locator('.act li')
+  must(!await files.first().isVisible() && await how.tab.getByText('How releases are made changed in 102 files').isVisible(), 'the page says before the press that how releases are made changed')
+  if (process.env.PICTURES) await how.tab.screenshot({ path: `${process.env.PICTURES}/${browser.browserType().name()}-closed.png` })
+  await how.tab.locator('.act summary').click()
+  must(await files.first().isVisible() && await files.count() === 101 && await files.first().textContent() === 'new: signer/<b>x' && await files.last().textContent() === 'and 2 more' && !how.errors.length, 'one press shows the files, as plain text, and how many more there are')
+  if (process.env.PICTURES) await how.tab.screenshot({ path: `${process.env.PICTURES}/${browser.browserType().name()}-open.png` })
+  await how.context.close()
   const pc = { state: 'ready', version: { id: 'w1', name: '1.0.1', build: 9 }, everybody: { name: '1.0', build: 8 }, canHold: true }
   const windows = await look(browser, { testers: fresh, hub: { state: 'ready', version, windows: pc }, more }, 'releases/windows')
   must(await windows.tab.locator('.versus').getByText('1.0.1').isVisible() && await windows.tab.getByRole('button', { name: 'Release to everybody' }).count() === 1, 'Windows has the same button once it has its list')

@@ -232,6 +232,9 @@ enum State {
 struct Now {
     state: State,
     version: Option<Version>,
+    /// What is different in how releases are made, while it can still be released: how much, and the first hundred.
+    changed: u32,
+    changes: Vec<String>,
     /// Before it goes out, and for a day after it.
     can_hold: bool,
     hold_failed: bool,
@@ -346,6 +349,14 @@ fn stands(seen: &Seen, sent: Option<Sent>, now: i64) -> Now {
             state: State::Stopped,
             ..Now::default()
         };
+    }
+    if let Some(held) = &seen.held
+        && matches!(all.state, State::Ready | State::Failed)
+        && all.version.as_ref().is_some_and(|one| one.id == held.id)
+    {
+        let short = |line: &String| line.chars().take(200).collect();
+        all.changes = held.changes.iter().take(100).map(short).collect();
+        all.changed = held.changed.max(all.changes.len() as u32);
     }
     all
 }
@@ -690,6 +701,8 @@ mod tests {
             zip: "b".repeat(64),
             list: "c".repeat(64),
             time: 1000,
+            changed: 0,
+            changes: vec![],
         }
     }
 
@@ -728,6 +741,23 @@ mod tests {
             version: (&held(build)).into(),
             is_hold,
         })
+    }
+
+    #[test]
+    fn it_says_how_releases_changed_before_the_press() {
+        let mut held = held(8);
+        (held.changed, held.changes) = (303, vec!["new: x".repeat(100); 150]);
+        let says = |held: &Held, runs, out, sent| {
+            let now = stands(&seen(Some(held.clone()), runs, out), sent, 2000);
+            (now.state, now.changed, now.changes.len())
+        };
+        assert_eq!(says(&held, vec![], 7, None), (State::Ready, 303, 100));
+        let refused = says(&held, run(1501, false, false), 7, sent(8, false));
+        assert_eq!(refused, (State::Failed, 303, 100));
+        assert_eq!(says(&held, vec![], 8, None), (State::Nothing, 0, 0));
+        // A count that is too low hides nothing.
+        held.changed = 0;
+        assert_eq!(says(&held, vec![], 7, None), (State::Ready, 100, 100));
     }
 
     #[test]

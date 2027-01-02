@@ -228,7 +228,7 @@ fn windows_list(build: u32) -> String {
 }
 
 fn held(build: u32) -> Value {
-    json!({ "for": "mac", "id": format!("{build:032x}"), "version": "1.2.3", "build": build, "zip": "b".repeat(64), "list": "c".repeat(64), "time": 1000, "locked": "x" })
+    json!({ "for": "mac", "id": format!("{build:032x}"), "version": "1.2.3", "build": build, "zip": "b".repeat(64), "list": "c".repeat(64), "time": 1000, "locked": "x", "changed": 2, "changes": ["changed: .github/x", "new: signer/<b>y"] })
 }
 
 fn is_in(hub: &Hub, headers: &HeaderMap) -> bool {
@@ -386,6 +386,13 @@ async fn one_press_hands_the_locked_yes_to_the_job() {
     assert_eq!(all["windows"], json!({ "state": "off" }));
     let now = &all["mac"];
     assert_eq!(now["state"], "ready");
+    assert_eq!(
+        (&now["changed"], &now["changes"]),
+        (
+            &json!(2),
+            &json!(["changed: .github/x", "new: signer/<b>y"])
+        )
+    );
     assert_eq!(now["version"]["build"], 8);
     assert_eq!(
         now["everybody"],
