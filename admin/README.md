@@ -53,7 +53,7 @@ Every number says what it means, where it is from and how old it is (`src/insigh
 - **Is it good?** comes from the weekly note of devices whose owner said yes (`packages/protocol/NOTE.md`, `src/notes.rs`, `page/good.js`). `tiptop-notes` on the server's machine writes one file of sums for each finished week, `note-<Monday>.json`, and deletes it after 400 days. They are only read here and never kept. The page shows the newest finished week, and the time of the last twelve. As long as no week is there, it says nothing about it.
     - Below 100 openings nothing is judged. A reason for failures, or lost connections, come first only when at least 5 devices had them.
     - When more notes came than devices were online, no number of that week is shown. By kind of device there are only the server's own groups: how many notes, how many openings, and how many of those worked.
-    - A missing week had fewer than 5 notes, or didn't come. Nobody can tell which from here, and the page says so.
+    - A missing week had fewer than 5 notes, or didn't come. Nobody can tell which from here, and the page says so. When you expected some, `systemctl status tiptop-notes` on the machine is the place to look.
 
 The first page has three round buttons and no words: a passkey, Google, Apple. Each has its name for a screen reader and as a tip. Google's and Apple's follow their own rules: their mark, only their colours, the same size.
 

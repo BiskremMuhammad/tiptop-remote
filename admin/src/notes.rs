@@ -365,4 +365,29 @@ mod tests {
         fs::write(folder.0.join("note-2027-01-04.json"), moved.to_string()).unwrap();
         assert_eq!(folder.at("2027-01-20 09:00"), Value::Null, "another week");
     }
+
+    /// Made by the real `tiptop-notes`, with another number in each sum.
+    #[test]
+    fn a_file_from_the_machine_is_read_right() {
+        let folder = Folder::new("real");
+        let file = include_bytes!("../tests/note-2026-12-14.json");
+        fs::write(folder.0.join("note-2026-12-14.json"), file).unwrap();
+        let says = folder.at("2026-12-29 09:00");
+        assert_eq!(says["weeks"][0]["time"], json!([121, 290, 126]));
+        assert_eq!(
+            says["last"],
+            json!({
+                "isUnchecked": true, "notes": 41, "first": 157, "opened": 300, "worked": 290, "lost": [115, 116],
+                "failed": { "noAnswer": [101, 108], "line": [102, 109], "notAllowed": [103, 110], "noPicture": [104, 111], "pin": [105, 112], "version": [106, 113], "other": [107, 114] },
+                "groups": [
+                    { "kind": "mac", "notes": 11, "opened": 100, "worked": 97 },
+                    { "kind": "ios", "notes": 18, "opened": 120, "worked": 118 },
+                    { "kind": "others", "notes": 12, "opened": 80, "worked": 75 }
+                ],
+                "picture": [117, 118, 119, 120], "rougher": [134, 135, 136], "days": [127, 128, 129, 130], "session": [122, 123, 124, 125],
+                "line": [131, 132, 133], "computers": [137, 139], "app": [141, 142, 143, 144],
+                "used": { "clipboard": 145, "files": 147, "secondDisplay": 149, "keyMapping": 151, "dictation": 153, "zoom": 155 }
+            })
+        );
+    }
 }
