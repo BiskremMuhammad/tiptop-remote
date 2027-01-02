@@ -142,10 +142,11 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 - **Cancelled, refused or lost on the way:** it stops at once, and the next page shows the globe at rest.
 - **Reduced motion:** the globe stands still, the light in front. The way in is one crossfade of 0.2 s, to the PC that faces you and then to their picture.
 
-**Second pointer.** The picture of "Let someone connect": your own computer, as you chose it, with your own small pointer on its screen, and a second one that comes from outside. The globe is only ever the other computer, the second pointer only ever somebody else on yours; never both. Everything is in `design/second-pointer`: the pictures, the screen of each of the 36 computers in `place.json`, and `pointer.js`, the original that every app follows. Open `index.html` to try it in front of each of them.
+**Second pointer.** The picture of "Let someone connect": your own computer, as you chose it, with your own small pointer on its screen, and a second one that comes from outside. The globe is only ever the other computer, the second pointer only ever somebody else on yours; never both. Everything is in `design/second-pointer`: the pictures, the screen of each of the 36 computers in `place.json`, and `pointer.js`, the original that every app follows. Open `index.html` to try it in front of each of them; `wall.js` is only for that page.
 
-- **Its shape is ours**, dark with a copper rim, a notch and no tail. Never the pointer of the Mac or of Windows, so that nobody takes it for the real one.
-- **Size.** The computer is 270 wide, 200 on the card with the question. The pointer is 0.24 of that, less on small screens. Large text makes the picture smaller; under 90 it goes, the words never do.
+- **Its shape is ours**, broad and thick, dark with an even copper rim, and a short, wide stub between two equal wings. Never the pointer of the Mac or of Windows, so that nobody takes it for the real one.
+- **The screen is never black.** It shows the computer's own wallpaper, as everywhere else. If there is none to show, or it is switched off, it shows ours, `wall-mac`, on Windows too. It is 10 % darker here, and 40 % while the light is on, so that the light can be seen.
+- **Size.** It weighs as much as the globe on "Connect". The picture is 520 wide, 300 on "Allow these first", 330 on the card with the question, and 480 when they are in. The device fills only about two thirds of its picture, so the empty edge above and below it may lie under its neighbours. The pointer is big: 0.86 of the height of the screen, but at least 0.2 and at most 0.37 of the picture's width. Your own stays small, about a quarter of that. Large text makes the picture smaller; under 90 it goes, the words never do.
 
 | When | Where | How |
 |---|---|---|
@@ -157,7 +158,7 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 | Wrong digits or no answer, the number still works | Back outside, it goes on waiting | `glide` |
 | No number could be made, "Allow these first" | It never came: only your computer | |
 
-- **Nobody waits for it.** The question can be answered at once. When it is allowed, **the bar with "Disconnect" is there from the first moment, above everything**, and the session begins in the same moment. Of the card only the picture stays, where it was, for 1.4 s, then it fades in 0.35 s. Presses go through it to what lies below.
+- **Nobody waits for it.** The question can be answered at once. When it is allowed, **the bar with "Disconnect" is there from the first moment, above everything**, and the session begins in the same moment. Of the card only the picture stays. It grows to 480 where it stands, with the pointer, and the card with it. After 1.4 s it fades in 0.35 s: 1.75 s in all. Presses go through it to what lies below.
 - **It says nothing that isn't also in words**, and nothing about who or where they are. Screen readers pass over it.
 - **Reduced motion:** it stands still, and each change is one crossfade of 0.2 s.
 - **Ready first**, and it stops while it is hidden, as the globe. From right to left it stays as it is, like every device.

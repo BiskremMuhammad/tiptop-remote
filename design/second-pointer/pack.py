@@ -15,10 +15,11 @@ for n, p in zip(names, pics): p.crop(box).save(f"{OUT}{n}.webp", quality=90, met
 where = []                                     # where the point itself is in each picture: its highest spot at the left
 for p in pics: m = np.asarray(p.crop(box))[..., 3] > 128; top = int(np.nonzero(m.any(1))[0][0]); col = np.nonzero(m[top + 3])[0]; where.append([round(float(col.mean()) / (box[2] - box[0]), 4), round((top + 1) / (box[3] - box[1]), 4)])
 size = lambda q: abs(sum(q[i][0] * q[(i + 1) % 4][1] * .8 - q[(i + 1) % 4][0] * q[i][1] * .8 for i in range(4))) / 2
-screens, floor = {}, json.load(open(DEVICES + "floor.json"))
+screens, faces, floor = {}, {}, json.load(open(DEVICES + "floor.json"))
 for style, all_ in json.load(open(DEVICES + "screens.json")).items():
     quads = [[p[0:2], p[-4:-2], p[-2:], p[2:4]] for p in (one["points"][0] for one in all_)]          # top left, top right, bottom right, bottom left
     best = max(quads, key=lambda q: (round(size(q), 2), q[1][0])); edge = max(q[1][0] for q in quads if q[0][1] < best[2][1])   # the biggest; of two equal ones the right one
-    screens[style] = dict(screen=best, edge=round(edge, 4), floor=floor[style][0])
-text = json.dumps(dict(ratio=round((box[2] - box[0]) / (box[3] - box[1]), 4), tips=where, styles=screens), separators=(",", ":"))
+    faces[style] = [dict(points=one["points"][0], ratio=one["ratio"], corner=one["corner"]) for one in all_]
+    screens[style] = dict(screen=best, all=quads, edge=round(edge, 4), floor=floor[style][0])
+text = json.dumps(dict(ratio=round((box[2] - box[0]) / (box[3] - box[1]), 4), tips=where, styles=screens, faces=faces), separators=(",", ":"))
 open(HERE + "/place.json", "w").write(text + "\n"); open(HERE + "/place.js", "w").write("const POINTER=" + text + "\n"); print(box, where[0], where[15], where[-1], sum(map(os.path.getsize, glob.glob(OUT + "*"))) // 1000, "KB")

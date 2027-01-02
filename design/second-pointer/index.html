@@ -9,10 +9,11 @@ button,select{font:inherit;min-height:44px;padding:0 20px;border:0;border-radius
 </style>
 <canvas id="c" aria-hidden="true"></canvas>
 <nav><select id="style" aria-label="Computer"></select><button data-do="wait">It waits</button><button data-do="ask">The question</button><button data-do="in">They are in</button><button data-do="left">It leaves</button><button data-do="theme">Light or dark</button></nav>
-<script src="place.js"></script><script src="pointer.js"></script>
+<script src="place.js"></script><script src="pointer.js"></script><script src="wall.js"></script>
 <script>
 // Try it: everything that pointer.js can do, in front of every computer. Nothing connects.
 const c = document.getElementById('c'), g = c.getContext('2d'), pointer = new Pointer.Motion(matchMedia('(prefers-reduced-motion: reduce)').matches), root = document.documentElement, pick = document.getElementById('style'), FINISH = ['graphite', 'bronze', 'ceramic', 'sand', 'olive']
+const paper = new Image(); paper.src = '../../apps/mac/Resources/Devices/wall-mac.webp'
 let computer, last = 0
 pick.innerHTML = Object.keys(POINTER.styles).map(one => `<option>${one}</option>`).join(''); pick.value = 'laptop-pro'
 const load = async () => { const one = new Image(); one.src = `../../apps/mac/Resources/Devices/${pick.value}-${FINISH[pick.selectedIndex % 5]}-00.webp`; await one.decode(); computer = one; computer.style_ = pick.value }; pick.onchange = load
@@ -20,7 +21,7 @@ document.querySelector('nav').onclick = ({ target: { dataset } }) => { if (datas
 function frame(now) {
   const d = devicePixelRatio, w = innerWidth, h = innerHeight, size = Math.min(590, w * .7, (h - 150) / .8), x = (w - size) / 2; if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d) }
   const at = pointer.step((now - last) / 1000); last = now; g.clearRect(0, 0, c.width, c.height)
-  g.drawImage(computer, x * d, 24 * d, size * d, size * .8 * d); Pointer.draw(g, x * d, 24 * d, size * d, computer.style_, { ...at, dark: root.dataset.theme === 'dark' }); requestAnimationFrame(frame)
+  g.drawImage(computer, x * d, 24 * d, size * d, size * .8 * d); wall(g, x * d, 24 * d, size * d, computer.style_, paper); Pointer.draw(g, x * d, 24 * d, size * d, computer.style_, { ...at, dark: root.dataset.theme === 'dark' }); requestAnimationFrame(frame)
 }
-root.dataset.theme = 'light'; Promise.all([Pointer.ready, load()]).then(() => { pointer.to('wait'); requestAnimationFrame(frame) })
+root.dataset.theme = 'light'; Promise.all([Pointer.ready, load(), paper.decode()]).then(() => { pointer.to('wait'); requestAnimationFrame(frame) })
 </script></html>

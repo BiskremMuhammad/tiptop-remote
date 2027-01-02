@@ -1,7 +1,7 @@
 'use strict'
 /* "Let someone connect": a second pointer that comes to your own computer. This is the original that every app follows.
    16 pictures from "floats outside" to "lies on the screen", each dark and lit, and your own small one. The app draws
-   them over the picture of the computer as it rests; where that one's screen is comes from place.json. */
+   them over the picture of the computer as it rests, with its wallpaper; where that one's screen is comes from place.json. */
 const Pointer = (() => {
   const from = document.currentScript.src.replace(/[^/]*$/, 'pictures/'), load = name => { const one = new Image(); one.src = `${from}${name}.webp`; return one }
   const N = 16, pics = [...['dark', 'lit'].flatMap(kind => [...Array(N)].map((_, i) => `${kind}-${String(i).padStart(2, '0')}`)), 'own'].map(load), OWN = 2 * N
@@ -12,30 +12,39 @@ const Pointer = (() => {
   /** A place on the screen, u to the right and v down, as x and y of the picture. */
   const on = ([a, b, c, d], u, v) => [0, 1].map(i => mix(mix(a[i], b[i], u), mix(d[i], c[i], u), v))
   /** Where the point is: 0 floats outside, 1 touches the edge, 2 is on the screen. Below 0 it is further away. */
-  function spot({ screen, edge }, at, high) {
-    const inside = on(screen, .56, .3), touch = [edge - .012, on(screen, 1, .34)[1]], out = [edge + .2 * high / .24 + .03, touch[1] - .05]
+  function spot({ screen, edge }, at) {
+    const inside = on(screen, .43, .17), y = on(screen, 1, .2)[1], touch = [edge - .055, y], out = [edge + .06, y - .05]
     return at > 1 ? [0, 1].map(i => mix(touch[i], inside[i], at - 1)) : [0, 1].map(i => mix(out[i], touch[i], at))
   }
   /** One moment over the picture of a computer, which is as wide as `size` and 4/5 as high. style: like "laptop-pro".
       at: see spot. lit, shown: 0 to 1. rise: -1 to 1. was, k: with reduced motion the moment before, and how far it is over. */
-  function draw(g, x, y, size, style, { at = 0, lit = 0, shown = 1, rise = 0, was = null, k = 1, dark = true } = {}) {
-    if (was && k < 1) { draw(g, x, y, size, style, { ...was, shown: was.shown * (1 - k), dark }); shown *= k }
-    const S = size, H = S * .8, place = POINTER.styles[style], q = place.screen, tall = (q[3][1] - q[0][1] + q[2][1] - q[1][1]) * .4, high = Math.min(.24, tall * .62), wide = high * POINTER.ratio
-    const [tx, ty] = spot(place, at, high), away = clamp(1 - at), px = tx * S, py = ty * H + rise * .012 * S * away
+  function draw(g, x, y, size, style, { at = 0, lit = 0, shown = 1, rise = 0, was = null, k = 1, dark = true, over = false } = {}) {
+    if (was && k < 1) { draw(g, x, y, size, style, { ...was, shown: was.shown * (1 - k), lit: was.lit * (1 - k), dark }); shown *= k; lit *= k; over = true }
+    const S = size, H = S * .8, place = POINTER.styles[style], q = place.screen, tall = (q[3][1] - q[0][1] + q[2][1] - q[1][1]) * .4
+    // About half as wide as the screen, and never small: in front of a small screen it is nearly as high as that
+    const high = Math.min(.37, Math.max(.2, tall * .86)), wide = high * POINTER.ratio
+    const [tx, ty] = spot(place, at), away = clamp(1 - at), near = clamp(at), px = tx * S, py = ty * H + rise * .012 * S * away
     const put = (i, X, Y, big, alpha) => { if (alpha <= 0) return; const [a, b] = POINTER.tips[i], w = wide * big * S, h = high * big * S; g.globalAlpha = alpha; g.drawImage(pics[i], X - a * w, Y - b * h, w, h) }
+    const path = () => { g.beginPath(); for (const one of place.all) { one.forEach(([a, b], i) => g[i ? 'lineTo' : 'moveTo'](a * S, b * H)); g.closePath() } }
+    const light = (cx, cy, r, colour, stops, power) => { const f = g.createRadialGradient(cx, cy, 0, cx, cy, r); for (const [s, v] of stops) f.addColorStop(s, `rgb(${colour}/${v * power})`); g.fillStyle = f; g.fillRect(cx - r, cy - r, 2 * r, 2 * r) }
+    const i = Math.round(clamp(at / 2) * (N - 1))
     g.save(); g.translate(x, y); g.imageSmoothingQuality = 'high'
-    const mine = on(q, .2, .58); put(OWN, mine[0] * S, mine[1] * H, .42, .9)
+    if (!over) {                                                                       // your wallpaper a little darker, more when the light is on; your own pointer
+      g.save(); path(); g.clip(); g.fillStyle = `rgb(10 6 4/${.1 + .3 * lit * shown})`; g.fillRect(0, 0, S, H); g.restore()
+      const mine = on(q, .14, .3); put(OWN, mine[0] * S, mine[1] * H, .27, .95)
+    }
     if (shown <= 0) { g.restore(); return }
-    if (lit > 0) {                                                                     // its light on the screen, and only there
-      g.save(); g.beginPath(); q.forEach(([a, b], i) => g[i ? 'lineTo' : 'moveTo'](a * S, b * H)); g.closePath(); g.clip(); g.globalCompositeOperation = 'lighter'
-      const cx = px + wide * S * .4, cy = py + high * S * .45, r = high * S * 1.9, f = g.createRadialGradient(cx, cy, 0, cx, cy, r); for (const [s, v] of [[0, .62], [.3, .36], [.6, .12], [1, 0]]) f.addColorStop(s, `rgb(226 112 52/${v * lit * shown})`)
-      g.fillStyle = f; g.fillRect(cx - r, cy - r, 2 * r, 2 * r); g.restore()
+    if (near > 0) {                                                                    // its light and its shadow on the screen, and only there
+      g.save(); path(); g.clip(); g.globalCompositeOperation = 'lighter'; const r = high * S
+      light(px + wide * S * .42, py + r * .45, r * 1.7, '205 92 40', [[0, .55], [.35, .3], [.65, .1], [1, 0]], lit * shown)
+      light(px, py, r * .42, '255 190 130', [[0, .85], [.25, .4], [1, 0]], lit * shown * clamp(at - 1)); g.globalCompositeOperation = 'source-over'
+      g.shadowColor = `rgb(0 0 0/${.6 * near})`; g.shadowBlur = S * .035; g.shadowOffsetX = S * .012; g.shadowOffsetY = S * .02; put(i, px, py, 1, shown); g.restore()
     }
     if (away > 0) {                                                                    // its soft shadow on the ground, as long as it is outside
-      const a = (dark ? .4 : .2) * away * shown * (1 - rise * .12); g.save(); g.translate(px + wide * S * .5, place.floor * H); g.scale(wide * S * .8, wide * S * .17)
-      const f = g.createRadialGradient(0, 0, 0, 0, 0, 1); for (const [s, v] of [[0, 1], [.35, .72], [.6, .33], [.8, .1], [1, 0]]) f.addColorStop(s, `rgb(${dark ? '0 0 0' : '74 48 32'}/${v * a})`); g.fillStyle = f; g.fillRect(-1, -1, 2, 2); g.restore()
+      const a = (dark ? .45 : .24) * away * shown * (1 - rise * .12); g.save(); g.translate(px + wide * S * .5, place.floor * H); g.scale(wide * S * .8, wide * S * .17)
+      light(0, 0, 1, dark ? '0 0 0' : '74 48 32', [[0, 1], [.35, .72], [.6, .33], [.8, .1], [1, 0]], a); g.restore()
     }
-    const i = Math.round(clamp(at / 2) * (N - 1)); put(i, px, py, 1, shown); put(N + i, px, py, 1, shown * clamp(lit)); g.restore()
+    put(i, px, py, 1, shown); put(N + i, px, py, 1, shown * clamp(lit)); g.restore()
   }
 
   /** How it moves. `to` takes the name of what happens, `step` gives the moment to draw. Nothing in the app waits for it. */
